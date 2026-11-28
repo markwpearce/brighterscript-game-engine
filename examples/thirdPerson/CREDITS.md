@@ -24,7 +24,7 @@
 | `src/models/chapel/textures/*` (`cross.png`, `naveWall.png`, `slate.png`, `stone.png`, `towerFace.png`; the chapel's textures, shared with `examples/terrain`) | - | CC0 | this repo |
 | `src/sprites/crypt_wall.webp`, `crypt_floor.webp`, `crypt_alcove.webp`, `crypt_rubble.webp`, `crypt_bones.webp`, `crypt_altar.webp` (drawn by `tools/crypt-art.py`) | - | CC0 | this repo |
 | `src/sprites/keep_door.webp`, `chapel_door.webp`, `chapel_window.webp`, `keep_banner.webp`, `keep_banner_blue.webp` (drawn by `tools/interior-art.py`) | - | CC0 | this repo |
-| `src/sprites/forest_ground.webp`, `forest_camp_ground.webp` (drawn by `tools/forest-ground.py` from `src/maps/forest.txt` and `forest_camp.txt`), `src/maps/forest.txt`, `forest_camp.txt` (the forest road's and the orc camp's layouts) | - | CC0 | this repo |
+| `src/sprites/forest_*_ground.webp` (drawn by `tools/forest-ground.py` from the glades' maps), `src/maps/forest_*.txt` (the forest's six glades), `src/sprites/forest_hedge.webp` (drawn by `tools/hedge-art.py`) | - | CC0 | this repo |
 | `src/sprites/prop_wood.webp`, `prop_stone.webp` (drawn by `tools/prop-art.py`) | - | CC0 | this repo |
 | `src/sprites/fog.webp` (a plain white fog gradient, made for this repo) | - | CC0 | this repo |
 | `src/images/item_icons.png` (placeholder item icons, drawn by `tools/item-icons.py`) | - | CC0 | this repo |

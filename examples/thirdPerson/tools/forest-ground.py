@@ -6,8 +6,8 @@ campfire, the camp's torches and the bonfire (a staticImage ground plane gets no
 
   python3 tools/forest-ground.py      (needs Pillow and numpy)
 
-Reads src/maps/forest.txt (the road) and forest_camp.txt (the orc camp), writes
-src/sprites/forest_ground.webp and forest_camp_ground.webp: PX texels per 2 m cell, row 0 the far
+Reads each glade's src/maps/forest_<glade>.txt and writes src/sprites/forest_<glade>_ground.webp:
+PX texels per 2 m cell, row 0 the far
 (-z) edge, as ForestScene's ground plane draws it.
 """
 import os
@@ -16,14 +16,12 @@ from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # map -> ground image
-MAPS = {
-    "forest.txt": "forest_ground.webp",
-    "forest_camp.txt": "forest_camp_ground.webp",
-}
+GLADES = ["edge", "hollow", "clearing", "dell", "approach", "camp"]  # ForestMap.glades()
+MAPS = {f"forest_{g}.txt": f"forest_{g}_ground.webp" for g in GLADES}
 PX = 16  # texels per cell (so 4 world units per texel); ForestScene.groundTexelScale must agree
 
 SURFACE = {
-    "#": "undergrowth", ".": "floor", ",": "leaves", "-": "road", "E": "road", "@": "road", "N": "road", "^": "road",
+    "#": "undergrowth", ".": "floor", ",": "leaves", "-": "road", "E": "road", **{d: "road" for d in "123456"},
     "~": "mud", ":": "earth", "p": "earth", "T": "earth", "F": "ash", "B": "ash",
 }
 # Trees, enemies and props take the surface round them (the most common neighbouring one)

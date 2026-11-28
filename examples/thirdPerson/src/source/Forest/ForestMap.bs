@@ -1,31 +1,35 @@
 import "../World.bs"
 import "pkg:/source/engine/gridMaps/CharGrid.bs"
 import "pkg:/source/engine/colliders/SolidWorld.bs"
+import "pkg:/source/engine/sceneFlow/SpawnPoint.bs"
 
-' The forest north of the town as text grids of 2 m cells, one per level: src/maps/forest.txt the
-' road (level 1), forest_camp.txt the orc camp (level 2); each one's key is the comment at its top.
-' tools/forest-ground.py paints each level's ground from the same files.
+' The forest north of the town as small glades, each a text grid of 2 m cells walled in by dense
+' forest and its hedge, joined by gaps in the hedge: src/maps/forest_<glade>.txt (ForestMap.GLADES,
+' level 1 the first); each one's key is the comment at its top. tools/forest-ground.py paints each
+' glade's ground from the same files.
 namespace ForestMap
 
   const CELL_METRES = 2
-  const LEVEL_COUNT = 2
-  ' Kinds placed one per cell: trees, enemies, camp props and where the knight comes in
-  const CELL_KINDS = "YghwoOCFtcl@^"
+  const LEVEL_COUNT = 6
+  ' Kinds placed one per cell: trees, enemies and camp props
+  const CELL_KINDS = "YghwoOCFtcl"
+  ' Gaps in the hedge: a digit leads to that glade, `E` back to the town
+  const GAP_KINDS = "123456E"
+
+  ' The glades by level: the forest's edge, the hollow (west) and the clearing (east), the
+  ' werewolf's dell beyond both, the camp's approach and the orc camp
+  function glades() as string[]
+    return ["edge", "hollow", "clearing", "dell", "approach", "camp"]
+  end function
 
   ' The level's map file
   function mapPath(level as integer) as string
-    if level = 2
-      return "pkg:/maps/forest_camp.txt"
-    end if
-    return "pkg:/maps/forest.txt"
+    return "pkg:/maps/forest_" + ForestMap.glades()[level - 1] + ".txt"
   end function
 
   ' The level's ground image (tools/forest-ground.py)
   function groundPath(level as integer) as string
-    if level = 2
-      return "pkg:/sprites/forest_camp_ground.webp"
-    end if
-    return "pkg:/sprites/forest_ground.webp"
+    return "pkg:/sprites/forest_" + ForestMap.glades()[level - 1] + "_ground.webp"
   end function
 
   ' A level's rows, without its comments (which start "# ": a row of dense forest starts with "#"
@@ -52,19 +56,45 @@ class ForestLayout extends BGE.CharGrid
   tents as BGE.CharGridGroup[]
   ' Straight runs of the camp's palisade
   palisadeRuns as BGE.CharGridGroup[]
-  ' The way back (`E`: to the town from the road, to the road from the camp), invalid without one
-  exit as BGE.CharGridGroup
-  ' The way on to the camp (`N`), invalid without one
-  onward as BGE.CharGridGroup
+  ' The gaps in the hedge (ForestMap.GAP_KINDS), each a group whose kind says where it leads
+  gaps as BGE.CharGridGroup[] = []
 
   sub new(rows as string[])
     super(rows, {cellSize: World.metres(ForestMap.CELL_METRES), solidKinds: "#"})
     m.cells = m.cellsOf(ForestMap.CELL_KINDS)
     m.tents = m.findConnectedGroups("T")
     m.palisadeRuns = m.findRuns("p")
-    m.exit = m.boundsOf("E")
-    m.onward = m.boundsOf("N")
+    for i = 1 to Len(ForestMap.GAP_KINDS)
+      gap = m.boundsOf(Mid(ForestMap.GAP_KINDS, i, 1))
+      if invalid <> gap
+        m.gaps.push(gap)
+      end if
+    end for
   end sub
+
+  ' Where the knight comes in through a gap: two cells inside the hedge, facing in
+  function arrival(gap as BGE.CharGridGroup) as BGE.SpawnPoint
+    col = gap.col + (gap.cols - 1) / 2
+    row = gap.row + (gap.rows - 1) / 2
+    stepCol = 0
+    stepRow = 0
+    if gap.row = 0
+      stepRow = 1
+    else if gap.row + gap.rows = m.rowCount
+      stepRow = -1
+    else if gap.col = 0
+      stepCol = 1
+    else
+      stepCol = -1
+    end if
+    while m.isInside(col, row) and m.kindAt(col, row) = gap.kind
+      col += stepCol
+      row += stepRow
+    end while
+    spot = m.cellCenter(col + stepCol, row + stepRow)
+    heading = BGE.Math.headingOf(BGE.Math.VectorOps.create(stepCol, 0, stepRow))
+    return new BGE.SpawnPoint(gap.kind, spot, heading)
+  end function
 
   ' The dense forest as solids: each row's run of `#` is one, so there are far fewer than one per
   ' cell, plus the wall round the grid
@@ -88,13 +118,17 @@ class ForestLayout extends BGE.CharGrid
     return solids
   end function
 
-  ' The dense forest's cells beside open ground (any of the four sides): where its edge trees stand
-  function edgeCells() as BGE.CharGridCell[]
+  ' The dense forest's cells two or three cells from open ground: behind the hedge, where its back
+  ' trees stand
+  function backCells() as BGE.CharGridCell[]
     cells = [] as BGE.CharGridCell[]
     for row = 0 to m.rowCount - 1
       for col = 0 to m.colCount - 1
-        if m.isSolid(col, row) and m.hasOpenSide(col, row)
-          cells.push({col: col, row: row, kind: "#"} as BGE.CharGridCell)
+        if m.isSolid(col, row)
+          near = m.openDistance(col, row, 3)
+          if near >= 2 and near <= 3
+            cells.push({col: col, row: row, kind: "#"} as BGE.CharGridCell)
+          end if
         end if
       end for
     end for
@@ -163,13 +197,18 @@ class ForestLayout extends BGE.CharGrid
     return m.isInside(col, row) and not m.isSolid(col, row)
   end function
 
-  private function hasOpenSide(col as integer, row as integer) as boolean
-    for each delta in [[1, 0], [-1, 0], [0, 1], [0, -1]]
-      if m.isInside(col + delta[0], row + delta[1]) and not m.isSolid(col + delta[0], row + delta[1])
-        return true
-      end if
+  ' Cells (on the diagonal too) to the nearest open ground, or reach + 1 if none is that close
+  private function openDistance(col as integer, row as integer, reach as integer) as integer
+    for ring = 1 to reach
+      for dr = -ring to ring
+        for dc = -ring to ring
+          if (Abs(dr) = ring or Abs(dc) = ring) and m.isOpen(col + dc, row + dr)
+            return ring
+          end if
+        end for
+      end for
     end for
-    return false
+    return reach + 1
   end function
 
 end class
