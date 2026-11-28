@@ -27,13 +27,13 @@ def colour_from_slots(material, tree, base):
         if not slot or not slot.texture or not slot.use_map_color_diffuse:
             continue
         texture = slot.texture
+        if texture.type == "IMAGE" and texture.image is not None and not has_image(texture.image):
+            # Werewolf.blend points at images only on its author's machine
+            continue
         mix = tree.nodes.new("ShaderNodeMixRGB")
         mix.inputs["Color1"].default_value = (0, 0, 0, 1)
         link(tree, colour, mix.inputs["Color1"])
-        if texture.type == "IMAGE" and not has_image(texture.image):
-            # Werewolf.blend points at images only on its author's machine
-            continue
-        if texture.type == "IMAGE":
+        if texture.type == "IMAGE" and texture.image:
             image = tree.nodes.new("ShaderNodeTexImage")
             image.image = texture.image
             link(tree, image.outputs["Color"], mix.inputs["Color2"])
