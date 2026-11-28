@@ -15,10 +15,11 @@ import "pkg:/source/engine/sceneFlow/SpawnPoints.bs"
 import "pkg:/source/engine/sceneFlow/ExitArea.bs"
 import "pkg:/source/engine/navigation/NavGrid.bs"
 
-' The forest north of the town, laid out by src/maps/forest.txt: a road winding north from the
-' town's north gate between dense trees, past goblin packs, a roaming werewolf and a bonfire in a
-' clearing, to the orc camp behind its palisade, where the Orc Chieftain sits by the campfire.
-' Optional: nothing on the main path needs it. The road's south end leads back to the town.
+' The forest north of the town, in two levels (args.level, like the crypt's): the road (1,
+' src/maps/forest.txt) winding north from the town's north gate between dense trees, past goblin
+' packs, a roaming werewolf and a bonfire in a clearing; its north end leads on to the orc camp (2,
+' forest_camp.txt) behind its palisade, where the Orc Chieftain sits by the campfire. Optional:
+' nothing on the main path needs it. The road's south end leads back to the town.
 class ForestScene extends ThirdPersonScene
 
   ' World units per ground texel; tools/forest-ground.py paints 16 texels per 2 m cell
@@ -27,8 +28,13 @@ class ForestScene extends ThirdPersonScene
   wakeDistance as float = World.metres(12)
   ' The chieftain wakes when he's this close: well inside the camp
   bossWakeDistance as float = World.metres(10)
+  ' The share of the dense forest's edge cells with a tree on them (deep link `edgeTrees=<0-1>`)
+  edgeTreeShare as float = 0.25
   ' The chieftain's save id (SaveData.bossesKilled()), and the story post when he dies
   bossId as string = "chieftain"
+
+  ' 1 the road, 2 the camp
+  level as integer = 1
 
   private layout as ForestLayout
   ' For the enemies: paths round the trees and the palisade, and whether they can see the knight
@@ -53,9 +59,8 @@ class ForestScene extends ThirdPersonScene
     nightSky: "pkg:/sprites/night_sky.webp",
     propsAtlas: "pkg:/models/props/props_atlas.png"
   }
-  ' Bitmaps only this scene uses, freed when it ends
+  ' Bitmaps only this scene uses, freed when it ends (and the level's ground, see onLoad())
   private bitmapPaths as roAssociativeArray = {
-    forestGround: "pkg:/sprites/forest_ground.webp",
     ' white, clear at the top and bottom: the fog backdrop's soft edges
     fog: "pkg:/sprites/fog.webp"
   }
@@ -75,6 +80,8 @@ class ForestScene extends ThirdPersonScene
   end sub
 
   override sub onLoad(loader as BGE.AssetLoader, args as roAssociativeArray)
+    m.level = m.levelFrom(args)
+    rows = ForestMap.readRows(m.level)
     ' Case-sensitive: the map tells `o` (orc) from `O` (heavy orc), and `c` (a crate) from `C`
     kinds = CreateObject("roAssociativeArray")
     kinds.SetModeCaseSensitive()
@@ -86,23 +93,59 @@ class ForestScene extends ThirdPersonScene
     kinds["C"] = EnemyTypes.orcChieftain()
     m.enemyKinds = kinds
     m.loadSceneAtlas(loader, "knight", true)
-    ' Only the forest's creatures (the chieftain is the heavy orc's sheet), each sheet once
+    ' Only this level's creatures (the chieftain is the heavy orc's sheet), each sheet once
     atlases = {}
     for each key in m.enemyKinds
       kind = m.enemyKinds[key] as EnemyType
-      atlases[kind.atlas] = true
+      if m.mapHas(rows, key)
+        atlases[kind.atlas] = true
+      end if
     end for
     for each atlas in atlases
       m.loadSceneAtlas(loader, atlas)
     end for
     m.loadSceneBitmaps(loader, m.sharedBitmapPaths, true)
     m.loadSceneBitmaps(loader, m.bitmapPaths)
+    ground = {}
+    ground[m.groundName()] = ForestMap.groundPath(m.level)
+    m.loadSceneBitmaps(loader, ground)
     m.loadSceneBitmaps(loader, Dressing.treeBitmapPaths())
     m.loadSceneModels(loader, m.modelPaths)
   end sub
 
+  ' Level from args.level: an integer from a scene change, a string from a deep link
+  private function levelFrom(args as roAssociativeArray) as integer
+    params = new BGE.LaunchParams(args)
+    return params.getInt("level", 1, 1, ForestMap.LEVEL_COUNT)
+  end function
+
+  ' Whether a map character is anywhere in the rows (case-sensitive)
+  private function mapHas(rows as string[], kind as string) as boolean
+    for each row in rows
+      if Instr(1, row, kind) > 0
+        return true
+      end if
+    end for
+    return false
+  end function
+
+  ' The level's ground bitmap's name: one per level, so changing level doesn't keep the last one's
+  private function groundName() as string
+    return "forestGround" + m.level.toStr()
+  end function
+
+  ' The road keeps the scene's own name (the `forest` bonfire, dropped coins); the camp is its own
+  ' place
+  override function placeKey() as string
+    if m.level = 1
+      return m.name
+    end if
+    return m.name + m.level.toStr()
+  end function
+
   override sub onCreate(args as roAssociativeArray)
     m.readCommonArgs(args)
+    m.level = m.levelFrom(args)
     m.chieftain = invalid
     m.enemySpots = []
     m.roamEnd = invalid
@@ -112,15 +155,16 @@ class ForestScene extends ThirdPersonScene
     ' Measuring: `enemies=0` leaves the enemies out, `trees=0` the trees
     m.showEnemies = args.enemies <> "0"
     m.showTrees = args.trees <> "0"
+    m.edgeTreeShare = m.params.getFloat("edgeTrees", m.edgeTreeShare)
     ' Nothing here hides much (trees and the palisade are see-through), so occlusion culling
     ' would cost more than it saves
     m.occlusionWas = m.game.canvas.renderer.occlusionCullingEnabled
     m.game.canvas.renderer.occlusionCullingEnabled = false
     m.game.setBackgroundColor(&h080E28FF)
-    layout = new ForestLayout(ForestMap.readRows())
+    layout = new ForestLayout(ForestMap.readRows(m.level))
     m.layout = layout
 
-    groundBmp = m.game.getBitmap("forestGround")
+    groundBmp = m.game.getBitmap(m.groundName())
     ground = new BGE.DrawablePlane(m, CreateObject("roRegion", groundBmp, 0, 0, groundBmp.GetWidth(), groundBmp.GetHeight()), {normal: {x: 0, y: 1, z: 0}, point: {x: 0, y: 0, z: 0}}, {
       fillMode: BGE.PlaneFillMode.staticImage,
       scale: BGE.Math.VectorOps.create(m.groundTexelScale, m.groundTexelScale, 1)
@@ -137,23 +181,28 @@ class ForestScene extends ThirdPersonScene
     for each tent in m.layout.tents
       m.addTent(tent, fire, solids)
     end for
-    startCell = invalid
+    ' Where he arrives, by where he came from (args.from): `@` up the road from the town's north
+    ' gate (or from the road into the camp), facing north; `^` back from the camp, facing south
+    spawns = new BGE.SpawnPoints("from")
+    behind = "town"
+    if m.level = 2
+      behind = "road"
+    end if
     for each cell in m.layout.cells
       if cell.kind = "@"
-        startCell = cell
+        spawns.add(behind, m.layout.cellCenter(cell.col, cell.row), 0)
+      else if cell.kind = "^"
+        spawns.add("camp", m.layout.cellCenter(cell.col, cell.row), BGE.Math.PI)
       else
         m.addCellContents(cell, solids)
       end if
     end for
+    if m.showTrees
+      m.addEdgeTrees()
+    end if
     m.addBonfires(m.layout, solids)
 
-    ' Where he arrives, by the scene he came from (args.from): up the road from the town's north
-    ' gate, facing north
-    spawns = new BGE.SpawnPoints("from")
-    if invalid <> startCell
-      spawns.add("town", m.layout.cellCenter(startCell.col, startCell.row), 0)
-    end if
-    spawn = spawns.resolve(args, "town")
+    spawn = spawns.resolve(args, behind)
     spot = spawn.position
     heading = spawn.heading
     wake = m.bonfireWake(args)
@@ -168,9 +217,15 @@ class ForestScene extends ThirdPersonScene
       heading = at.heading
     end if
     m.addKnight(spot.x, spot.z, heading)
-    ' Back down the road to the town's north gate
-    if invalid <> m.layout.exit
+    ' Back down the road to the town's north gate, or from the camp back to the road; on from the
+    ' road's north end to the camp
+    if invalid <> m.layout.exit and m.level = 1
       m.exits.add(World.groupArea(m.layout, m.layout.exit), "TownScene", {from: "forest"})
+    else if invalid <> m.layout.exit
+      m.exits.add(World.groupArea(m.layout, m.layout.exit), "ForestScene", {level: m.level - 1, from: "camp"})
+    end if
+    if invalid <> m.layout.onward
+      m.exits.add(World.groupArea(m.layout, m.layout.onward), "ForestScene", {level: m.level + 1, from: "road"})
     end if
     ' Short like the town's, its end hidden by the same fog: every tree in view costs a blit
     m.setUpCamera(m.drawDistance(30), 0.5, 0)
@@ -268,6 +323,22 @@ class ForestScene extends ThirdPersonScene
     else if invalid <> m.enemyKinds[cell.kind]
       m.enemySpots.push(cell)
     end if
+  end sub
+
+  ' Trees on some of the dense forest's cells along its edge, so the woods look deep rather than
+  ' ending at the undergrowth. Not solid (the dense forest already is), and fewer than every cell:
+  ' each one in view costs a blit.
+  private sub addEdgeTrees()
+    unused = new BGE.SolidWorld()
+    jitter = World.metres(ForestMap.CELL_METRES) * 0.5
+    for each cell in m.layout.edgeCells()
+      if BGE.Math.hash2(cell.col, cell.row, 9) < m.edgeTreeShare
+        center = m.layout.cellCenter(cell.col, cell.row)
+        x = center.x + (BGE.Math.hash2(cell.col, cell.row, 1) - 0.5) * jitter
+        z = center.z + (BGE.Math.hash2(cell.col, cell.row, 2) - 0.5) * jitter
+        Dressing.addTree(m.game, x, z, BGE.Math.hash2(cell.col, cell.row, 7), BGE.Math.hash2(cell.col, cell.row, 8), unused)
+      end if
+    end for
   end sub
 
   ' True until the werewolf's first `w` has been found
