@@ -109,7 +109,6 @@ CHARACTERS = {
             ("hit", [22]),
             ("die", [24, 25, 26, 28]),
         ],
-        "rig": "MaleArm",
         # Its pale belly and legs otherwise burn out white
         "colours": {"White Fur": (0.45, 0.43, 0.4)},
         "size": 4.5,
