@@ -19,6 +19,9 @@ const EXAMPLES_DIR = path.join(__dirname, '..', 'examples');
 
 // Placeholder files whose contents get the __TITLE__ token replaced.
 const TITLE_PLACEHOLDER_FILES = [path.join('src', 'manifest'), path.join('.vscode', 'launch.json')];
+// Files whose contents get the __NAME__ token replaced. package.json names the zip
+// itself because npm runs scripts through cmd.exe on Windows (no `basename $PWD`).
+const NAME_PLACEHOLDER_FILES = ['package.json'];
 
 // Recursively removes any files matching these names from `dir` - they're
 // only there to make otherwise-empty template directories exist in git.
@@ -35,11 +38,11 @@ function removePlaceholderFiles(dir) {
   }
 }
 
-function replaceTitlePlaceholder(exampleDir, title) {
-  for (const relativePath of TITLE_PLACEHOLDER_FILES) {
+function replacePlaceholder(exampleDir, relativePaths, token, value) {
+  for (const relativePath of relativePaths) {
     const filePath = path.join(exampleDir, relativePath);
     const contents = fs.readFileSync(filePath, 'utf8');
-    fs.writeFileSync(filePath, contents.split('__TITLE__').join(title));
+    fs.writeFileSync(filePath, contents.split(token).join(value));
   }
 }
 
@@ -63,7 +66,8 @@ async function createExample(name, title) {
 
   fs.cpSync(TEMPLATE_DIR, exampleDir, { recursive: true });
   removePlaceholderFiles(exampleDir);
-  replaceTitlePlaceholder(exampleDir, title);
+  replacePlaceholder(exampleDir, TITLE_PLACEHOLDER_FILES, '__TITLE__', title);
+  replacePlaceholder(exampleDir, NAME_PLACEHOLDER_FILES, '__NAME__', name);
 
   // Same look as examples/rendererTest - dark background, wrapped bold title.
   await generateExampleImages(title, path.join(exampleDir, 'src', 'images'));
