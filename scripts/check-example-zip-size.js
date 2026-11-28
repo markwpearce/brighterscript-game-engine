@@ -46,6 +46,9 @@ for (const exampleDir of listExampleDirs()) {
     } else if (size >= FAIL_BYTES) {
       failed = true;
       report('error', file, `${file} is ${mb(size)}; the simulator won't start a zip over ${mb(FAIL_BYTES)}`);
+    } else if (OVERSIZE_ALLOWED[exampleDir]) {
+      // Back under the cap, so drop the allowance and let a regrowth fail again
+      report('warning', file, `${file} is ${mb(size)}, under the cap now: remove ${exampleDir} from OVERSIZE_ALLOWED in scripts/check-example-zip-size.js`);
     } else if (size >= WARN_BYTES) {
       report('warning', file, `${file} is ${mb(size)}, close to the simulator's ${mb(FAIL_BYTES)} cap`);
     } else {
