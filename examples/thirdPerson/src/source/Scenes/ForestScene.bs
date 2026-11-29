@@ -10,16 +10,19 @@ import "../Entities/Enemy.bs"
 import "../Entities/EnemyTypes.bs"
 import "../Entities/PropModel.bs"
 import "../Entities/Torch.bs"
+import "../Entities/Hedge.bs"
 import "../Forest/ForestMap.bs"
 import "ThirdPersonScene.bs"
 import "pkg:/source/engine/sceneFlow/SpawnPoints.bs"
 import "pkg:/source/engine/sceneFlow/ExitArea.bs"
 import "pkg:/source/engine/navigation/NavGrid.bs"
+import "pkg:/source/utils/LaunchParams.bs"
 
-' The forest north of the town, laid out by src/maps/forest.txt: a road winding north from the
-' town's north gate between dense trees, past goblin packs, a roaming werewolf and a bonfire in a
-' clearing, to the orc camp behind its palisade, where the Orc Chieftain sits by the campfire.
-' Optional: nothing on the main path needs it. The road's south end leads back to the town.
+' The forest north of the town, in six small glades (args.level, like the crypt's levels; see
+' ForestMap.glades()), each walled in by a hedge with gaps through to the next: from the town's
+' north gate to the forest's edge, then west to a muddy hollow or east to the clearing with the
+' bonfire, both on to the werewolf's dell, then up the camp's approach to the orc camp, where the
+' Orc Chieftain sits by the campfire. Optional: nothing on the main path needs it.
 class ForestScene extends ThirdPersonScene
 
   ' World units per ground texel; tools/forest-ground.py paints 16 texels per 2 m cell
@@ -28,8 +31,17 @@ class ForestScene extends ThirdPersonScene
   wakeDistance as float = World.metres(12)
   ' The chieftain wakes when he's this close: well inside the camp
   bossWakeDistance as float = World.metres(10)
+  ' The share of the dense forest's cells behind the hedge with a tree on them, unless
+  ' `backTrees=<0-1>` says otherwise
+  defaultBackTreeShare as float = 0.12
   ' The chieftain's save id (SaveData.bossesKilled()), and the story post when he dies
   bossId as string = "chieftain"
+
+  ' Which glade (ForestMap.glades(), from 1)
+  level as integer = 1
+
+  ' This visit's share (defaultBackTreeShare or the deep link): read each visit, like `trees=0`
+  private backTreeShare as float = 0.12
 
   private layout as ForestLayout
   ' For the enemies: paths round the trees and the palisade, and whether they can see the knight
@@ -42,6 +54,8 @@ class ForestScene extends ThirdPersonScene
   private chieftain as Enemy = invalid
   private showEnemies as boolean = true
   private showTrees as boolean = true
+  ' Measuring: `hedge=0` leaves out the hedge round the open ground
+  private showHedge as boolean = true
   ' Banners still to show, one after another (the rewards), and how long until the next
   private bannerQueue as string[] = []
   private bannerWait as float = 0
@@ -54,9 +68,10 @@ class ForestScene extends ThirdPersonScene
     nightSky: "pkg:/sprites/night_sky.webp",
     propsAtlas: "pkg:/models/props/props_atlas.png"
   }
-  ' Bitmaps only this scene uses, freed when it ends
+  ' Bitmaps only this scene uses, freed when it ends (and the level's ground, see onLoad())
   private bitmapPaths as roAssociativeArray = {
-    forestGround: "pkg:/sprites/forest_ground.webp",
+    ' the hedge round the open ground (tools/hedge-art.py)
+    forestHedge: "pkg:/sprites/forest_hedge.webp",
     ' white, clear at the top and bottom: the fog backdrop's soft edges
     fog: "pkg:/sprites/fog.webp"
   }
@@ -76,6 +91,8 @@ class ForestScene extends ThirdPersonScene
   end sub
 
   override sub onLoad(loader as BGE.AssetLoader, args as roAssociativeArray)
+    m.level = m.levelFrom(args)
+    rows = ForestMap.readRows(m.level)
     ' Case-sensitive: the map tells `o` (orc) from `O` (heavy orc), and `c` (a crate) from `C`
     kinds = CreateObject("roAssociativeArray")
     kinds.SetModeCaseSensitive()
@@ -87,23 +104,56 @@ class ForestScene extends ThirdPersonScene
     kinds["C"] = EnemyTypes.orcChieftain()
     m.enemyKinds = kinds
     m.loadSceneAtlas(loader, "knight", true)
-    ' Only the forest's creatures (the chieftain is the heavy orc's sheet), each sheet once
+    ' Only this level's creatures (the chieftain is the heavy orc's sheet), each sheet once
     atlases = {}
     for each key in m.enemyKinds
       kind = m.enemyKinds[key] as EnemyType
-      atlases[kind.atlas] = true
+      if m.mapHas(rows, key)
+        atlases[kind.atlas] = true
+      end if
     end for
     for each atlas in atlases
       m.loadSceneAtlas(loader, atlas)
     end for
     m.loadSceneBitmaps(loader, m.sharedBitmapPaths, true)
     m.loadSceneBitmaps(loader, m.bitmapPaths)
+    ground = {}
+    ground[m.groundName()] = ForestMap.groundPath(m.level)
+    m.loadSceneBitmaps(loader, ground)
     m.loadSceneBitmaps(loader, Dressing.treeBitmapPaths())
     m.loadSceneModels(loader, m.modelPaths)
   end sub
 
+  ' Level from args.level: an integer from a scene change, a string from a deep link
+  private function levelFrom(args as roAssociativeArray) as integer
+    params = new BGE.LaunchParams(args)
+    return params.getInt("level", 1, 1, ForestMap.LEVEL_COUNT)
+  end function
+
+  ' Whether a map character is anywhere in the rows (case-sensitive)
+  private function mapHas(rows as string[], kind as string) as boolean
+    for each row in rows
+      if Instr(1, row, kind) > 0
+        return true
+      end if
+    end for
+    return false
+  end function
+
+  ' The level's ground bitmap's name: one per level, so changing level doesn't keep the last one's
+  private function groundName() as string
+    return "forestGround" + m.level.toStr()
+  end function
+
+  ' Each glade is a place of its own, like the crypt's levels (Bonfires.placeKey()). Coins dropped on
+  ' the old one-map forest ("ForestScene") match none of them: their spot isn't in any glade.
+  override function placeKey() as string
+    return m.name + m.level.toStr()
+  end function
+
   override sub onCreate(args as roAssociativeArray)
     m.readCommonArgs(args)
+    m.level = m.levelFrom(args)
     m.chieftain = invalid
     m.enemySpots = []
     m.roamEnd = invalid
@@ -113,15 +163,18 @@ class ForestScene extends ThirdPersonScene
     ' Measuring: `enemies=0` leaves the enemies out, `trees=0` the trees
     m.showEnemies = args.enemies <> "0"
     m.showTrees = args.trees <> "0"
+    m.showHedge = args.hedge <> "0"
+    m.backTreeShare = m.params.getFloat("backTrees", m.defaultBackTreeShare)
     ' Nothing here hides much (trees and the palisade are see-through), so occlusion culling
     ' would cost more than it saves
     m.occlusionWas = m.game.canvas.renderer.occlusionCullingEnabled
     m.game.canvas.renderer.occlusionCullingEnabled = false
     m.game.setBackgroundColor(&h080E28FF)
-    layout = new ForestLayout(ForestMap.readRows())
+    rows = ForestMap.readRows(m.level)
+    layout = new ForestLayout(rows)
     m.layout = layout
 
-    groundBmp = m.game.getBitmap("forestGround")
+    groundBmp = m.game.getBitmap(m.groundName())
     ground = new BGE.DrawablePlane(m, CreateObject("roRegion", groundBmp, 0, 0, groundBmp.GetWidth(), groundBmp.GetHeight()), {normal: {x: 0, y: 1, z: 0}, point: {x: 0, y: 0, z: 0}}, {
       fillMode: BGE.PlaneFillMode.staticImage,
       scale: BGE.Math.VectorOps.create(m.groundTexelScale, m.groundTexelScale, 1)
@@ -133,27 +186,32 @@ class ForestScene extends ThirdPersonScene
     Night.addLights(m)
 
     solids = m.layout.denseSolids()
+    if m.showHedge
+      m.addHedge()
+    end if
     m.addPalisade(solids)
     fire = m.findFire()
     for each tent in m.layout.tents
       m.addTent(tent, fire, solids)
     end for
-    startCell = invalid
-    for each cell in m.layout.cells
-      if cell.kind = "@"
-        startCell = cell
-      else
-        m.addCellContents(cell, solids)
+    ' Where he arrives, by where he came from (args.from): just inside the gap from that glade (its
+    ' level), or from the town (also a deep link's start on the edge; another glade's is its first gap)
+    spawns = new BGE.SpawnPoints("from")
+    for each gap in m.layout.gaps
+      spawn = m.layout.arrival(gap)
+      if gap.kind = "E"
+        spawn.id = "town"
       end if
+      spawns.addPoint(spawn)
     end for
+    for each cell in m.layout.cells
+      m.addCellContents(cell, solids)
+    end for
+    if m.showTrees
+      m.addBackTrees()
+    end if
     m.addBonfires(m.layout, solids)
 
-    ' Where he arrives, by the scene he came from (args.from): up the road from the town's north
-    ' gate, facing north
-    spawns = new BGE.SpawnPoints("from")
-    if invalid <> startCell
-      spawns.add("town", m.layout.cellCenter(startCell.col, startCell.row), 0)
-    end if
     spawn = spawns.resolve(args, "town")
     spot = spawn.position
     heading = spawn.heading
@@ -169,18 +227,26 @@ class ForestScene extends ThirdPersonScene
       heading = at.heading
     end if
     m.addKnight(spot.x, spot.z, heading)
-    ' Back down the road to the town's north gate
-    if invalid <> m.layout.exit
-      m.exits.add(World.groupArea(m.layout, m.layout.exit), "TownScene", {from: "forest"})
-    end if
+    ' Through each gap to the glade it names, or back to the town's north gate
+    for each gap in m.layout.gaps
+      area = World.groupArea(m.layout, gap)
+      if gap.kind = "E"
+        m.exits.add(area, "TownScene", {from: "forest"})
+      else
+        m.exits.add(area, "ForestScene", {level: Val(gap.kind), from: m.level.toStr()})
+      end if
+    end for
     ' Short like the town's, its end hidden by the same fog: every tree in view costs a blit
     m.setUpCamera(m.drawDistance(30), 0.5, 0)
     m.useTownFog(args)
     m.useSolids(solids)
-    ' Grown by the biggest body, so paths keep every body clear of the trunks and the palisade
+    ' Grown by the biggest body on this level, so paths keep every body clear of the trunks and the
+    ' palisade
     agentRadius = World.metres(0.4)
     for each key in m.enemyKinds
-      agentRadius = BGE.Math.Max(agentRadius, m.enemyKinds[key].bodyRadius)
+      if m.mapHas(rows, key)
+        agentRadius = BGE.Math.Max(agentRadius, m.enemyKinds[key].bodyRadius)
+      end if
     end for
     m.nav = new BGE.NavGrid(solids, {cellSize: World.metres(1), agentRadius: agentRadius})
     m.addEnemies()
@@ -271,6 +337,33 @@ class ForestScene extends ThirdPersonScene
     end if
   end sub
 
+  ' Trees on some of the dense forest's cells behind the hedge, so the woods look deep rather than
+  ' ending at it. Not solid (the dense forest already is), and fewer than every cell: each one
+  ' costs a blit.
+  private sub addBackTrees()
+    unused = new BGE.SolidWorld()
+    jitter = World.metres(ForestMap.CELL_METRES) * 0.5
+    for each cell in m.layout.backCells()
+      if BGE.Math.hash2(cell.col, cell.row, 9) < m.backTreeShare
+        center = m.layout.cellCenter(cell.col, cell.row)
+        x = center.x + (BGE.Math.hash2(cell.col, cell.row, 1) - 0.5) * jitter
+        z = center.z + (BGE.Math.hash2(cell.col, cell.row, 2) - 0.5) * jitter
+        Dressing.addTree(m.game, x, z, BGE.Math.hash2(cell.col, cell.row, 7), BGE.Math.hash2(cell.col, cell.row, 8), unused)
+      end if
+    end for
+  end sub
+
+  ' A hedge along every edge of the dense forest that faces open ground
+  private sub addHedge()
+    bmp = m.game.getBitmap("forestHedge")
+    border = new Hedge(m.game)
+    m.game.addEntity(border, {
+      runs: m.layout.edgeRuns(),
+      height: World.metres(2.5),
+      region: CreateObject("roRegion", bmp, 0, 0, bmp.GetWidth(), bmp.GetHeight())
+    })
+  end sub
+
   ' True until the werewolf's first `w` has been found
   private function isRoamStart() as boolean
     for each spot in m.enemySpots
@@ -293,7 +386,7 @@ class ForestScene extends ThirdPersonScene
     solids.addSolid(center.x - half, center.z - half, half * 2, half * 2)
   end sub
 
-  ' An enemy on each of the map's enemy cells, asleep and facing down the road (south); the
+  ' An enemy on each of the map's enemy cells, asleep and facing south; the
   ' chieftain only until he has been killed
   private sub addEnemies()
     m.chieftain = invalid
