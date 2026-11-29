@@ -426,7 +426,8 @@ update loop never visits it. What it still gets and what it doesn't:
 - No `onUpdate()`, no input callbacks (`onInput()`/`onControls()`/`onECPInput()`/`onECPKeyboard()`/
   `onAudioEvent()`/`onUrlEvent()`), no `onDrawBegin()`/`onDrawEnd()`, and `velocity` isn't applied.
 - Its drawables still update (animations play) and draw, `Drawable.flash()` and `invalidateAfter()`
-  still tick, and it gets `onPause()`/`onResume()`/`onChangeScene()` like any entity. Lookups
+  still tick, and it gets `onPause()`/`onResume()`/`onChangeScene()`/`onGameEvent()`/
+  `onQualityChanged()` like any entity. Lookups
   (`getEntityByID()`, `getEntitiesByTag()`), raycasts and `getColliders()` find it.
 - Only idle entities with colliders are visited in the collisions pass. Anything moving into one
   hits it, and it gets its own `onCollision()` too, unless it's `isStatic`.
