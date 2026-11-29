@@ -405,6 +405,49 @@ fire, so don't make a trigger zone static. Its colliders only reach the composit
 (a frame late if a tween or `onPostUpdate()` moved it) or one of them changes: call
 `Collider.markChanged()` after resizing or moving a static entity's collider.
 
+## Idle entities
+
+Every entity in `sortedEntities` costs something each frame even with nothing to do: the loop's
+checks, an empty `onUpdate()` call, and `updateTransformationMatrix()`, which is how the renderer
+learns the entity is still. On a Roku Express that was about 90 µs per tree in the thirdPerson
+forest. Scenery that never moves and has no per-frame logic can opt out with `GameEntity.idle`:
+
+```brighterscript
+override sub onCreate(args as roAssociativeArray)
+  m.idle = true ' or pass {idle: true} as the constructor's args
+  m.isStatic = true ' separate: idle is about the game loop, isStatic about draw order and collisions
+  ...
+end sub
+```
+
+`Game.addEntity()` puts an idle entity in `Game.idleEntities` instead of `sortedEntities`, and the
+update loop never visits it. What it still gets and what it doesn't:
+
+- No `onUpdate()`, no input callbacks (`onInput()`/`onControls()`/`onECPInput()`/`onECPKeyboard()`/
+  `onAudioEvent()`/`onUrlEvent()`), no `onDrawBegin()`/`onDrawEnd()`, and `velocity` isn't applied.
+- Its drawables still update (animations play) and draw, `Drawable.flash()` and `invalidateAfter()`
+  still tick, and it gets `onPause()`/`onResume()`/`onChangeScene()`/`onGameEvent()`/
+  `onQualityChanged()` like any entity. Lookups
+  (`getEntityByID()`, `getEntitiesByTag()`), raycasts and `getColliders()` find it.
+- Only idle entities with colliders are visited in the collisions pass. Anything moving into one
+  hits it, and it gets its own `onCollision()` too, unless it's `isStatic`.
+- Nothing checks whether it moved. After changing `position`, `rotation` or `scale`, call
+  `markMoved()`: it updates the transformation matrix, flags the entity as moved until the
+  renderer has drawn the frame (so parked or replayed drawables redraw, and an `isStatic` one
+  logs its warning), and moves its colliders before the next collision checks. Tweening an idle
+  entity's transform needs a `markMoved()` each frame, so leave it in the loop instead.
+- `setIdle(true/false)` turns it on or off later. It takes effect at the start of the next frame,
+  so the loops never see their lists change under them. An entity turned back on goes to the end
+  of `sortedEntities`, like a newly added one.
+- `sortedEntities` no longer holds every entity: code that walks it (e.g. to change every
+  entity's draw mode) should walk `idleEntities` too.
+- An idle entity's flashes and `invalidateAfter()` tick at the start of the update, before any
+  entity's (and not while it's disabled or paused). One that's invalidated is destroyed, colliders
+  and all, at the start of the next update or draw pass, whichever comes first; a scene change
+  destroys non-persistent idle entities like any other.
+- In the draw pass, idle entities' drawables update after every other entity's `onDrawBegin()`,
+  newest first.
+
 ## Garbage collection and entity lifecycle
 
 `Game` runs BrightScript's garbage collector on a timer (every 10s, a private setting) rather than every frame, since running it every frame would be wasteful. `GameEntity.isValid()`

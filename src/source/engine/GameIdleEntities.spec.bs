@@ -1,0 +1,615 @@
+namespace tests
+
+  ' GameEntity.idle (#791): idle entities stay out of the per-frame update loop.
+  @suite("BGE.Game idle entities")
+  class GameIdleEntitiesTests extends rooibos.BaseTestSuite
+
+    game as BGE.Game
+
+    protected override function beforeEach()
+      m.game = new BGE.Game(320, 240)
+    end function
+
+    private function addIdle(name = "Idle" as string) as IdleCountingEntity
+      entity = new IdleCountingEntity(m.game, {name: name, idle: true})
+      m.game.addEntity(entity)
+      return entity
+    end function
+
+    private function addBusy(name as string) as IdleCountingEntity
+      entity = new IdleCountingEntity(m.game, {name: name})
+      m.game.addEntity(entity)
+      return entity
+    end function
+
+    ' One frame's update, collisions and draw
+    private sub runFrame()
+      m.game.processEntityUpdatesForTest(0.1)
+      m.game.drawEntitiesForTest()
+    end sub
+
+    private function countWarnings(text as string) as integer
+      count = 0
+      for each entry in m.game.getLogHistory()
+        if entry.message.Instr(text) >= 0
+          count++
+        end if
+      end for
+      return count
+    end function
+
+    @describe("the update loop")
+
+    @it("doesn't call onUpdate(), onDrawBegin() or onDrawEnd() on an idle entity")
+    function _()
+      entity = m.addIdle()
+      m.runFrame()
+      m.runFrame()
+
+      m.assertEqual(entity.updateCount, 0)
+      m.assertEqual(entity.drawBeginCount, 0)
+      m.assertEqual(entity.drawEndCount, 0)
+    end function
+
+    @it("keeps idle entities out of sortedEntities, in idleEntities")
+    function _()
+      entity = m.addIdle()
+      other = m.addBusy("Busy")
+
+      m.assertEqual(m.game.sortedEntities.Count(), 1)
+      m.assertEqual(m.game.sortedEntities[0].id, other.id)
+      m.assertEqual(m.game.idleEntities.Count(), 1)
+      m.assertEqual(m.game.idleEntities[0].id, entity.id)
+      m.assertTrue(entity.inIdleList)
+    end function
+
+    @it("takes idle set in onCreate()")
+    function _()
+      entity = new IdleInOnCreateEntity(m.game, {name: "Tree"})
+      m.game.addEntity(entity)
+
+      m.assertEqual(m.game.sortedEntities.Count(), 0)
+      m.assertEqual(m.game.idleEntities.Count(), 1)
+    end function
+
+    @it("doesn't apply velocity to an idle entity")
+    function _()
+      entity = m.addIdle()
+      entity.velocity = BGE.Math.VectorOps.create(10, 0)
+      m.runFrame()
+
+      m.assertEqual(entity.position.x, 0.0)
+    end function
+
+    @it("still finds idle entities by id, name and tag")
+    function _()
+      entity = m.addIdle("Tree")
+      entity.tagsList.add("scenery")
+
+      m.assertEqual(m.game.getEntityByID(entity.id).id, entity.id)
+      m.assertEqual(m.game.getEntityByName("Tree").id, entity.id)
+      m.assertEqual(m.game.getEntitiesByTag("scenery").Count(), 1)
+    end function
+
+    @it("still ticks an idle entity's invalidateAfter()")
+    function _()
+      entity = m.addIdle()
+      entity.invalidateAfter(0)
+      m.runFrame()
+      m.assertFalse(entity.isValid())
+    end function
+
+    @it("doesn't tick a disabled idle entity's invalidateAfter()")
+    function _()
+      entity = m.addIdle()
+      entity.invalidateAfter(0)
+      entity.enabled = false
+      m.runFrame()
+      m.assertTrue(entity.isValid())
+    end function
+
+    @it("shows a flash started during the frame for that frame's render, like any entity")
+    function _()
+      entity = m.addIdle()
+      drawable = new BGE.Drawable(entity)
+      entity.addDrawable("flashy", drawable)
+      ' started mid-frame (e.g. from another entity's onCollision()), lasting one frame
+      m.game.processEntityUpdatesForTest(0.1)
+      drawable.flash(&h102030, 0.1)
+      m.game.drawEntitiesForTest()
+      m.assertTrue(drawable.isFlashing())
+
+      m.runFrame()
+      m.assertFalse(drawable.isFlashing())
+      m.assertFalse(entity.hasActiveFlash)
+    end function
+
+    @it("only ticks the idle entities with a flash or invalidateAfter(), until they're done")
+    function _()
+      m.addIdle("Tree")
+      flashing = m.addIdle("Flashing")
+      drawable = new BGE.Drawable(flashing)
+      flashing.addDrawable("flashy", drawable)
+      dying = m.addIdle("Dying")
+      m.runFrame()
+      m.assertEqual(m.game.getTickingIdleEntityCountForTest(), 0)
+
+      drawable.flash(&h102030, 0.15)
+      dying.invalidateAfter(100000)
+      m.assertEqual(m.game.getTickingIdleEntityCountForTest(), 2)
+      m.runFrame()
+      m.assertEqual(m.game.getTickingIdleEntityCountForTest(), 2)
+      m.runFrame()
+      ' the flash is over; the dying one keeps ticking
+      m.assertEqual(m.game.getTickingIdleEntityCountForTest(), 1)
+      m.assertFalse(flashing.hasActiveFlash)
+    end function
+
+    @it("keeps ticking a flash started before the entity turned idle")
+    function _()
+      entity = m.addBusy("Busy")
+      drawable = new BGE.Drawable(entity)
+      entity.addDrawable("flashy", drawable)
+      drawable.flash(&h102030, 0.15)
+      entity.setIdle(true)
+      m.runFrame()
+      m.assertTrue(entity.inIdleList)
+      m.assertTrue(drawable.isFlashing())
+
+      m.runFrame()
+      m.runFrame()
+      m.assertFalse(drawable.isFlashing())
+    end function
+
+    @describe("moving")
+
+    @it("computes an idle entity's transformation matrix when it's added")
+    function _()
+      entity = new IdleCountingEntity(m.game, {name: "Tree", idle: true})
+      entity.position = BGE.Math.VectorOps.create(50, 0, 20)
+      m.game.addEntity(entity)
+
+      m.assertTrue(abs(entity.transformationMatrix[3][0] - 50) < 0.01)
+      m.assertTrue(abs(entity.transformationMatrix[3][2] - 20) < 0.01)
+    end function
+
+    @it("is still once the renderer has seen it, then moved for one frame after markMoved()")
+    function _()
+      entity = m.addIdle()
+      m.runFrame()
+      m.assertFalse(entity.movedLastFrame())
+
+      entity.position = BGE.Math.VectorOps.create(30, 40)
+      entity.markMoved()
+      m.assertTrue(entity.movedLastFrame())
+      m.assertTrue(abs(entity.transformationMatrix[3][0] - 30) < 0.01)
+      m.assertTrue(abs(entity.transformationMatrix[3][1] - 40) < 0.01)
+      m.game.processEntityUpdatesForTest(0.1)
+      m.assertTrue(entity.movedLastFrame(), "still moved when the renderer runs")
+      m.game.drawEntitiesForTest()
+      m.assertFalse(entity.movedLastFrame())
+    end function
+
+    @it("doesn't notice a move without markMoved()")
+    function _()
+      entity = m.addIdle()
+      m.runFrame()
+      entity.position = BGE.Math.VectorOps.create(30, 40)
+      m.runFrame()
+
+      m.assertFalse(entity.movedLastFrame())
+      m.assertTrue(abs(entity.transformationMatrix[3][0] - 0) < 0.01)
+    end function
+
+    @it("warns when markMoved() moves a static idle entity, like any static entity")
+    function _()
+      entity = new IdleCountingEntity(m.game, {name: "Wall", idle: true, isStatic: true})
+      m.game.addEntity(entity)
+      entity.addRectangle("face", 10, 10, {drawMode: BGE.SceneObjectDrawMode.oriented})
+      m.runFrame()
+      m.runFrame()
+      m.runFrame()
+      m.assertEqual(m.countWarnings("is marked isStatic but its position"), 0)
+
+      entity.position = BGE.Math.VectorOps.create(30, 0)
+      entity.markMoved()
+      m.runFrame()
+      m.assertEqual(m.countWarnings("is marked isStatic but its position"), 1)
+    end function
+
+    @it("does nothing for an entity that isn't idle")
+    function _()
+      entity = m.addBusy("Busy")
+      m.runFrame()
+      m.runFrame()
+      entity.position = BGE.Math.VectorOps.create(30, 40)
+      entity.markMoved()
+
+      m.assertFalse(entity.movedLastFrame())
+      m.game.processEntityUpdatesForTest(0.1)
+      m.assertTrue(entity.movedLastFrame(), "the update loop finds the move")
+    end function
+
+    @describe("collisions")
+
+    @it("an entity moving into an idle entity's collider hits it")
+    function _()
+      tree = m.addIdle("Tree")
+      tree.addRectangleCollider("trunk", 10, 10)
+      watcher = new IdleCountingEntity(m.game, {name: "Watcher"})
+      m.game.addEntity(watcher)
+      watcher.position = BGE.Math.VectorOps.create(200, 200)
+      watcher.addRectangleCollider("body", 10, 10)
+      m.runFrame()
+      m.assertEqual(watcher.collisionCount, 0)
+
+      watcher.position = BGE.Math.VectorOps.create(5, 5)
+      m.runFrame()
+      m.runFrame()
+      m.assertTrue(watcher.collisionCount > 0)
+    end function
+
+    @it("an idle entity with colliders still gets onCollision()")
+    function _()
+      pickup = m.addIdle("Pickup")
+      pickup.addRectangleCollider("zone", 10, 10)
+      mover = m.addBusy("Mover")
+      mover.addRectangleCollider("body", 10, 10)
+      m.runFrame()
+
+      m.assertTrue(pickup.collisionCount > 0)
+      m.assertEqual(pickup.updateCount, 0)
+    end function
+
+    @it("an idle entity's colliders follow it after markMoved()")
+    function _()
+      tree = m.addIdle("Tree")
+      tree.addRectangleCollider("trunk", 10, 10)
+      watcher = m.addBusy("Watcher")
+      watcher.position = BGE.Math.VectorOps.create(200, 200)
+      watcher.addRectangleCollider("body", 10, 10)
+      m.runFrame()
+      m.runFrame()
+      m.assertEqual(watcher.collisionCount, 0)
+
+      tree.position = BGE.Math.VectorOps.create(200, 200)
+      tree.markMoved()
+      m.runFrame()
+      m.assertTrue(watcher.collisionCount > 0)
+    end function
+
+    @it("a static idle entity doesn't check for collisions itself")
+    function _()
+      wall = new IdleCountingEntity(m.game, {name: "Wall", idle: true, isStatic: true})
+      m.game.addEntity(wall)
+      wall.addRectangleCollider("body", 10, 10)
+      mover = m.addBusy("Mover")
+      mover.addRectangleCollider("body", 10, 10)
+      m.runFrame()
+
+      m.assertEqual(wall.collisionCount, 0)
+      m.assertTrue(mover.collisionCount > 0)
+    end function
+
+    @it("an idle entity's colliders are found by raycasts and collider queries")
+    function _()
+      tree = m.addIdle("Tree")
+      tree.position = BGE.Math.VectorOps.create(100, 0)
+      tree.addCircleCollider("trunk", 10)
+
+      hit = m.game.raycast(BGE.Math.VectorOps.create(0, 0), BGE.Math.VectorOps.create(1, 0))
+      m.assertNotInvalid(hit)
+      m.assertEqual(hit.entity.id, tree.id)
+      m.assertEqual(m.game.getColliders().Count(), 1)
+    end function
+
+    @it("drops an idle entity whose invalidateAfter() ran out before the collisions check it")
+    function _()
+      pickup = m.addIdle("Pickup")
+      pickup.addRectangleCollider("zone", 10, 10)
+      mover = m.addBusy("Mover")
+      mover.addRectangleCollider("body", 10, 10)
+      m.runFrame()
+      hitsBefore = mover.collisionCount
+
+      pickup.invalidateAfter(0)
+      m.runFrame()
+
+      m.assertEqual(mover.collisionCount, hitsBefore)
+      m.assertEqual(pickup.colliders.Count(), 0)
+    end function
+
+    @it("doesn't hand onCollision() an idle entity invalidated earlier in the frame")
+    function _()
+      pickup = m.addIdle("Pickup")
+      pickup.addRectangleCollider("zone", 10, 10)
+      mover = m.addBusy("Mover")
+      mover.addRectangleCollider("body", 10, 10)
+      m.runFrame()
+      hitsBefore = mover.collisionCount
+
+      ' e.g. by another entity's onUpdate(): its colliders are still in the compositor
+      pickup.invalidate()
+      m.game.processCollisionsForTest()
+
+      m.assertEqual(mover.collisionCount, hitsBefore)
+    end function
+
+    @it("hands onCollisionExit() no entity for an idle entity invalidated earlier in the frame")
+    function _()
+      pickup = m.addIdle("Pickup")
+      pickup.addRectangleCollider("zone", 10, 10)
+      mover = m.addBusy("Mover")
+      mover.addRectangleCollider("body", 10, 10)
+      m.runFrame()
+      m.assertTrue(mover.collisionCount > 0)
+
+      ' e.g. by another entity's onUpdate(): it's still in Game.Entities until destroyed
+      pickup.invalidate()
+      m.game.processCollisionsForTest()
+
+      m.assertEqual(mover.exitCount, 1)
+      m.assertFalse(mover.exitHadEntity)
+      m.assertFalse(mover.exitHadCollider)
+    end function
+
+    @describe("setIdle()")
+
+    @it("takes an entity out of the update loop from the next frame")
+    function _()
+      entity = m.addBusy("Torch")
+      m.runFrame()
+      m.assertEqual(entity.updateCount, 1)
+
+      entity.setIdle(true)
+      m.assertEqual(m.game.sortedEntities.Count(), 1, "still in the loop until the next frame")
+      m.runFrame()
+      m.runFrame()
+
+      m.assertEqual(entity.updateCount, 1)
+      m.assertEqual(m.game.sortedEntities.Count(), 0)
+      m.assertEqual(m.game.idleEntities.Count(), 1)
+      m.assertFalse(entity.movedLastFrame())
+    end function
+
+    @it("puts an idle entity back in the update loop")
+    function _()
+      entity = m.addIdle()
+      m.runFrame()
+      entity.setIdle(false)
+      m.runFrame()
+      m.runFrame()
+
+      m.assertEqual(entity.updateCount, 2)
+      m.assertEqual(m.game.idleEntities.Count(), 0)
+      m.assertFalse(entity.inIdleList)
+      entity.position = BGE.Math.VectorOps.create(30, 40)
+      m.game.processEntityUpdatesForTest(0.1)
+      m.assertTrue(entity.movedLastFrame(), "the loop finds its moves again")
+    end function
+
+    @it("ignores turning idle on and off within a frame")
+    function _()
+      entity = m.addBusy("Torch")
+      entity.setIdle(true)
+      entity.setIdle(false)
+      m.runFrame()
+
+      m.assertEqual(entity.updateCount, 1)
+      m.assertEqual(m.game.idleEntities.Count(), 0)
+    end function
+
+    @it("collides once turned idle with colliders, and stops when they're removed")
+    function _()
+      pickup = m.addBusy("Pickup")
+      mover = m.addBusy("Mover")
+      mover.addRectangleCollider("body", 10, 10)
+      pickup.setIdle(true)
+      m.runFrame()
+      pickup.addRectangleCollider("zone", 10, 10)
+      m.runFrame()
+      m.assertTrue(pickup.collisionCount > 0)
+
+      count = pickup.collisionCount
+      pickup.removeCollider("zone")
+      m.runFrame()
+      m.assertEqual(pickup.collisionCount, count)
+    end function
+
+    @it("files an entity whose idle was set directly after addEntity()")
+    function _()
+      entity = m.addBusy("Tree")
+      entity.idle = true
+      entity.setIdle(true)
+      m.runFrame()
+
+      m.assertTrue(entity.inIdleList)
+      m.assertEqual(m.game.sortedEntities.Count(), 0)
+    end function
+
+    @describe("removal")
+
+    @it("removes an idle entity invalidated after the collisions from the compositor before the next ones")
+    function _()
+      pickup = m.addIdle("Pickup")
+      pickup.addRectangleCollider("zone", 10, 10)
+      mover = m.addBusy("Mover")
+      mover.addRectangleCollider("body", 10, 10)
+      m.runFrame()
+
+      ' e.g. by the mover's onCollision()
+      pickup.invalidate()
+      m.game.processEntityUpdatesForTest(0.1)
+      m.assertEqual(pickup.colliders.Count(), 0)
+    end function
+
+    @it("drops an invalidated idle entity and its colliders")
+    function _()
+      entity = m.addIdle("Tree")
+      entity.addRectangleCollider("trunk", 10, 10)
+      entity.invalidate()
+      m.runFrame()
+
+      m.assertEqual(m.game.idleEntities.Count(), 0)
+      m.assertEqual(m.game.getColliders().Count(), 0)
+    end function
+
+    @it("destroys an idle entity with destroyEntity()")
+    function _()
+      entity = m.addIdle("Tree")
+      m.game.destroyEntity(entity)
+      m.runFrame()
+
+      m.assertTrue(entity.destroyed)
+      m.assertEqual(m.game.idleEntities.Count(), 0)
+      m.assertEqual(m.game.entityCount("Tree"), 0)
+    end function
+
+    @it("removes non-persistent idle entities on a scene change, keeps persistent ones")
+    function _()
+      m.game.defineScene(new BGE.GameScene(m.game, {name: "First"}))
+      m.game.defineScene(new BGE.GameScene(m.game, {name: "Second"}))
+      m.game.changeScene("First")
+      tree = m.addIdle("Tree")
+      keeper = new IdleCountingEntity(m.game, {name: "Keeper", idle: true, persistent: true})
+      m.game.addEntity(keeper)
+
+      m.game.changeScene("Second")
+      m.game.runEndOfFrameForTest()
+      m.runFrame()
+
+      m.assertEqual(tree.changeSceneCount, 1)
+      m.assertFalse(tree.isValid())
+      m.assertTrue(keeper.isValid())
+      m.assertEqual(m.game.idleEntities.Count(), 1)
+    end function
+
+    @describe("pausing")
+
+    @it("calls onPause() and onResume() on idle entities")
+    function _()
+      entity = m.addIdle()
+      m.game.Pause()
+      m.game.Resume()
+
+      m.assertEqual(entity.pauseCount, 1)
+      m.assertEqual(entity.resumeCount, 1)
+    end function
+
+    @it("doesn't tick a pauseable idle entity's invalidateAfter() while paused")
+    function _()
+      entity = m.addIdle()
+      entity.invalidateAfter(0)
+      m.game.Pause()
+      m.runFrame()
+      m.assertTrue(entity.isValid())
+      m.game.Resume()
+      m.runFrame()
+      m.assertFalse(entity.isValid())
+    end function
+
+    @describe("events")
+
+    @it("passes game events to idle entities")
+    function _()
+      entity = m.addIdle()
+      m.game.postGameEvent("hit", {})
+
+      m.assertEqual(entity.gameEventCount, 1)
+    end function
+
+    @it("tells idle entities about render quality changes")
+    function _()
+      entity = m.addIdle()
+      level = BGE.RenderQualityLevel.basic
+      if m.game.renderQuality.getLevel() = level
+        level = BGE.RenderQualityLevel.low
+      end if
+      m.game.setQualityLevel(level)
+
+      m.assertEqual(entity.qualityChangedCount, 1)
+    end function
+
+  end class
+
+  ' Counts the callbacks it receives.
+  class IdleCountingEntity extends BGE.GameEntity
+    updateCount = 0
+    drawBeginCount = 0
+    drawEndCount = 0
+    collisionCount = 0
+    pauseCount = 0
+    resumeCount = 0
+    changeSceneCount = 0
+    gameEventCount = 0
+    qualityChangedCount = 0
+    exitCount = 0
+    ' set by onCollisionExit(): whether it was handed an entity and a collider
+    exitHadEntity = false
+    exitHadCollider = false
+    destroyed = false
+
+    ' Explicit fully-qualified constructor - see ControlsCountingEntity in Game.spec.bs.
+    sub new(gameEngine as BGE.Game, args = {} as roAssociativeArray)
+      super(gameEngine, args)
+    end sub
+
+    override sub onUpdate(deltaTime as float)
+      m.updateCount++
+    end sub
+
+    override sub onDrawBegin(gameRenderer as BGE.Renderer, uiRenderer as BGE.Renderer)
+      m.drawBeginCount++
+    end sub
+
+    override sub onDrawEnd(gameRenderer as BGE.Renderer, uiRenderer as BGE.Renderer)
+      m.drawEndCount++
+    end sub
+
+    override sub onCollision(myCollider as BGE.Collider, otherCollider as BGE.Collider, otherEntity as BGE.GameEntity)
+      m.collisionCount++
+    end sub
+
+    override sub onCollisionExit(myCollider as BGE.Collider, otherCollider as BGE.Collider, otherEntity as BGE.GameEntity)
+      m.exitCount++
+      m.exitHadEntity = invalid <> otherEntity
+      m.exitHadCollider = invalid <> otherCollider
+    end sub
+
+    override sub onPause()
+      m.pauseCount++
+    end sub
+
+    override sub onResume(pauseTimeMs as integer)
+      m.resumeCount++
+    end sub
+
+    override sub onChangeScene(newScene as BGE.GameScene)
+      m.changeSceneCount++
+    end sub
+
+    override sub onGameEvent(eventName as string, data as roAssociativeArray)
+      m.gameEventCount++
+    end sub
+
+    override sub onQualityChanged(level as BGE.RenderQualityLevel)
+      m.qualityChangedCount++
+    end sub
+
+    override sub onDestroy()
+      m.destroyed = true
+    end sub
+  end class
+
+  ' Turns idle on in onCreate(), before addEntity() files it.
+  class IdleInOnCreateEntity extends BGE.GameEntity
+    sub new(gameEngine as BGE.Game, args = {} as roAssociativeArray)
+      super(gameEngine, args)
+    end sub
+
+    override sub onCreate(args as roAssociativeArray)
+      m.idle = true
+    end sub
+  end class
+
+end namespace
