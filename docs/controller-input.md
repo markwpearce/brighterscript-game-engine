@@ -183,8 +183,8 @@ The press that closes a panel or a line of dialogue is often still held when gam
 resumes. `game.controls.blockUntilReleased("attack")` makes an action read as not pressed or
 held until its button is released; `blockHeldActions()` does that for every held action.
 `game.suppressInputUntilRelease()` goes further and drops held buttons' raw input to
-`onInput()` and the UI too. `game.popModal()` calls it for you, and `game.pushModal()` calls
-`blockHeldActions()` - see [Menus and Panels](/ui-menus).
+`onInput()` and the UI too. `game.popModal()` calls it for you, and `game.pushModal()` blocks
+the actions pressed that frame (`blockPressedActions()`) - see [Menus and Panels](/ui-menus).
 
 ## Simulator analog sticks
 

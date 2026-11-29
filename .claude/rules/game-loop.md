@@ -34,7 +34,7 @@ Callbacks can delete entities or change scene mid-frame: re-check `isValidEntity
 
 ## Input (`GameInput`)
 - `x`/`y` are world space, +y up (only the final canvas projection flips y).
-- Modals: `game.pushModal()`/`popModal()` (counted pause; push blocks held actions since entities still update the rest of that frame; every pop calls `suppressInputUntilRelease()`). Changing scene resumes unless `keepPauseOnSceneChange`. `BGE.PauseMenu` is the stock pause entity.
+- Modals: `game.pushModal()`/`popModal()` (counted pause; push blocks actions pressed that frame since entities still update the rest of that frame; every pop calls `suppressInputUntilRelease()`). Changing scene resumes unless `keepPauseOnSceneChange`. `BGE.PauseMenu` is the stock pause entity.
 - Quit on `input.isRemoteBack()`, not `isButton("back")` (gamepad B aliases to back).
 - Fires on press **and** release — guard one-shots with `input.press and input.isButton(...)`.
 - `GetRemoteID()` returns `"BT:1"`/`"IR:1"`; only trust `GetValue(axis)` analog data for `"BT:"`.
