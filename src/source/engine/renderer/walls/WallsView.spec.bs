@@ -328,6 +328,154 @@ namespace tests
       m.assertNear(360 - 640 * 50 / 200, view.ceilingBottom[0], 0.5)
     end function
 
+    @it("bounds each ray's window by the canvas's top and side edges as worked out ray by ray")
+    function _()
+      ' no walls, so the walk leaves every ray's window as set up
+      walls = [] as BGE.WallSegment[]
+      bsp = new BGE.WallsBsp(walls)
+      ' heading, pitch, roll
+      for each c in [[0.0, 0.0, 0.0], [0.4, -0.6, 0.0], [-0.3, -0.35, 0.0], [0.2, 0.3, 0.0], [0.0, -0.5, 25.0], [1.1, -0.2, -40.0], [0.0, 0.4, 70.0]]
+        m.camera.orientation = BGE.Math.VectorOps.create(-sin(c[0]) * cos(c[1]), sin(c[1]), -cos(c[0]) * cos(c[1]))
+        m.camera.rollDegrees = c[2]
+        m.camera.computeWorldToCameraMatrix()
+        view = new BGE.WallsView(walls, bsp)
+        m.assertTrue(view.update(m.camera, 8))
+        expected = m.rayWindowTops(view)
+        actual = (view as dynamic).rayHigh
+        sawBound = false
+        for i = 0 to view.rayCount - 1
+          if expected[i] > 1.0e29
+            m.assertTrue(actual[i] > 1.0e29, `${FormatJson(c)} ray ${i}`)
+          else
+            sawBound = true
+            m.assertNear(expected[i], actual[i], 1.0e-4)
+          end if
+        end for
+        m.assertTrue(sawBound, FormatJson(c))
+      end for
+      m.camera.rollDegrees = 0
+    end function
+
+    @it("takes the pitched path despite float error in the camera matrix")
+    function _()
+      wall = m.across(-300, 30)
+      bsp = new BGE.WallsBsp([wall])
+      m.camera.orientation = BGE.Math.VectorOps.create(0, sin(-0.3), -cos(-0.3))
+      m.camera.computeWorldToCameraMatrix()
+      exact = new BGE.WallsView([wall], bsp)
+      m.assertTrue(exact.update(m.camera, 8))
+      m.assertTrue(exact.usedPitchedPath)
+      ' a device's float inverse is off by about 1.5e-5
+      mat = m.camera.worldToCamera
+      mat[0][1] = mat[0][1] + 2.0e-5
+      mat[1][0] = mat[1][0] - 2.0e-5
+      mat[2][0] = mat[2][0] + 2.0e-5
+      view = new BGE.WallsView([wall], bsp)
+      m.assertTrue(view.update(m.camera, 8))
+      m.assertTrue(view.usedPitchedPath)
+      m.assertEqual(exact.pieceCount, view.pieceCount)
+      for k = 0 to view.pieceCount - 1
+        m.assertNear(exact.pieceX[k], view.pieceX[k], 0.1)
+        m.assertNear(exact.pieceY[k], view.pieceY[k], 0.1)
+      end for
+      ' a real roll still takes the general one
+      m.camera.rollDegrees = 1
+      m.camera.computeWorldToCameraMatrix()
+      m.assertTrue(view.update(m.camera, 8))
+      m.assertFalse(view.usedLevelPath)
+      m.camera.rollDegrees = 0
+    end function
+
+    @it("doesn't draw a slight real pitch as level")
+    function _()
+      wall = m.across(-300, 30)
+      bsp = new BGE.WallsBsp([wall])
+      ' 3e-4 rad: well above float error, and over half a pixel near the top edge if drawn level
+      m.camera.orientation = BGE.Math.VectorOps.create(0, sin(-3.0e-4), -cos(-3.0e-4))
+      m.camera.computeWorldToCameraMatrix()
+      view = new BGE.WallsView([wall], bsp)
+      m.assertTrue(view.update(m.camera, 8))
+      m.assertFalse(view.usedLevelPath)
+    end function
+
+    @it("works the strips' leans out again when the pitch changes")
+    function _()
+      wall = m.across(-300, 30)
+      bsp = new BGE.WallsBsp([wall])
+      view = new BGE.WallsView([wall], bsp)
+      for each pitch in [-0.3, -0.3 + 1.0e-6, -0.25]
+        m.camera.orientation = BGE.Math.VectorOps.create(0, sin(pitch), -cos(pitch))
+        m.camera.computeWorldToCameraMatrix()
+        m.assertTrue(view.update(m.camera, 8))
+        m.assertTrue(view.usedPitchedPath)
+        fresh = new BGE.WallsView([wall], bsp)
+        m.assertTrue(fresh.update(m.camera, 8))
+        m.assertEqual(fresh.pieceCount, view.pieceCount)
+        for k = 0 to view.pieceCount - 1
+          m.assertNear(fresh.pieceAngle[k], view.pieceAngle[k], 0.01)
+        end for
+      end for
+    end function
+
+    ' Each ray's window top before any wall, worked out ray by ray as the walk once did.
+    private function rayWindowTops(view as BGE.WallsView) as float[]
+      camera = m.camera
+      mat = camera.worldToCamera
+      m0 = mat[0]
+      m1 = mat[1]
+      m2 = mat[2]
+      lf = view.levelForward
+      lr = view.levelRight
+      focal = camera.getFocalLength()
+      hw = camera.frameSize.x * 0.5
+      hh = camera.getPrincipalY()
+      c1x = m1[0]
+      c1y = m1[1]
+      c1z = m1[2]
+      den = focal * c1y + hh * c1z
+      rightDen = focal * c1x + hw * c1z
+      leftDen = hw * c1z - focal * c1x
+      x0 = lf.x * m0[0] + lf.z * m2[0]
+      x1 = lr.x * m0[0] + lr.z * m2[0]
+      z0 = lf.x * m0[2] + lf.z * m2[2]
+      z1 = lr.x * m0[2] + lr.z * m2[2]
+      tops = [] as float[]
+      for i = 0 to view.rayCount - 1
+        top = 1.0e30
+        t = view.firstTan + i * view.tanStep
+        if abs(den) > 1.0e-9
+          dx = lf.x + lr.x * t
+          dz = lf.z + lr.z * t
+          c0y = dx * m0[1] + dz * m2[1]
+          c0z = dx * m0[2] + dz * m2[2]
+          e = (-hh * c0z - focal * c0y) / den
+          if c0z + e * c1z < 0
+            top = e + 0.001
+          end if
+        end if
+        for each side in [[rightDen, (-hw * z0 - focal * x0), (-hw * z1 - focal * x1)], [leftDen, (focal * x0 - hw * z0), (focal * x1 - hw * z1)]]
+          if side[0] > 1.0e-9
+            a = side[1] / side[0]
+            b = side[2] / side[0]
+            f0 = z0 + a * c1z
+            f1 = z1 + b * c1z
+            reach = 0.0
+            if b > 0
+              reach = view.tanStep
+            end if
+            if f0 + f1 * t < 0 and f0 + f1 * (t + view.tanStep) < 0
+              e = a + b * (t + reach) + 0.001
+              if e < top
+                top = e
+              end if
+            end if
+          end if
+        end for
+        tops.push(top)
+      end for
+      return tops
+    end function
+
     private function innerPieces(view as BGE.WallsView) as object[]
       pieces = []
       for k = 0 to view.pieceCount - 1
