@@ -1,6 +1,7 @@
 import "../World.bs"
 import "../Entities/Torch.bs"
 import "../Entities/Prop.bs"
+import "../Entities/PropModel.bs"
 import "../Entities/CryptDoorway.bs"
 import "../Entities/Enemy.bs"
 import "../Entities/EnemyTypes.bs"
@@ -14,6 +15,14 @@ import "../Audio.bs"
 import "ThirdPersonScene.bs"
 import "pkg:/source/engine/sceneFlow/SpawnPoints.bs"
 import "pkg:/source/engine/gridMaps/GridSides.bs"
+
+' A solid on the floor: its -x, -z corner and its size, in world units
+interface CryptFootprint extends roAssociativeArray
+  x as float
+  z as float
+  width as float
+  depth as float
+end interface
 
 ' A torch-lit stone maze under the graveyard, three levels deep (CryptLevels; args.level, 1 by
 ' default). The undead sleep in its corridors until they see the knight, then find their way
@@ -53,9 +62,18 @@ class CryptScene extends ThirdPersonScene
     cryptWall: "pkg:/sprites/crypt_wall.webp",
     cryptAlcove: "pkg:/sprites/crypt_alcove.webp",
     cryptRubble: "pkg:/sprites/crypt_rubble.webp",
+    cryptBlock: "pkg:/sprites/crypt_block.webp",
     cryptBones: "pkg:/sprites/crypt_bones.webp",
-    cryptAltar: "pkg:/sprites/crypt_altar.webp"
+    cryptSkulls: "pkg:/sprites/crypt_skulls.webp",
+    cryptRibs: "pkg:/sprites/crypt_ribs.webp"
   }
+  ' The sprites scattered on `r` and `b` cells
+  private clutter as roAssociativeArray = {
+    r: ["cryptRubble", "cryptBlock"],
+    b: ["cryptBones", "cryptSkulls", "cryptRibs"]
+  }
+  ' Each altar's footprint, made solid once the walls are
+  private altarFootprints as CryptFootprint[] = []
 
   sub new(game as BGE.Game)
     super(game)
@@ -75,7 +93,7 @@ class CryptScene extends ThirdPersonScene
       m.loadSceneAtlas(loader, kind.atlas)
     end for
     m.loadSceneBitmaps(loader, m.bitmapPaths)
-    m.loadSceneModels(loader, {bonfire: "pkg:/models/props/bonfire.obj"})
+    m.loadSceneModels(loader, {bonfire: "pkg:/models/props/bonfire.obj", altar: "pkg:/models/props/altar.obj"})
   end sub
 
   override sub onCreate(args as roAssociativeArray)
@@ -87,6 +105,7 @@ class CryptScene extends ThirdPersonScene
     m.enemySpots = []
     m.sealSolidId = ""
     m.sealFlames = []
+    m.altarFootprints = []
     m.game.setBackgroundColor(&h000000FF)
     layout = new CryptLayout(m.levelInfo.layout)
     m.layout = layout
@@ -108,6 +127,9 @@ class CryptScene extends ThirdPersonScene
       m.addCellContents(cell)
     end for
     solids = m.layout.toSolidWorld()
+    for each footprint in m.altarFootprints
+      solids.addSolid(footprint.x, footprint.z, footprint.width, footprint.depth)
+    end for
     m.addBonfires(m.layout, solids)
 
     ' Where he arrives, by the way he came in (args.from). Down from above (or the graveyard):
@@ -349,28 +371,59 @@ class CryptScene extends ThirdPersonScene
       cryptProp = new Prop(m.game)
       m.game.addEntity(cryptProp, {x: spot.x, z: spot.z, bitmap: "cryptAlcove", turn: BGE.GridSides.wallRotation(wallSides[0])})
     else if cell.kind = "A" and wallSides.Count() > 0
-      spot = m.onWall(center, wallSides[0], World.metres(1))
-      cryptProp = new Prop(m.game)
-      m.game.addEntity(cryptProp, {x: spot.x, z: spot.z, bitmap: "cryptAltar"})
+      m.addAltar(center, wallSides[0])
       m.addTorch(center, wallSides[0], FlameKind.spirit)
       m.addDoorway(cell)
     else if cell.kind = "r" or cell.kind = "b"
-      bitmap = "cryptRubble"
-      if cell.kind = "b"
-        bitmap = "cryptBones"
-      end if
-      ' Off to one side, out of the middle of the corridor
-      spot = center
-      if wallSides.Count() > 0
-        spot = m.onWall(center, wallSides[0], World.metres(0.8))
-      end if
-      cryptProp = new Prop(m.game)
-      m.game.addEntity(cryptProp, {x: spot.x, z: spot.z, bitmap: bitmap})
+      m.addClutter(cell, center, wallSides)
     else if cell.kind = "E" or cell.kind = "D"
       m.addDoorway(cell)
     else if invalid <> m.enemyKinds[cell.kind]
       m.enemySpots.push(cell)
     end if
+  end sub
+
+  ' An altar against the wall on `side`, facing into the cell, where the knight can remember the
+  ' dead (town.json's altar node)
+  private sub addAltar(center as BGE.Math.Vector, side as string)
+    spot = m.onWall(center, side, World.metres(1))
+    turn = BGE.GridSides.wallRotation(side)
+    altar = new PropModel(m.game)
+    width = World.metres(1.9)
+    depth = World.metres(1)
+    m.game.addEntity(altar, {x: spot.x, z: spot.z, model: "altar", turn: turn, width: width, height: World.metres(1.4), depth: depth, blocksCamera: false})
+    m.talkers.add(altar, altar.id, "remember the dead", "altar")
+    ' across the corridor's width when it faces east or west
+    if side = "e" or side = "w"
+      swap = width
+      width = depth
+      depth = swap
+    end if
+    m.altarFootprints.push({x: spot.x - width / 2, z: spot.z - depth / 2, width: width, depth: depth} as CryptFootprint)
+  end sub
+
+  ' Three or four heaps of rubble (`r`) or bones (`b`) along the cell's walls, out of the middle of
+  ' the corridor; which, and where, comes from the cell so a level looks the same every visit
+  private sub addClutter(cell as BGE.CharGridCell, center as BGE.Math.Vector, wallSides as string[])
+    kinds = m.clutter[cell.kind] as string[]
+    seed = cell.col * 7 + cell.row * 13
+    count = 3 + seed mod 2
+    for i = 0 to count - 1
+      ' along the wall (or across the cell), from -1.8 to 1.8 m
+      along = World.metres((((seed * 3 + i * 5) mod 7) - 3) * 0.6)
+      if wallSides.Count() > 0
+        side = wallSides[(seed + i) mod wallSides.Count()]
+        spot = m.onWall(center, side, World.metres(0.6 + 0.3 * ((seed + i) mod 3)))
+        delta = BGE.GridSides.offset(side)
+        spot = BGE.Math.VectorOps.create(spot.x + delta[1] * along, 0, spot.z + delta[0] * along)
+      else
+        ' no wall to lie along: spread round the middle, so the heaps don't stack on one spot
+        spot = BGE.Math.VectorOps.create(center.x + along, 0, center.z + World.metres((((seed + i * 3) mod 5) - 2) * 0.8))
+      end if
+      cryptProp = new Prop(m.game)
+      ' a little bigger than drawn: at 32 px a metre they're lost on the flagstones
+      m.game.addEntity(cryptProp, {x: spot.x, z: spot.z, bitmap: kinds[(seed + i) mod kinds.Count()], scale: 1.5})
+    end for
   end sub
 
   ' A point `inset` in from the middle of a cell's wall on `side`

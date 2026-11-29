@@ -191,6 +191,25 @@ def t_cryptfront():
     d.rectangle([cx - 1, T // 16, cx + 1, T // 5], fill=(110, 112, 114, 255))                     # carved cross
     d.rectangle([cx - T // 20, T // 10, cx + T // 20, T // 10 + 2], fill=(110, 112, 114, 255))
     return im
+def t_altar():       # u 0-0.75: the altar's carved front (a skull, names cut in rows); u 0.75-1: candle wax
+    im = blocks(T, T, max(5, T // 8), T // 4, T // 2, (82, 82, 84), (40, 40, 42), 32); d = ImageDraw.Draw(im); r = rng(33)
+    fw = T * 3 // 4
+    d.rectangle([4, 6, fw - 5, T - 6], fill=(58, 58, 60, 255))                                     # sunk panel
+    d.rectangle([5, 7, fw - 6, T - 7], fill=(70, 70, 72, 255))
+    cx = fw // 2
+    d.ellipse([cx - 6, 11, cx + 6, 23], fill=(150, 146, 134, 255))                                 # skull relief
+    d.rectangle([cx - 3, 21, cx + 3, 26], fill=(150, 146, 134, 255))
+    d.ellipse([cx - 4, 15, cx - 1, 18], fill=(30, 28, 28, 255)); d.ellipse([cx + 1, 15, cx + 4, 18], fill=(30, 28, 28, 255))
+    for y in range(31, T - 10, 5):                                                                 # names, worn smooth
+        x = 9
+        while x < fw - 10:
+            w = r.randint(3, 8)
+            d.line([x, y, min(x + w, fw - 10), y], fill=(44, 44, 46, 255)); x += w + r.randint(2, 4)
+    wax = Image.new("RGBA", (T - fw, T), (214, 204, 176, 255)); wd = ImageDraw.Draw(wax)
+    for x in range(T - fw):
+        wd.line([x, 0, x, r.randint(0, 6)], fill=(236, 226, 196, 255))                               # drips at the top
+    im.paste(noise(wax, 4, 34), (fw, 0))
+    return noise(im, 3, 35)
 def t_wood():
     r = rng(12); im = Image.new("RGBA", (T, T), (78, 56, 36, 255)); d = ImageDraw.Draw(im)
     for x in range(0, T, T // 8):
@@ -285,7 +304,7 @@ TILES = [  # name, builder          grid position = index (row-major)
     ("wood", t_wood), ("wellstone", t_wellstone), ("water", t_water), ("fence", t_fence),
     ("keepdoor", t_keepdoor), ("iron", t_iron), ("merlons", t_merlons), ("banner", t_banner),
     ("canvas", t_canvas), ("tentfront", t_tentfront), ("palisade", t_palisade), ("totem", t_totem),
-    ("shopfront", t_shopfront), ("awning", t_awning), ("shopsign", t_shopsign),
+    ("shopfront", t_shopfront), ("awning", t_awning), ("shopsign", t_shopsign), ("altar", t_altar),
 ]
 TILE_INDEX = {n: i for i, (n, _) in enumerate(TILES)}
 
@@ -528,6 +547,21 @@ def models():
     m = Model("totem"); s, h = 0.25, 3.0
     box_walls(m, -s, s, -s, s, 0, h, ("totem",), ("totem",), ("totem",), ("totem",))
     prism(m, (-0.7, 2.55, 0), (0.7, 2.75, 0), 0.08, "wood")
+    out.append(m)
+
+    # --- crypt altar: a plinth, a carved block and a slab, candles on top; 1.8 x 0.96 m, its
+    # carved front facing +Z
+    m = Model("altar")
+    side = lambda u, v: ("cryptside", (0, 0, u, v))
+    box_walls(m, -0.95, 0.95, -0.5, 0.5, 0, 0.2, side(1, .2), side(1, .2), side(.5, .2), side(.5, .2))
+    m.quad((-0.95, 0.2, 0.5), (0.95, 0.2, 0.5), (0.95, 0.2, 0.38), (-0.95, 0.2, 0.38), "flag", (0, 0, 1, .06))   # plinth step
+    box_walls(m, -0.75, 0.75, -0.38, 0.38, 0.2, 1.0, ("altar", (0, 0, .75, 1)), side(.8, .45), side(.4, .45), side(.4, .45))
+    box_walls(m, -0.9, 0.9, -0.48, 0.48, 1.0, 1.12, side(1, .06), side(1, .06), side(.5, .06), side(.5, .06))
+    m.quad((-0.9, 1.12, 0.48), (0.9, 1.12, 0.48), (0.9, 1.12, -0.48), (-0.9, 1.12, -0.48), "flag", (0, 0, .9, .48))
+    for cx, cz, h in ((-0.68, 0.12, 0.26), (-0.55, -0.2, 0.18), (0.62, 0.05, 0.22)):
+        c = 0.035
+        box_walls(m, cx - c, cx + c, cz - c, cz + c, 1.12, 1.12 + h, *([("altar", (.78, 0, .97, 1))] * 4))
+        m.quad((cx - c, 1.12 + h, cz + c), (cx + c, 1.12 + h, cz + c), (cx + c, 1.12 + h, cz - c), (cx - c, 1.12 + h, cz - c), "altar", (.8, .95, .95, 1))
     out.append(m)
 
     # --- crate: 0.9 m of planks, with a lid
