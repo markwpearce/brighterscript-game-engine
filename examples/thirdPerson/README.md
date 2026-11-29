@@ -190,7 +190,7 @@ The knight and the monsters are re-rendered from Flare-style Blender sources (Cl
 | Sheet | Source | Frames per direction | Untrimmed cell | Texture |
 | --- | --- | --- | --- | --- |
 | `knight.webp` | [`isometric_hero_heroine_blend.zip`](https://opengameart.org/content/isometric-hero-and-heroine): `steel_armor.blend` with `male_head1`, no gear, plus the moves `tools/knight-moves.py` keys | 54 | 92×92 | 13.0 MB |
-| `knight_<gear>.webp` | the same, one item each: `longsword`, `greatsword`, `shortsword`, `shield`, `buckler` (only the equipped weapon and shield are loaded) | 54 | 92×92 | 2.1-3.9 MB each |
+| `knight_<gear>.webp` | the same, one item each: `longsword`, `greatsword`, `shortsword`, `shield`, `buckler`, `kite` (only the equipped weapon and shield are loaded) | 54 | 92×92 | 2.1-3.9 MB each |
 | `skeleton.webp` | `skeleton_0.blend` | 30 | 112×75 | 8.2 MB |
 | `orc.webp` | `orc_flare_0.blend`, layer 2 (hand axe) | 29 | 102×84 | 7.0 MB |
 | `orc_heavy.webp` | `orc_flare_0.blend`, layer 5 (armour, shield, axe) | 26 | 116×101 | 9.2 MB |
@@ -229,7 +229,12 @@ Blender -b <converted>/knife_hobgoblin.blend --python ../../tools/render-charact
 Blender -b <converted>/Werewolf.blend --python ../../tools/render-character.py -- --config tools/characters.py --character werewolf --height 76 --packed --mirror --out <somewhere>/werewolf.webp
 ```
 
-The knight's gear comes out as layers beside his sheet (`knight_longsword.webp`/`.json`, ...: `gear` in `tools/characters.py`): the same frames and cell, each item alone with the body held out of it, so `Knight.showGear()` draws the equipped weapon and shield over him with `addSpriteLayer()` and they line up in every direction and frame. Each gear frame's `layerOrder` ranks the item by depth among all the gear in that frame, so the sword and shield draw in view order (it changes within most directions, as he swings). His own sheet has no gear. Each item's `layer` in `Items.bs` names its sheet. The Kite Shield isn't on the rig yet, so it shows the Knight's Shield.
+The knight's gear comes out as layers beside his sheet (`knight_longsword.webp`/`.json`, ...: `gear` in `tools/characters.py`): the same frames and cell, each item alone with the body held out of it, so `Knight.showGear()` draws the equipped weapon and shield over him with `addSpriteLayer()` and they line up in every direction and frame. Each gear frame's `layerOrder` ranks the item by depth among all the gear in that frame, so the sword and shield draw in view order (it changes within most directions, as he swings). The knight loads his equipped gear himself (`Game.loadSpriteAtlas()`, at his body's scale, `KnightSheets.scale()`), so the inventory can swap it mid-scene, and drops what he put away. The gear sheets are WebP quality 50 (`gearQuality`), the other sheets 65, which keeps the zip under 7 MB. On the Express the two layers cost about 1.8 ms a frame (the town square, camera still: 22.4 fps against 23.3 without them). His own sheet has no gear. Each item's `layer` in `Items.bs` names its sheet. The Kite Shield isn't a Hero item: `tools/kite-shield.py` (Blender 5, after `knight-moves.py`) builds `kite_shield.blend` from the converted `shield.blend`, the kite from `art/kite_shield/` in the heavy shield's place on the forearm, a little taller, its oak brightened:
+
+```
+Blender -b --python tools/kite-shield.py -- <converted> art/kite_shield
+```
+
 
 Copy the `.webp` sheets and the `.json` into `src/sprites`. Without `--packed` it writes a full grid instead, wrapping at `--columns`. Add `--mirror` to render only the front-to-back half of the directions, for `DrawableOrientedSprite.mirrorBuckets`.
 

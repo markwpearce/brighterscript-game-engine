@@ -99,8 +99,10 @@ loader.loadSpriteAtlas("knight", "pkg:/sprites/knight.json", {scale: 1})
 ```
 
 `BGE.getDefaultSpriteAtlasScale()` is the default. A packed atlas's frames sit edge to edge, so a
-shrunk frame can pick up a sliver of its neighbour along an edge. `game.loadSpriteAtlas()` always
-loads at full size.
+shrunk frame can pick up a sliver of its neighbour along an edge. `game.loadSpriteAtlas()` loads at
+full size unless you pass a `scale` too (`game.loadSpriteAtlas("sword", path, {scale: 0.85})`): it
+decodes each sheet at full size and then draws it smaller, so keep that for small atlases, such as
+gear swapped in mid-scene.
 
 ## Tiled maps
 
