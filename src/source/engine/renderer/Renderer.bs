@@ -195,6 +195,13 @@ namespace BGE
     private occlusionMapVersion as integer = 0
     private occlusionMapBuildCount as integer = 0
     private occludedCountLastFrame as integer = 0
+    ' Parked scene objects (SceneObject.staysParked()) and the projection they were judged by
+    private parkedCountLastFrame as integer = 0
+    private parkProjectionVersion as integer = -1
+    private parkCameraId as integer = -1
+    private parkView as BGE.SceneObjectParkView = {active: false, moved: false, x: 0, y: 0, z: 0, moveSum: 0, turnSum: 0, epoch: 0, frame: 0}
+    ' the camera's position, view direction, up and right as of the last park view
+    private parkLastCamera as float[] = []
     private occlusionMsLastFrame as integer = 0
     private occlusionTestsLastFrame as integer = 0
     private occlusionTimer as roTimespan = CreateObject("roTimespan")
@@ -844,6 +851,14 @@ namespace BGE
       return m.occludedCountLastFrame
     end function
 
+    ' How many scene objects were parked in the last rendered frame: still, culled and wholly
+    ' out of view, so neither updated nor drawn.
+    '
+    ' @return {integer}
+    function getParkedCountLastFrame() as integer
+      return m.parkedCountLastFrame
+    end function
+
     ' How long occlusion culling took in the last rendered frame, in whole milliseconds.
     '
     ' @return {integer}
@@ -969,6 +984,13 @@ namespace BGE
         end if
         cam3d.fadeDistanceScaleLimit = limit
       end if
+      view = m.updateParkView()
+      epoch = view.epoch
+      moveSum = view.moveSum
+      turnSum = view.turnSum
+      frame = view.frame
+      cam = m.camera
+      m.parkedCountLastFrame = 0
       for each sceneObj in m.sceneObjects
         ' Checked for every static object (not just enabled ones) - a disabled object never
         ' reaches update() below, so this is the only place a static object *becoming*
@@ -987,7 +1009,29 @@ namespace BGE
         sceneObj.hiddenByWallsThisFrame = false
         ' Drawable.isEnabled(), inlined: this runs for every object every frame
         owner = drawable.owner
-        if drawable.enabled and (invalid = owner or owner.enabled)
+        enabled = drawable.enabled and (invalid = owner or owner.enabled)
+        ' Still parked (SceneObject.staysParked()), checked inline: nothing moved or reshaped it
+        ' and the camera can't have brought it into view. An isStatic owner's drawables are
+        ' taken not to move by themselves.
+        parked = false
+        if enabled and sceneObj.isParked
+          parked = sceneObj.parkEpoch = epoch and moveSum + sceneObj.parkReach * turnSum < sceneObj.parkLimit and drawable.geometryVersion = sceneObj.parkGeometryVersion and drawable.drawMode = sceneObj.parkDrawMode and not drawable.motionChecker.movedLastFrame and not drawable.isOccluder and not drawable.castsFogSilhouette and drawable.fadeDistanceScale <= 1
+          if parked and invalid <> owner
+            parked = not owner.motionChecker.movedLastFrame
+          end if
+          if parked and (invalid = owner or not owner.isStatic)
+            parked = not drawable.hasPendingTransformChange()
+          end if
+          if parked and sceneObj.parkReleaseFrame = frame
+            sceneObj.releaseParkedDrawings()
+          end if
+        end if
+        if not parked and enabled
+          parked = sceneObj.staysParked(cam, view)
+        end if
+        if parked
+          m.parkedCountLastFrame++
+        else if enabled
           if m.profileStages
             start = m.occlusionTimer.TotalMilliseconds()
             sceneObj.update(m.camera)
@@ -1006,6 +1050,87 @@ namespace BGE
         end if
       end for
     end sub
+
+    ' This frame's camera for SceneObject.staysParked(): adds up how far it moved and turned
+    ' since the epoch, which a change of the view's shape (or of camera) moves on.
+    '
+    ' @return {BGE.SceneObjectParkView}
+    private function updateParkView() as BGE.SceneObjectParkView
+      view = m.parkView
+      view.frame++
+      cam = m.camera
+      view.moved = cam.movedLastFrame()
+      newEpoch = cam.projectionVersion <> m.parkProjectionVersion or cam.farDistanceChangedThisFrame() or cam.name <> "Camera3d" or cam.instanceId <> m.parkCameraId
+      m.parkProjectionVersion = cam.projectionVersion
+      m.parkCameraId = cam.instanceId
+      ' a shear camera's sides are built from corner rays, which this bound doesn't cover
+      view.active = cam.name = "Camera3d"
+      if view.active
+        view.active = (cam as Camera3d).pitchMode <> CameraPitchMode.shear
+      end if
+      if not view.active
+        view.epoch++
+        return view
+      end if
+      if not view.moved and not newEpoch
+        return view
+      end if
+      cam3d = cam as Camera3d
+      p = cam3d.position
+      f = cam3d.getViewForward()
+      u = cam3d.getUpVector()
+      r = cam3d.getRightVector()
+      ' z read without ??, which compiles to a function call per use
+      pz = p.z
+      if invalid = pz
+        pz = 0
+      end if
+      fz = f.z
+      if invalid = fz
+        fz = 0
+      end if
+      uz = u.z
+      if invalid = uz
+        uz = 0
+      end if
+      rz = r.z
+      if invalid = rz
+        rz = 0
+      end if
+      last = m.parkLastCamera
+      ' float sums lose precision as they grow, so start again now and then
+      if newEpoch or view.moveSum > 100000 or view.turnSum > 1000
+        view.epoch++
+        view.moveSum = 0
+        view.turnSum = 0
+      else
+        dx = p.x - last[0]
+        dy = p.y - last[1]
+        dz = pz - last[2]
+        view.moveSum += Sqr(dx * dx + dy * dy + dz * dz)
+        dx = f.x - last[3]
+        dy = f.y - last[4]
+        dz = fz - last[5]
+        df = Sqr(dx * dx + dy * dy + dz * dz)
+        dx = u.x - last[6]
+        dy = u.y - last[7]
+        dz = uz - last[8]
+        du = Sqr(dx * dx + dy * dy + dz * dz)
+        dx = r.x - last[9]
+        dy = r.y - last[10]
+        dz = rz - last[11]
+        dr = Sqr(dx * dx + dy * dy + dz * dz)
+        ' How far any frustum normal can have moved (Camera3d setNormals()): left and right turn
+        ' the view direction about up (at most 3 df + 3 du), top and bottom about right (at most
+        ' 2 df + dr), and the draw distance faces along it (df)
+        view.turnSum += 3 * df + 3 * du + dr
+      end if
+      view.x = p.x
+      view.y = p.y
+      view.z = pz
+      m.parkLastCamera = [p.x, p.y, pz, f.x, f.y, fz, u.x, u.y, uz, r.x, r.y, rz]
+      return view
+    end function
 
     ' Judges which scene objects this frame's occluders hide (see SceneObject.occludedThisFrame),
     ' rebuilding the span map only when something it depends on changed.
@@ -1263,7 +1388,7 @@ namespace BGE
       ' stable depth order (stableSortKey, #59), so each bucket is too.
       buckets = []
       for each sceneObj in m.sceneObjects
-        isDynamicItem = sceneObj.isEnabled() and not sceneObj.drawsInFixedStage() and (not sceneObj.isStatic or not sceneObj.isReadyForStaticBspBuild(m.camera))
+        isDynamicItem = not sceneObj.isParked and sceneObj.isEnabled() and not sceneObj.drawsInFixedStage() and (not sceneObj.isStatic or not sceneObj.isReadyForStaticBspBuild(m.camera))
         if isDynamicItem and sceneObj.negDistanceFromCamera >= 0
           sceneObj.markSkippedBehindCamera(m.camera)
         else if isDynamicItem
@@ -1296,7 +1421,7 @@ namespace BGE
         ' on the next needsStaticTreeRebuild pass - see checkStaticEnabledStateChanged()),
         ' so this check (matching the legacy sorted path's own isEnabled() gate) is
         ' what keeps a disabled object from drawing out of a stale tree in the meantime.
-        if sceneObj.isEnabled()
+        if not sceneObj.isParked and sceneObj.isEnabled()
           m.drawSortedObject(sceneObj)
         end if
       end for
@@ -1487,7 +1612,10 @@ namespace BGE
           p = sceneObj.getDepthPosition()
           x = p.x
           y = p.y
-          z = p.z ?? 0
+          z = p.z
+          if invalid = z
+            z = 0
+          end if
           geometry = sceneObj.drawable.geometryVersion
         end if
         if k + m.fogKeyStride > keys.count()
@@ -1748,7 +1876,11 @@ namespace BGE
         view = walls.view
         point = sceneObj.getDepthPosition()
         lf = view.levelForward
-        mayBeHidden = view.nearestWallDepth < (point.x - view.originX) * lf.x + ((point.z ?? 0) - view.originZ) * lf.z - view.hideTolerance
+        pz = point.z
+        if invalid = pz
+          pz = 0
+        end if
+        mayBeHidden = view.nearestWallDepth < (point.x - view.originX) * lf.x + (pz - view.originZ) * lf.z - view.hideTolerance
       end if
       if mayBeHidden and sceneObj.mayDrawThisFrame(m)
         ' only a type whose points bound what it draws may be skipped whole
@@ -2089,7 +2221,7 @@ namespace BGE
       lap = m.lapStage("sort", lap)
 
       for each sceneObj in m.sceneObjects
-        if sceneObj.isEnabled() and sceneObj.type = SceneObjectType.Skybox
+        if sceneObj.type = SceneObjectType.Skybox and sceneObj.isEnabled()
           sceneObj.draw(m)
         end if
       end for
@@ -2109,7 +2241,7 @@ namespace BGE
       groundReach = 0.0
       groundY = 0.0
       for each sceneObj in m.sceneObjects
-        if sceneObj.isEnabled() and sceneObj.type = SceneObjectType.Plane
+        if sceneObj.type = SceneObjectType.Plane and sceneObj.isEnabled()
           if m.camera.name = "Camera3d"
             planeObj = sceneObj as SceneObjectPlane
             plane = planeObj.drawable.plane
@@ -2172,7 +2304,7 @@ namespace BGE
       else
         ' ignore any that are too far away (TBD) or behind camera
         for each sceneObj in m.sceneObjects
-          if sceneObj.isEnabled() and not sceneObj.drawsInFixedStage()
+          if not sceneObj.isParked and sceneObj.isEnabled() and not sceneObj.drawsInFixedStage()
             if sceneObj.negDistanceFromCamera >= 0
               sceneObj.markSkippedBehindCamera(m.camera)
             else

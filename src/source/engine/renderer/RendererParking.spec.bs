@@ -1,0 +1,213 @@
+namespace tests
+
+  ' #782: a still, culled object wholly out of view is parked - neither updated nor drawn - until
+  ' the camera may have brought it into view, the view changed shape, or it moved.
+  @suite("BGE.Renderer parked objects")
+  class RendererParkingTests extends rooibos.BaseTestSuite
+
+    game as BGE.Game
+    renderer as BGE.Renderer
+    camera as BGE.Camera3d
+    entities as BGE.GameEntity[] = []
+
+    protected override function beforeEach()
+      m.game = new BGE.Game(320, 240)
+      m.entities = []
+      m.camera = new BGE.Camera3d()
+      m.camera.position = BGE.Math.VectorOps.create(0, 0, 0)
+      m.camera.setTarget(BGE.Math.VectorOps.create(0, 0, -1))
+      m.camera.maxDrawDistance = 2000
+      m.renderer = new BGE.Renderer(CreateObject("roBitmap", {width: 320, height: 240, alphaEnable: true}), m.game, m.camera)
+    end function
+
+    ' An upright camera-facing image (like a tree) standing at x, y, z
+    private function addImage(x as float, y as float, z as float, options = {} as roAssociativeArray) as BGE.SceneObject
+      entity = new BGE.GameEntity(m.game, {name: "prop", position: BGE.Math.VectorOps.create(x, y, z)})
+      m.entities.push(entity)
+      region = CreateObject("roRegion", CreateObject("roBitmap", {width: 32, height: 64, alphaEnable: true}), 0, 0, 32, 64)
+      args = {drawMode: BGE.SceneObjectDrawMode.axisAligned}
+      args.Append(options)
+      image = new BGE.Image(entity, region, args)
+      sceneObj = image.addToRenderer(m.renderer)
+      return sceneObj
+    end function
+
+    private sub drawFrame()
+      for each entity in m.entities
+        entity.updateTransformationMatrix()
+      end for
+      m.renderer.setupCameraForFrame()
+      m.renderer.render()
+    end sub
+
+    ' Nudges the camera along x so it counts as moving
+    private sub nudgeCamera(frames as integer)
+      for i = 1 to frames
+        m.camera.position = BGE.Math.VectorOps.create(m.camera.position.x + 0.5, 0, 0)
+        m.drawFrame()
+      end for
+    end sub
+
+    @describe("parking")
+
+    @it("parks a still object behind a moving camera")
+    function _()
+      sceneObj = m.addImage(0, 0, 300)
+      m.nudgeCamera(4)
+      m.assertTrue(sceneObj.isParked)
+      m.assertTrue(m.renderer.getParkedCountLastFrame() = 1)
+      m.assertTrue(sceneObj.isCulled())
+    end function
+
+    @it("doesn't park an object in view")
+    function _()
+      sceneObj = m.addImage(0, 0, -300)
+      m.nudgeCamera(4)
+      m.assertFalse(sceneObj.isParked)
+      m.assertTrue(sceneObj.didDrawLastFrame())
+    end function
+
+    @it("doesn't park an occluder or a light that shows through the fog")
+    function _()
+      occluder = m.addImage(0, 0, 300)
+      occluder.drawable.isOccluder = true
+      light = m.addImage(50, 0, 300, {fadeDistanceScale: 2})
+      m.nudgeCamera(4)
+      m.assertFalse(occluder.isParked)
+      m.assertFalse(light.isParked)
+    end function
+
+    @it("draws it the frame the camera turns to face it")
+    function _()
+      sceneObj = m.addImage(0, 0, 300)
+      m.nudgeCamera(4)
+      m.assertTrue(sceneObj.isParked)
+      m.camera.setTarget(BGE.Math.VectorOps.create(m.camera.position.x, 0, 1))
+      m.drawFrame()
+      m.assertFalse(sceneObj.isParked)
+      m.assertTrue(sceneObj.didDrawLastFrame())
+    end function
+
+    @it("draws it the frame it moves into view under a still camera")
+    function _()
+      sceneObj = m.addImage(0, 0, 300)
+      m.nudgeCamera(4)
+      m.assertTrue(sceneObj.isParked)
+      m.entities[0].position = BGE.Math.VectorOps.create(m.camera.position.x, 0, -300)
+      m.drawFrame()
+      m.assertFalse(sceneObj.isParked)
+      m.assertTrue(sceneObj.didDrawLastFrame())
+    end function
+
+    @it("draws it the frame its drawable's offset moves it into view")
+    function _()
+      sceneObj = m.addImage(0, 0, 300)
+      m.nudgeCamera(4)
+      m.assertTrue(sceneObj.isParked)
+      sceneObj.drawable.offset = BGE.Math.VectorOps.create(0, 0, -600)
+      m.drawFrame()
+      m.assertFalse(sceneObj.isParked)
+      m.assertTrue(sceneObj.didDrawLastFrame())
+    end function
+
+    @it("draws it the frame a zoom out brings it into view")
+    function _()
+      ' off the right edge (53 degrees round), inside it once zoomed out to about 146 degrees
+      sceneObj = m.addImage(400, 0, -300)
+      m.nudgeCamera(4)
+      m.assertTrue(sceneObj.isParked, "expected it parked off the right edge")
+      m.camera.zoom = 0.3
+      m.drawFrame()
+      m.assertFalse(sceneObj.isParked)
+      m.assertTrue(sceneObj.didDrawLastFrame())
+    end function
+
+    @it("comes back when re-enabled in view")
+    function _()
+      sceneObj = m.addImage(0, 0, 300)
+      m.nudgeCamera(4)
+      m.assertTrue(sceneObj.isParked)
+      m.entities[0].enabled = false
+      m.drawFrame()
+      m.assertFalse(sceneObj.isParked)
+      m.camera.setTarget(BGE.Math.VectorOps.create(m.camera.position.x, 0, 1))
+      m.drawFrame()
+      m.entities[0].enabled = true
+      m.drawFrame()
+      m.assertTrue(sceneObj.didDrawLastFrame())
+    end function
+
+    @it("keeps its depth up to date for the sort once back")
+    function _()
+      sceneObj = m.addImage(0, 0, 300)
+      m.nudgeCamera(4)
+      m.assertTrue(sceneObj.isParked)
+      ' the camera walks a long way while it's parked, then turns round
+      for i = 1 to 10
+        m.camera.position = BGE.Math.VectorOps.create(m.camera.position.x, 0, m.camera.position.z - 20)
+        m.drawFrame()
+      end for
+      m.camera.setTarget(BGE.Math.VectorOps.create(m.camera.position.x, 0, m.camera.position.z + 1))
+      m.drawFrame()
+      expected = -m.camera.distanceFromCameraFront(sceneObj.getDepthPosition())
+      m.assertTrue(Abs(sceneObj.negDistanceFromCamera - expected) < 0.01, `negDistanceFromCamera ${sceneObj.negDistanceFromCamera} expected ${expected}`)
+    end function
+
+    @describe("never hides what's in view")
+
+    @it("orbiting, pitching and walking among a ring of objects")
+    function _()
+      objects = []
+      for i = 0 to 23
+        angle = i * BGE.Math.PI * 2 / 24
+        radius = 150 + (i mod 4) * 120
+        objects.push(m.addImage(Cos(angle) * radius, (i mod 3) * 40 - 40, Sin(angle) * radius))
+      end for
+      everParked = 0
+      yaw = 0.0
+      for frame = 1 to 160
+        yaw += 0.07
+        pitch = Sin(frame * 0.11) * 0.5
+        flat = Cos(pitch)
+        position = BGE.Math.VectorOps.create(Sin(frame * 0.05) * 60, 10, Cos(frame * 0.03) * 40)
+        m.camera.position = position
+        m.camera.setTarget(BGE.Math.VectorOps.create(position.x + Sin(yaw) * flat, position.y + Sin(pitch), position.z - Cos(yaw) * flat))
+        m.drawFrame()
+        for i = 0 to objects.count() - 1
+          sceneObj = objects[i] as BGE.SceneObject
+          verdict = m.camera.getSphereInViewVerdict(sceneObj.getBoundingSphere())
+          if sceneObj.isParked
+            everParked++
+            m.assertEqual(0, verdict, `object ${i} parked while possibly in view, frame ${frame}`)
+          else if verdict = 1
+            m.assertTrue(sceneObj.didDrawLastFrame(), `object ${i} wholly in view but not drawn, frame ${frame}`)
+          end if
+        end for
+      end for
+      m.assertTrue(everParked > 500, `only ${everParked} parked object-frames`)
+    end function
+
+    @it("rolling the camera too")
+    function _()
+      objects = []
+      for i = 0 to 15
+        angle = i * BGE.Math.PI * 2 / 16
+        objects.push(m.addImage(Cos(angle) * 250, (i mod 2) * 60 - 30, Sin(angle) * 250))
+      end for
+      for frame = 1 to 100
+        m.camera.rollDegrees = Sin(frame * 0.2) * 40
+        m.camera.position = BGE.Math.VectorOps.create(0, 0, 0)
+        m.camera.setTarget(BGE.Math.VectorOps.create(Sin(frame * 0.06), 0, -Cos(frame * 0.06)))
+        m.drawFrame()
+        for i = 0 to objects.count() - 1
+          sceneObj = objects[i] as BGE.SceneObject
+          if sceneObj.isParked
+            m.assertEqual(0, m.camera.getSphereInViewVerdict(sceneObj.getBoundingSphere()), `object ${i} parked while possibly in view, frame ${frame}`)
+          end if
+        end for
+      end for
+    end function
+
+  end class
+
+end namespace

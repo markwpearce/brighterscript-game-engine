@@ -875,6 +875,16 @@ but most of the expensive work is skipped unless something actually changed:
   `getPositionsForFrustumCheck()` gives the object's real extent (two or more points), so an object
   just off the edge of the screen is culled. A single anchor point can't say how big its object is,
   so it gets a wider margin.
+- **Parking** (`SceneObject.staysParked()`, `Camera3d` only, not a shear-pitch camera) - while
+  the camera moves, a culled object that hasn't moved, changed shape or changed draw mode, and
+  whose bounding sphere is wholly outside the view, is *parked*: the renderer skips both its
+  `update()` and its `draw()`. It records how far outside the view the sphere was
+  (`Camera.getSphereOutOfViewClearance()`), and the renderer keeps it parked, with a few field reads
+  a frame, until the camera may have moved or turned far enough to bring it in, or the projection
+  or draw distance changes. Then it's judged again, and if it may be in view it comes back as if
+  just enabled, so nothing it missed is stale. Off-screen trees and props in a 3D level cost almost
+  nothing this way (#782). Occluders, fog silhouette casters and drawables with
+  `fadeDistanceScale` above 1 never park. `Renderer.getParkedCountLastFrame()` says how many did.
 - **`findCanvasPosition(rendererObj, drawMode)`** - only re-run when `objMovedInRelationToCamera()`
   is true (the object or camera moved), there's no valid canvas position yet, or the camera's
   projection changed (`Camera.projectionVersion`, same signal as above). This is where a
