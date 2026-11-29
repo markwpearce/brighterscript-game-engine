@@ -2,7 +2,7 @@
 Low-poly prop generator for examples/thirdPerson.
 
 Outputs (in ./out):
-  props_atlas.png   256x384 palette PNG shared by every model (4x6 grid of 64px tiles)
+  props_atlas.png   256x448 palette PNG shared by every model (4x7 grid of 64px tiles)
   props.mtl         one material, "props", pointing at the atlas
   *.obj             models: metres, Y-up, origin at the centre of the base, front faces +Z,
                     counter-clockwise winding, flat normals
@@ -18,7 +18,7 @@ from PIL import Image, ImageDraw
 SCALE = 1.0
 TILE = 64
 GRID = 4            # tiles across
-ROWS = 6            # tiles down; new tiles go on new rows so existing ones keep their place
+ROWS = 7            # tiles down; new tiles go on new rows so existing ones keep their place
 ATLAS = TILE * GRID
 ATLAS_H = TILE * ROWS
 INSET = 1.0  # px kept clear at tile edges so bilinear filtering doesn't bleed
@@ -131,6 +131,55 @@ def t_gable():       # triangle UV (0,0) (1,0) (0.5,1)
     d.line([3 * T // 4, T, T // 2, T // 2], fill=(58, 40, 26, 255), width=b)
     window(d, T // 2, int(T * 0.68), T // 8, T // 7)
     return im
+def t_shopfront():   # 6 m x 5.5 m: display window + door downstairs, two windows upstairs
+    im = plaster(16, (140, 126, 98)); d = ImageDraw.Draw(im); b = max(2, T // 32)
+    for x in (0, T - b - 1): beam(d, [x, 0, x + b, T])
+    beam(d, [0, T // 2, T, T // 2 + b]); beam(d, [0, 0, T, b]); beam(d, [0, T - b - 1, T, T])
+    # painted name board between the floors
+    d.rectangle([b + 2, T // 2 - T // 10, int(T * 0.62), T // 2 - 1], fill=(40, 58, 44, 255))
+    for x in range(b + 6, int(T * 0.6) - 2, max(3, T // 16)):
+        d.rectangle([x, T // 2 - T // 14, x + 1, T // 2 - T // 28], fill=(196, 168, 96, 255))
+    # display window: lit, with shelves of bottles and jars
+    wx0, wx1, wy0, wy1 = b + 3, int(T * 0.6), T // 2 + T // 10, T - T // 6
+    d.rectangle([wx0 - 2, wy0 - 2, wx1 + 2, T - 1], fill=(58, 40, 26, 255))
+    d.rectangle([wx0, wy0, wx1, wy1], fill=(226, 156, 64, 255))
+    r = rng(16)
+    for sy in (wy0 + (wy1 - wy0) // 2, wy1 - 1):
+        d.line([wx0, sy, wx1, sy], fill=(90, 58, 30, 255))
+        x = wx0 + 2
+        while x < wx1 - 3:
+            h = r.randint(3, max(4, T // 10)); c = r.choice([(70, 120, 90), (120, 60, 70), (80, 90, 140), (150, 130, 70)])
+            d.rectangle([x, sy - h, x + 1, sy - 1], fill=c + (255,)); x += r.randint(3, 5)
+    for x in range(wx0 + (wx1 - wx0) // 3, wx1, (wx1 - wx0) // 3): d.line([x, wy0, x, wy1], fill=(58, 40, 26, 255))
+    d.rectangle([wx0 - 2, wy1 + 1, wx1 + 2, T - 2], fill=(76, 56, 36, 255))   # stall-board under the window
+    door(d, int(T * 0.8), T - 1, T // 6, int(T * 0.4), (50, 70, 56))
+    window(d, T // 4, T // 4, T // 9, T // 8); window(d, 3 * T // 4, T // 4, T // 9, T // 8)
+    return im
+def t_awning():      # s across the shopfront, t from outer edge (0) up to the wall (1); scalloped outer edge
+    im = Image.new("RGBA", (T, T), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
+    n = 8; w = T / n; sc = max(3, T // 10)
+    for i in range(n):
+        c = (110, 30, 34) if i % 2 == 0 else (186, 170, 136)
+        x0, x1 = int(i * w), int((i + 1) * w) - 1
+        d.rectangle([x0, 0, x1, T - sc - 1], fill=c + (255,))
+        d.pieslice([x0, T - 2 * sc - 1, x1, T - 1], 0, 180, fill=c + (255,))
+    d.line([0, 1, T, 1], fill=(60, 40, 26, 255), width=2)                    # batten where it meets the wall
+    return noise(im, 7, 17)
+def t_shopsign():    # hanging sign: iron bracket at the top, painted board with a potion bottle
+    im = Image.new("RGBA", (T, T), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
+    iron = (30, 30, 34, 255)
+    d.rectangle([0, 0, T - 1, max(2, T // 20)], fill=iron)                  # bracket arm (wall end at s=0)
+    d.line([0, T // 5, T // 5, 0], fill=iron, width=max(2, T // 32))          # brace
+    bx0, bx1, by0, by1 = T // 5, T - T // 10, T // 5, T - 2
+    for x in (bx0 + 3, bx1 - 3): d.line([x, 2, x, by0], fill=iron)            # chains
+    d.rectangle([bx0, by0, bx1, by1], fill=(70, 48, 30, 255))
+    d.rectangle([bx0 + 2, by0 + 2, bx1 - 2, by1 - 2], fill=(44, 62, 50, 255))
+    cx, cy = (bx0 + bx1) // 2, (by0 + by1) // 2 + T // 16; rr = T // 7
+    d.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], fill=(150, 56, 70, 255))  # potion bottle
+    d.rectangle([cx - rr // 3, cy - rr - T // 8, cx + rr // 3, cy - rr + 1], fill=(160, 170, 170, 255))
+    d.rectangle([cx - rr // 3 - 1, cy - rr - T // 8 - 2, cx + rr // 3 + 1, cy - rr - T // 8], fill=(120, 90, 60, 255))
+    d.ellipse([cx - rr // 2, cy - rr // 2, cx - rr // 6, cy - rr // 6], fill=(210, 140, 150, 255))
+    return noise(im, 5, 18)
 def t_cryptside(): return blocks(T, T, max(5, T // 8), T // 4, T // 2, (70, 72, 74), (36, 38, 40), 10, moss=3)
 def t_cryptfront():
     im = t_cryptside(); d = ImageDraw.Draw(im); cx = T // 2
@@ -236,6 +285,7 @@ TILES = [  # name, builder          grid position = index (row-major)
     ("wood", t_wood), ("wellstone", t_wellstone), ("water", t_water), ("fence", t_fence),
     ("keepdoor", t_keepdoor), ("iron", t_iron), ("merlons", t_merlons), ("banner", t_banner),
     ("canvas", t_canvas), ("tentfront", t_tentfront), ("palisade", t_palisade), ("totem", t_totem),
+    ("shopfront", t_shopfront), ("awning", t_awning), ("shopsign", t_shopsign),
 ]
 TILE_INDEX = {n: i for i, (n, _) in enumerate(TILES)}
 
@@ -392,6 +442,19 @@ def models():
     box_walls(m, cx - c, cx + c, cz - c, cz + c, 6.2, 9.6,
               ("stone", (0, 0, .15, .5)), ("stone", (0, 0, .15, .5)), ("stone", (0, 0, .15, .5)), ("stone", (0, 0, .15, .5)))
     out.append(m)
+
+    # --- shop: the house shell with a shopfront, a striped awning and a hanging sign (no chimney).
+    m = gabled_building("shop", 6.0, 8.0, 5.5, 8.5, "shopfront", "housewall", "housewall", "gable", "slate")
+    zf = 4.0
+    ax0, ax1, ay_wall, ay_out, adepth = -2.85, 0.75, 2.75, 2.3, 1.1     # awning over the display window
+    m.quad((ax0, ay_out, zf + adepth), (ax1, ay_out, zf + adepth), (ax1, ay_wall, zf), (ax0, ay_wall, zf), "awning")       # top
+    m.quad((ax1, ay_out, zf + adepth), (ax0, ay_out, zf + adepth), (ax0, ay_wall, zf), (ax1, ay_wall, zf), "awning",
+           (1, 0, 0, 1))                                                                                                  # underside
+    sx, sy0, sy1, sz0, sz1 = 2.55, 2.75, 3.85, zf, zf + 1.0           # sign hangs off the wall beside the door
+    m.quad((sx, sy0, sz0), (sx, sy0, sz1), (sx, sy1, sz1), (sx, sy1, sz0), "shopsign")                     # faces -X
+    m.quad((sx, sy0, sz1), (sx, sy0, sz0), (sx, sy1, sz0), (sx, sy1, sz1), "shopsign", (1, 0, 0, 1))      # faces +X, mirrored
+    out.append(m)
+
 
     out.append(gabled_building("crypt", 3.6, 4.5, 2.6, 3.6, "cryptfront", "cryptside", "cryptside", "cryptside", "flag"))
 
