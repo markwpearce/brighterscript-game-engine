@@ -124,6 +124,8 @@ namespace BGE
     ' Open modals (pushModal()), and whether the first one paused the game.
     private modalDepth as integer = 0
     private modalPausedGame as boolean = false
+    ' Set by pushModal() until the next frame: pauseable entities get no more raw input this frame.
+    private modalOpenedThisFrame as boolean = false
     ' suppressInputUntilRelease(): drop input until the buttons held then are released.
     private inputSuppressed as boolean = false
     private inputSuppressedThisFrame as boolean = false
@@ -485,6 +487,7 @@ namespace BGE
         ' sceneChangedThisFrame is NOT reset here: a change requested while a scene loads stays pending
         ' until handleSceneChange() applies it.
         m.clearStaleInputCapture()
+        m.modalOpenedThisFrame = false
         m.compositor.draw() ' For some reason this has to be called or the colliders don't remove themselves from the compositor ¯\(°_°)/¯
 
         frameSeconds = m.dtTimer.TotalMilliseconds() / 1000
@@ -893,11 +896,11 @@ namespace BGE
 
           ' --------------------First process the onInput() function--------------------
           if hasRemoteInput
-            m.processEntityOnInput(entity, universalControlEvents, remoteHeldInputs)
+            m.processEntityOnInput(entity, universalControlEvents, remoteHeldInputs, entity.pauseable)
           end if
 
           if hasControllerInputs and invalid <> entity.id
-            m.processEntityOnControllerInput(entity, controllerInputs)
+            m.processEntityOnControllerInput(entity, controllerInputs, entity.pauseable)
           end if
 
           ' -------------------Then send the audioPlayer event msg if applicable-------------------
@@ -1131,6 +1134,20 @@ namespace BGE
       m.processEntitiesPreDraw([] as roUniversalControlEvent[], [] as GameInput[], [] as GameInput[], invalid, invalid, invalid)
     end sub
 
+    ' Test-only: runs one frame's entity updates with these controller inputs.
+    '
+    ' @param {GameInput[]} controllerInputs
+    sub processEntityInputForTest(controllerInputs as GameInput[])
+      m.dt = 0
+      m.processEntitiesPreDraw([] as roUniversalControlEvent[], controllerInputs, [] as GameInput[], invalid, invalid, invalid)
+    end sub
+
+    ' Test-only: the per-frame input resets Play() does at the top of each frame.
+    sub beginFrameForTest()
+      m.clearStaleInputCapture()
+      m.modalOpenedThisFrame = false
+    end sub
+
     ' Test-only passthrough to the private processEntitiesCollisions(), so specs can run one
     ' frame's collision pass without driving a full Play() loop iteration.
     sub processCollisionsForTest()
@@ -1173,12 +1190,16 @@ namespace BGE
     '
     ' @param {GameEntity} entity - the entity to relay input to
     ' @param {GameInput[]} controllerInputs - array of controller-originated GameInput events synthesized this frame
+    ' @param {boolean} [stopsForModal=false] - stop once pushModal() is called this frame (pauseable gameplay entities)
     ' @return {boolean} true if this entity is still valid
-    private function processEntityOnControllerInput(entity as GameEntity, controllerInputs as GameInput[]) as boolean
+    private function processEntityOnControllerInput(entity as GameEntity, controllerInputs as GameInput[], stopsForModal = false as boolean) as boolean
       if not m.isValidEntity(entity)
         return false
       end if
       for each input in controllerInputs
+        if stopsForModal and m.modalOpenedThisFrame
+          return true
+        end if
         if not m.dispatchOnInput(entity, input)
           return false
         end if
@@ -1208,19 +1229,26 @@ namespace BGE
     ' @param {GameEntity} entity - the entity to relay input to
     ' @param {roUniversalControlEvent[]} universalControlEvents - array of control events since last frame
     ' @param {GameInput[]} remoteHeldInputs - this frame's held-remote-button GameInputs (see remoteHeldGameInputs()), computed once per frame by Play() rather than per entity
+    ' @param {boolean} [stopsForModal=false] - stop once pushModal() is called this frame (pauseable gameplay entities)
     ' @return {boolean} true if this entity is still valid
-    private function processEntityOnInput(entity as GameEntity, universalControlEvents as roUniversalControlEvent[], remoteHeldInputs as GameInput[]) as boolean
+    private function processEntityOnInput(entity as GameEntity, universalControlEvents as roUniversalControlEvent[], remoteHeldInputs as GameInput[], stopsForModal = false as boolean) as boolean
       if not m.isValidEntity(entity)
         return false
       end if
 
       for each msg in universalControlEvents
+        if stopsForModal and m.modalOpenedThisFrame
+          return true
+        end if
         if not m.dispatchOnInput(entity, m.gameInputForRemoteMsg(msg))
           return false
         end if
       end for
       if entity.onECPKeyboard <> invalid
         for each char in m.keyboardCharsThisFrame
+          if stopsForModal and m.modalOpenedThisFrame
+            return true
+          end if
           entity.onECPKeyboard(char)
           if not m.isValidEntity(entity)
             return false
@@ -1228,6 +1256,9 @@ namespace BGE
         end for
       end if
       for each heldInput in remoteHeldInputs
+        if stopsForModal and m.modalOpenedThisFrame
+          return true
+        end if
         if not m.dispatchOnInput(entity, heldInput)
           return false
         end if
@@ -1528,9 +1559,11 @@ namespace BGE
 
     ' Opens a modal: the game pauses while any modal is open. Pair each call with
     ' popModal(). Nested modals (a confirm box over a pause menu) just count up.
-    ' The bound actions pressed this frame read as not pressed until released, so the press
-    ' that opened it doesn't also reach gameplay later in this frame. Raw onInput() isn't
-    ' blocked, and actions held since an earlier frame aren't either.
+    ' The press that opened it doesn't also reach gameplay later in this frame: pauseable
+    ' entities get no more onInput() this frame, and the bound actions pressed this frame read
+    ' as not pressed until released. UI widgets and non-pauseable entities still get this
+    ' frame's input, and actions held since an earlier frame aren't blocked, so their release
+    ' still reads.
     '
     ' @return {void}
     sub pushModal()
@@ -1540,6 +1573,7 @@ namespace BGE
         m.pauseGame()
       end if
       ' entities still update for the rest of the frame the pause began in
+      m.modalOpenedThisFrame = true
       m.controls.blockPressedActions()
     end sub
 

@@ -184,7 +184,8 @@ resumes. `game.controls.blockUntilReleased("attack")` makes an action read as no
 held until its button is released; `blockHeldActions()` does that for every held action.
 `game.suppressInputUntilRelease()` goes further and drops held buttons' raw input to
 `onInput()` and the UI too. `game.popModal()` calls it for you, and `game.pushModal()` blocks
-the actions pressed that frame (`blockPressedActions()`) - see [Menus and Panels](/ui-menus).
+the actions pressed that frame (`blockPressedActions()`) and the rest of that frame's raw input
+to pauseable entities - see [Menus and Panels](/ui-menus).
 
 ## Simulator analog sticks
 
