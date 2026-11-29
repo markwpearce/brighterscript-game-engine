@@ -6,20 +6,22 @@ campfire, the camp's torches and the bonfire (a staticImage ground plane gets no
 
   python3 tools/forest-ground.py      (needs Pillow and numpy)
 
-Reads src/maps/forest.txt, writes src/sprites/forest_ground.webp: PX texels per 2 m cell, row 0
-the far (-z) edge, as ForestScene's ground plane draws it.
+Reads each glade's src/maps/forest_<glade>.txt and writes src/sprites/forest_<glade>_ground.webp:
+PX texels per 2 m cell, row 0 the far
+(-z) edge, as ForestScene's ground plane draws it.
 """
 import os
 import numpy as np
 from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MAP = os.path.join(HERE, "..", "src", "maps", "forest.txt")
-OUT = os.path.join(HERE, "..", "src", "sprites", "forest_ground.webp")
+# map -> ground image
+GLADES = ["edge", "hollow", "clearing", "dell", "approach", "camp"]  # ForestMap.glades()
+MAPS = {f"forest_{g}.txt": f"forest_{g}_ground.webp" for g in GLADES}
 PX = 16  # texels per cell (so 4 world units per texel); ForestScene.groundTexelScale must agree
 
 SURFACE = {
-    "#": "undergrowth", ".": "floor", ",": "leaves", "-": "road", "E": "road", "@": "road",
+    "#": "undergrowth", ".": "floor", ",": "leaves", "-": "road", "E": "road", **{d: "road" for d in "123456"},
     "~": "mud", ":": "earth", "p": "earth", "T": "earth", "F": "ash", "B": "ash",
 }
 # Trees, enemies and props take the surface round them (the most common neighbouring one)
@@ -28,8 +30,8 @@ TAKES_NEIGHBOURS = "YghwtcloOC"
 GLOWS = {"F": (3.2, 0.75), "l": (2.0, 0.5), "B": (2.6, 0.6)}
 
 
-def read_rows():
-    with open(MAP) as fh:
+def read_rows(path):
+    with open(path) as fh:
         # comments start "# " (a row of dense forest starts with "#" too)
         return [line.rstrip("\n") for line in fh if line.strip() and not line.startswith("# ")]
 
@@ -79,8 +81,8 @@ def texture(name, w, h, rng):
     return img.astype(np.float32)
 
 
-def main():
-    rows = read_rows()
+def paint(map_path, out):
+    rows = read_rows(map_path)
     grid = surfaces(rows)
     ch, cw = len(rows), len(rows[0])
     h, w = ch * PX, cw * PX
@@ -114,8 +116,13 @@ def main():
                 img = img * (1 + glow[..., None] * 0.6) + glow[..., None] * np.array([90, 50, 10])
 
     img = np.clip(img, 0, 255).astype(np.uint8)
-    Image.fromarray(img, "RGB").save(OUT, "WEBP", quality=85)
-    print("%s %dx%d (%d cells of %d texels)" % (OUT, w, h, cw * ch, PX))
+    Image.fromarray(img, "RGB").save(out, "WEBP", quality=85)
+    print("%s %dx%d (%d cells of %d texels)" % (out, w, h, cw * ch, PX))
+
+
+def main():
+    for name, image in MAPS.items():
+        paint(os.path.join(HERE, "..", "src", "maps", name), os.path.join(HERE, "..", "src", "sprites", image))
 
 
 if __name__ == "__main__":
