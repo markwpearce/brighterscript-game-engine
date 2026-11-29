@@ -132,6 +132,15 @@ namespace BGE
     private inputPressedSinceSuppression as roAssociativeArray = {}
     private controllerHeldThisFrame as boolean = false
     sortedEntities as GameEntity[] = []
+    ' Idle entities (GameEntity.idle), which the per-frame update loop never visits
+    idleEntities as GameEntity[] = []
+    ' The idle entities with colliders, rebuilt when idleCollidersDirty
+    private idleCollidingEntities as GameEntity[] = []
+    private idleCollidersDirty as boolean = false
+    ' Entities whose GameEntity.setIdle() hasn't been applied yet (at the start of the next update)
+    private pendingIdleChanges as GameEntity[] = []
+    ' Idle entities moved (GameEntity.markMoved()) since the last render, to settle after the next
+    private movedIdleEntities as GameEntity[] = []
 
     ' Ids of entities with a collider the compositor hasn't caught up with - see markColliderUnsynced()
     private unsyncedColliderEntityIds as roAssociativeArray = {}
@@ -881,6 +890,9 @@ namespace BGE
       hasUrlEvent = "roUrlEvent" = type(urlMsg)
       hasControls = m.controls.hasBindings()
       dt = m.dt
+      if m.pendingIdleChanges.Count() > 0
+        m.applyIdleChanges()
+      end if
       ' Process all Entity Updates
       for i = m.sortedEntities.Count() to 0 step -1
         entity = invalid as BGE.GameEntity
@@ -984,6 +996,20 @@ namespace BGE
 
     ' Process all Entity Collisions
     private sub processEntitiesCollisions(startedPaused as boolean)
+      idleColliding = m.idleCollidingEntities
+      if m.idleCollidersDirty
+        idleColliding = m.rebuildIdleCollidingEntities()
+      end if
+      ' An idle entity's colliders reach the compositor before anything checks against them,
+      ' only when it was moved (markMoved()) or a collider changed
+      if idleColliding.Count() > 0 and m.unsyncedColliderEntityIds.Count() > 0
+        for each entity in idleColliding
+          if invalid <> entity.id and entity.enabled and not (startedPaused and entity.pauseable) and not (m.sceneLoading and m.isHeldForLoading(entity, false)) and m.unsyncedColliderEntityIds.DoesExist(entity.id)
+            m.adjustEntityCompositorObjectPostCollision(entity)
+          end if
+        end for
+      end if
+
       for i = m.sortedEntities.Count() to 0 step -1
 
         if i = m.sortedEntities.Count()
@@ -1026,6 +1052,110 @@ namespace BGE
           m.deleteIfInvalidEntityByIndex(i)
         end if
       end for
+
+      ' Then the idle entities' own checks, like any other entity's (none for a static one)
+      for i = idleColliding.Count() - 1 to 0 step -1
+        entity = idleColliding[i]
+        if invalid = entity.id or not entity.inIdleList or entity.colliders.Count() = 0
+          idleColliding.Delete(i)
+        else if entity.enabled and not entity.isStatic and invalid <> entity.onCollision and not (startedPaused and entity.pauseable) and not (m.sceneLoading and m.isHeldForLoading(entity, false))
+          m.processEntityOnCollision(entity)
+        end if
+      end for
+    end sub
+
+
+    ' Rebuilds the list of idle entities with colliders
+    '
+    ' @return {GameEntity[]} the new list
+    private function rebuildIdleCollidingEntities() as GameEntity[]
+      m.idleCollidersDirty = false
+      colliding = [] as GameEntity[]
+      for each entity in m.idleEntities
+        if invalid <> entity.id and entity.colliders.Count() > 0
+          colliding.Push(entity)
+        end if
+      end for
+      m.idleCollidingEntities = colliding
+      return colliding
+    end function
+
+
+    ' Used internally by GameEntity.setIdle(): moves the entity between sortedEntities and
+    ' idleEntities at the start of the next update
+    '
+    ' @param {GameEntity} entity
+    sub queueIdleChange(entity as GameEntity)
+      m.pendingIdleChanges.Push(entity)
+    end sub
+
+
+    ' Used internally by GameEntity.markMoved(): the entity's moved flag is cleared after the
+    ' next render, and its colliders follow it before the next collision checks
+    '
+    ' @param {GameEntity} entity
+    sub markIdleEntityMoved(entity as GameEntity)
+      m.movedIdleEntities.Push(entity)
+      if invalid <> entity.id and entity.colliders.Count() > 0
+        m.markColliderUnsynced(entity.id)
+      end if
+    end sub
+
+
+    ' Used internally by GameEntity.addCollider(): an idle entity's colliders changed
+    sub markIdleCollidersChanged()
+      m.idleCollidersDirty = true
+    end sub
+
+
+    ' Applies the setIdle() calls since the last update. Never called mid-loop: it moves
+    ' entities between the lists the loops walk.
+    private sub applyIdleChanges()
+      changes = m.pendingIdleChanges
+      m.pendingIdleChanges = []
+      for each entity in changes
+        if invalid <> entity.id and entity.idle <> entity.inIdleList
+          if entity.idle
+            if m.removeFromEntityList(m.sortedEntities, entity)
+              m.addIdleEntity(entity)
+            end if
+          else if m.removeFromEntityList(m.idleEntities, entity)
+            entity.inIdleList = false
+            m.idleCollidersDirty = true
+            ' the update loop checks it for movement from here on, like a new entity
+            m.sortedEntities.Push(entity)
+          end if
+        end if
+      end for
+    end sub
+
+
+    ' Removes an entity from one of the entity lists
+    '
+    ' @param {GameEntity[]} list
+    ' @param {GameEntity} entity
+    ' @return {boolean} true if it was in the list
+    private function removeFromEntityList(list as GameEntity[], entity as GameEntity) as boolean
+      entityId = entity.id
+      for i = list.Count() - 1 to 0 step -1
+        listed = list[i]
+        if invalid <> listed and invalid <> listed.id and listed.id = entityId
+          list.Delete(i)
+          return true
+        end if
+      end for
+      return false
+    end function
+
+
+    ' Puts an entity in idleEntities, with its transformation matrix brought up to date
+    '
+    ' @param {GameEntity} entity
+    private sub addIdleEntity(entity as GameEntity)
+      entity.inIdleList = true
+      m.idleEntities.Push(entity)
+      m.idleCollidersDirty = true
+      entity.markMoved()
     end sub
 
 
@@ -1146,6 +1276,11 @@ namespace BGE
     sub beginFrameForTest()
       m.clearStaleInputCapture()
       m.modalOpenedThisFrame = false
+    end sub
+
+    ' Test-only: draws the game canvas as Play() does (drawable updates, onDrawBegin/onDrawEnd, render).
+    sub drawEntitiesForTest()
+      m.drawEntities()
     end sub
 
     ' Test-only passthrough to the private processEntitiesCollisions(), so specs can run one
@@ -1430,8 +1565,21 @@ namespace BGE
           end if
         end if
       end for
+      if m.idleEntities.Count() > 0
+        m.updateIdleEntitiesForDraw(loading)
+      end if
 
       gameRenderer.render()
+      ' the renderer has seen this frame's moves: idle entities are still again until moved
+      if m.movedIdleEntities.Count() > 0
+        moved = m.movedIdleEntities
+        m.movedIdleEntities = []
+        for each entity in moved
+          if entity.inIdleList
+            entity.motionChecker.resetMovedFlag()
+          end if
+        end for
+      end if
 
       if invalid <> m.currentScene and not m.sceneLoading
         m.processEntityPostDraw(m.currentScene)
@@ -1439,6 +1587,39 @@ namespace BGE
       for each entity in m.sortedEntities
         if invalid <> entity and invalid <> entity.id and invalid <> entity.onDrawEnd and (not loading or not m.isHeldForLoading(entity, false))
           entity.onDrawEnd(gameRenderer, uiRenderer)
+        end if
+      end for
+    end sub
+
+
+    ' The idle entities' part of a frame, just before the render: drops invalidated ones, ticks
+    ' flashes and invalidateAfter(), and updates drawables (no onDrawBegin()).
+    '
+    ' @param {boolean} loading - a scene is loading
+    private sub updateIdleEntitiesForDraw(loading as boolean)
+      idle = m.idleEntities
+      paused = m.paused
+      dt = m.dt
+      for i = idle.Count() - 1 to 0 step -1
+        entity = idle[i]
+        if invalid = entity.id
+          m.destroyEntity(entity, false)
+          idle.Delete(i)
+          m.idleCollidersDirty = true
+        else if not loading or not m.isHeldForLoading(entity, false)
+          if not (paused and entity.pauseable)
+            if entity.hasActiveFlash
+              entity.tickDrawableFlashes(dt)
+            end if
+            if entity.isDying
+              entity.checkDyingTimeout()
+            end if
+          end if
+          if invalid <> entity.id
+            for each drawable in entity.drawables
+              drawable.update()
+            end for
+          end if
         end if
       end for
     end sub
@@ -1498,11 +1679,13 @@ namespace BGE
       if not m.paused
         m.paused = true
 
-        for i = 0 to m.sortedEntities.Count() - 1
-          entity = m.sortedEntities[i]
-          if entity <> invalid and entity.id <> invalid and entity.onPause <> invalid
-            entity.onPause()
-          end if
+        for each list in [m.sortedEntities, m.idleEntities]
+          for i = 0 to list.Count() - 1
+            entity = list[i]
+            if entity <> invalid and entity.id <> invalid and entity.onPause <> invalid
+              entity.onPause()
+            end if
+          end for
         end for
 
         m.pauseTimer.Mark()
@@ -1525,22 +1708,24 @@ namespace BGE
         paused_time = m.pauseTimer.TotalMilliseconds()
         m.tweenManager.onResume(paused_time)
 
-        for i = 0 to m.sortedEntities.Count() - 1
-          entity = m.sortedEntities[i]
+        for each list in [m.sortedEntities, m.idleEntities]
+          for i = 0 to list.Count() - 1
+            entity = list[i]
 
-          if entity <> invalid and entity.id <> invalid
-            if invalid <> entity.drawables
-              for each drawable in entity.drawables
-                if drawable.onResume <> invalid
-                  drawable.onResume(paused_time)
-                end if
-              end for
-            end if
+            if entity <> invalid and entity.id <> invalid
+              if invalid <> entity.drawables
+                for each drawable in entity.drawables
+                  if drawable.onResume <> invalid
+                    drawable.onResume(paused_time)
+                  end if
+                end for
+              end if
 
-            if entity.onResume <> invalid
-              entity.onResume(paused_time)
+              if entity.onResume <> invalid
+                entity.onResume(paused_time)
+              end if
             end if
-          end if
+          end for
         end for
 
         return paused_time
@@ -2125,6 +2310,9 @@ namespace BGE
         for each entity in m.sortedEntities
           m.drawDebugForEntity(entity)
         end for
+        for each entity in m.idleEntities
+          m.drawDebugForEntity(entity)
+        end for
       end if
     end sub
 
@@ -2291,10 +2479,12 @@ namespace BGE
 
     ' Prints (and passes to onStats) this interval's perf stats, then starts the next interval.
     private sub reportPerfStats(phaseMs as roAssociativeArray)
-      entityCount = m.sortedEntities.count()
+      entityCount = m.sortedEntities.count() + m.idleEntities.count()
       colliderCount = 0
-      for each entity in m.sortedEntities
-        colliderCount += entity.colliders.count()
+      for each list in [m.sortedEntities, m.idleEntities]
+        for each entity in list
+          colliderCount += entity.colliders.count()
+        end for
       end for
       printStats = m.perfStatsOptions.printToConsole <> false
       if printStats
@@ -2507,10 +2697,15 @@ namespace BGE
         maxZ = area[5]
       end if
       bounds = m.colliderBoundsScratch
-      for i = m.sortedEntities.Count() to 0 step -1
+      ' the current scene, then idle entities, then the rest, newest first
+      sortedCount = m.sortedEntities.Count()
+      total = sortedCount + m.idleEntities.Count()
+      for i = total to 0 step -1
         entity = invalid as BGE.GameEntity
-        if i = m.sortedEntities.Count()
+        if i = total
           entity = m.currentScene
+        else if i >= sortedCount
+          entity = m.idleEntities[i - sortedCount]
         else
           entity = m.sortedEntities[i]
         end if
@@ -2548,11 +2743,15 @@ namespace BGE
         return hits
       end if
 
-      for i = m.sortedEntities.Count() to 0 step -1
+      ' the current scene first, then idle entities, then the rest, newest first
+      sortedCount = m.sortedEntities.Count()
+      total = sortedCount + m.idleEntities.Count()
+      for i = total to 0 step -1
         entity = invalid as BGE.GameEntity
-        if i = m.sortedEntities.Count()
-          ' magic to process current scene first
+        if i = total
           entity = m.currentScene
+        else if i >= sortedCount
+          entity = m.idleEntities[i - sortedCount]
         else
           entity = m.sortedEntities[i]
         end if
@@ -2627,7 +2826,11 @@ namespace BGE
       entity.onCreate(args)
       m.defineEntity(entity.name)
       m.Entities[entity.name][entity.id] = entity
-      m.sortedEntities.Push(entity)
+      if entity.idle
+        m.addIdleEntity(entity)
+      else
+        m.sortedEntities.Push(entity)
+      end if
       return entity
     end function
 
@@ -2642,6 +2845,11 @@ namespace BGE
         return invalid
       end if
       for each entity in m.sortedEntities
+        if m.isValidEntity(entity) and entityId = entity.id
+          return entity
+        end if
+      end for
+      for each entity in m.idleEntities
         if m.isValidEntity(entity) and entityId = entity.id
           return entity
         end if
@@ -2687,10 +2895,12 @@ namespace BGE
     function getEntitiesByTag(tag as string) as GameEntity[]
       array = [] as GameEntity[]
       if invalid <> tag
-        for each entity in m.sortedEntities
-          if m.isValidEntity(entity) and entity.tagsList.contains(tag)
-            array.Push(entity)
-          end if
+        for each list in [m.sortedEntities, m.idleEntities]
+          for each entity in list
+            if m.isValidEntity(entity) and entity.tagsList.contains(tag)
+              array.Push(entity)
+            end if
+          end for
         end for
       end if
       return array
@@ -2704,10 +2914,12 @@ namespace BGE
     function getAllEntitiesWithInterface(interfaceName as string) as dynamic
       array = []
       if invalid <> interfaceName and invalid <> m.Interfaces[interfaceName]
-        for each entity in m.sortedEntities
-          if entity <> invalid and entity.id <> invalid and entity.hasInterface(interfaceName)
-            array.Push(entity)
-          end if
+        for each list in [m.sortedEntities, m.idleEntities]
+          for each entity in list
+            if entity <> invalid and entity.id <> invalid and entity.hasInterface(interfaceName)
+              array.Push(entity)
+            end if
+          end for
         end for
 
       end if
@@ -3000,21 +3212,25 @@ namespace BGE
           args = m.sceneChangeDetails.args
         end if
 
-        for i = 0 to m.sortedEntities.Count() - 1
-          entity = m.sortedEntities[i]
-          if m.isValidEntity(entity) and entity.onChangeScene <> invalid
-            entity.onChangeScene(thisScene)
-          end if
+        for each list in [m.sortedEntities, m.idleEntities]
+          for i = 0 to list.Count() - 1
+            entity = list[i]
+            if m.isValidEntity(entity) and entity.onChangeScene <> invalid
+              entity.onChangeScene(thisScene)
+            end if
+          end for
         end for
         ' gameUi/debugUi are never registered via addEntity(), so notify them directly.
         m.gameUi.onChangeScene(thisScene)
         m.debugUi.onChangeScene(thisScene)
-        for i = 0 to m.sortedEntities.Count() - 1
-          entity = m.sortedEntities[i]
-          ' currentScene is still invalid on the very first scene change.
-          if m.isValidEntity(entity) and not entity.persistent and (m.currentScene = invalid or entity.name <> m.currentScene.name)
-            m.destroyEntity(entity, false)
-          end if
+        for each list in [m.sortedEntities, m.idleEntities]
+          for i = 0 to list.Count() - 1
+            entity = list[i]
+            ' currentScene is still invalid on the very first scene change.
+            if m.isValidEntity(entity) and not entity.persistent and (m.currentScene = invalid or entity.name <> m.currentScene.name)
+              m.destroyEntity(entity, false)
+            end if
+          end for
         end for
 
         if m.isValidEntity(m.currentScene) and m.currentScene.onChangeScene <> invalid
