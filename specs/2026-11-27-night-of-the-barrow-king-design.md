@@ -91,13 +91,14 @@ new story flag: `forest.chieftainSlain`.
 - **Coins:** HUD counter bottom right.
 - **Weapons (stats only; the sprite keeps drawing the same sword):**
   - *Longsword*: start; balanced.
-  - *Orc Cleaver*: orc camp reward; more damage, slower, more stamina.
+  - *Bloodrune Greatsword* (id `orcCleaver`): orc camp reward; more damage, slower, more stamina.
   - *Warden's Blade*: from the merchant, expensive; faster, slightly less damage.
-- **Shields (stats only):** *Heater Shield* (start) and *Tower Shield* (merchant; blocks more,
-  slower stamina regen while raised).
+- **Shields (stats only):** *Knight's Shield* (id `heaterShield`, start), *Oak Buckler* (merchant;
+  blocks less, faster stamina regen while raised) and *Kite Shield* (id `towerShield`, merchant;
+  blocks more, slower stamina regen while raised).
 - **Key items:** none needed for the main path. *Chieftain's Tusk* (proof for a villager line).
 - **Merchant:** an existing townsperson becomes the trader (the old man by the square, using the
-  existing sheet), selling draught upgrades, the Warden's Blade and the Tower Shield, through
+  existing sheet), selling a draught upgrade, the Oak Buckler, the Kite Shield and the Warden's Blade, through
   dialogue choices in `town.json` plus a small buy-list screen.
 - **Inventory screen** from the pause menu: equip weapon and shield, view key items and draughts.
   Built from `BGE.UI.MenuList` with item icons.

@@ -29,7 +29,12 @@
 | `src/sprites/forest_*_ground.webp` (drawn by `tools/forest-ground.py` from the glades' maps), `src/maps/forest_*.txt` (the forest's six glades), `src/sprites/forest_hedge.webp` (drawn by `tools/hedge-art.py`) | - | CC0 | this repo |
 | `src/sprites/prop_wood.webp`, `prop_stone.webp` (drawn by `tools/prop-art.py`) | - | CC0 | this repo |
 | `src/sprites/fog.webp` (a plain white fog gradient, made for this repo) | - | CC0 | this repo |
-| `src/images/item_icons.png` (placeholder item icons, drawn by `tools/item-icons.py`) | - | CC0 | this repo |
+| `src/images/item_icons.png` (built by `tools/item-icons.py` from `art/items/`; see the rows below) | - | as its sources | this repo |
+| `art/items/osare_longsword.png`, `osare_greatsword.png`, `osare_shortsword.png`, `osare_shield.png`, `osare_buckler.png` (as downloaded, renamed) | Blarumyrran, for Clint Bellanger | CC0 | [OSARE weapon icons](https://opengameart.org/content/osare-weapon-icons) |
+| `art/items/hjm-flasks.png` (as downloaded; the draught and Barrow Flask icons) | Hansjörg Malthaner ([Varkalandar](http://opengameart.org/users/varkalandar)) | CC-BY 3.0 | [Flasks and Potions](https://opengameart.org/content/flasks-and-potions) |
+| `art/items/coin_render.png` (rendered in Blender from `coin03.blend` with its own textures) | yd | CC0 | [Old Coin](https://opengameart.org/content/old-coin) |
+| `art/items/kite_shield_render.png` (rendered in Blender from `Kite Shield 1.fbx` and its "Textures 1") | Lucian Pavel | CC0 | [Kite Shield 1](https://opengameart.org/content/kite-shield-1) |
+| `art/items/tusk.jpg` (the Chieftain's Tusk; generated with Google Gemini, scaled) | Mark Pearce | MIT (the repo's `LICENSE`) | made for this repo |
 | `src/images/Splash_HD.jpg` (the key art, also the title screen's background), `Splash_SD.jpg` (cropped from it), `Channel_Icon_HD.png`, `Channel_Icon_SD.png` (scaled from the FHD icon); `art/title/` (`keyart.py` and `bk_style.py`, which drew them over the painting, and `title_logo.png`) | Mark Pearce | MIT (the repo's `LICENSE`) | made for this repo |
 | `src/fonts/bluunext-bold.ttf` (with its `OFL-BluuNext.txt`; see `src/fonts/CREDITS.md`) | Jean-Baptiste Morizot, Velvetyne | SIL OFL 1.1 | [Bluu Next](https://github.com/velvetyne/BluuNext) |
 | `src/fonts/EBGaramond-Medium.ttf` (with its `OFL-EBGaramond.txt`; see `src/fonts/CREDITS.md`) | Georg Duffner, Octavio Pardo | SIL OFL 1.1 | [EB Garamond](https://github.com/octaviopardo/EBGaramond12) |
