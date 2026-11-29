@@ -97,8 +97,8 @@ new story flag: `forest.chieftainSlain`.
   blocks less, faster stamina regen while raised) and *Kite Shield* (id `towerShield`, merchant;
   blocks more, slower stamina regen while raised).
 - **Key items:** none needed for the main path. *Chieftain's Tusk* (proof for a villager line).
-- **Merchant:** an existing townsperson becomes the trader (the old man by the square, using the
-  existing sheet), selling a draught upgrade, the Oak Buckler, the Kite Shield and the Warden's Blade, through
+- **Merchant:** an existing townsperson becomes the trader (Old Tobias, the old man's sheet, behind
+  the counter of his own shop on the road to the south gate), selling a draught upgrade, the Oak Buckler, the Kite Shield and the Warden's Blade, through
   dialogue choices in `town.json` plus a small buy-list screen.
 - **Inventory screen** from the pause menu: equip weapon and shield, view key items and draughts.
   Built from `BGE.UI.MenuList` with item icons.
