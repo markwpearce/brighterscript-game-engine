@@ -101,11 +101,11 @@ Panels take their colors from the theme (`game.defaultTheme`, or a container's `
 `game.pushModal()` opens a modal: the game pauses while any modal is open, and nested ones
 just count up. Bound actions held when it opens read as not pressed until released: entities
 still update for the rest of the frame the pause began in, so without that the OK that opened
-a conversation from a scene's update would also swing the player's sword. `game.popModal()` closes one and ignores the buttons held right then until
-they're released, so the OK that picked "Resume" doesn't also jump (or close the modal
-underneath); when the last closes the game resumes, unless it was already paused before the
-first opened. A `Pause()` or `Resume()` while a modal
-is open takes over, and closing the modal leaves it alone. Changing scene resumes the game
+a conversation from a scene's update would also swing the player's sword. `game.popModal()`
+closes one and ignores the buttons held right then until they're released, so the OK that
+picked "Resume" doesn't also jump (or close the modal underneath); when the last closes the
+game resumes, unless it was already paused before the first opened. A `Pause()` or `Resume()`
+while a modal is open takes over, and closing the modal leaves it alone. Changing scene resumes the game
 and forgets open modals, unless `game.keepPauseOnSceneChange` is set - and even then a pause
 that only came from modals ends. `game.isModalOpen()` says whether any modal is open, and
 `game.getModalDepth()` how many.
