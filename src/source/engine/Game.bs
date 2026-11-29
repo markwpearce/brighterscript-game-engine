@@ -141,6 +141,8 @@ namespace BGE
     private pendingIdleChanges as GameEntity[] = []
     ' Idle entities moved (GameEntity.markMoved()) since the last render, to settle after the next
     private movedIdleEntities as GameEntity[] = []
+    ' Idle entities with a flash or invalidateAfter() to tick, or just invalidated - see tickIdleEntities()
+    private tickingIdleEntities as GameEntity[] = []
 
     ' Ids of entities with a collider the compositor hasn't caught up with - see markColliderUnsynced()
     private unsyncedColliderEntityIds as roAssociativeArray = {}
@@ -893,7 +895,7 @@ namespace BGE
       if m.pendingIdleChanges.Count() > 0
         m.applyIdleChanges()
       end if
-      if m.idleEntities.Count() > 0
+      if m.tickingIdleEntities.Count() > 0
         m.tickIdleEntities(startedPaused, dt)
       end if
       ' Process all Entity Updates
@@ -1105,6 +1107,23 @@ namespace BGE
     end sub
 
 
+    ' Used internally by GameEntity: an idle entity has a flash or invalidateAfter() to tick, or
+    ' was just invalidated
+    '
+    ' @param {GameEntity} entity
+    sub addTickingIdleEntity(entity as GameEntity)
+      m.tickingIdleEntities.Push(entity)
+    end sub
+
+
+    ' Test-only: how many idle entities tickIdleEntities() will visit next frame
+    '
+    ' @return {integer}
+    function getTickingIdleEntityCountForTest() as integer
+      return m.tickingIdleEntities.Count()
+    end function
+
+
     ' Used internally by GameEntity.addCollider(): an idle entity's colliders changed
     sub markIdleCollidersChanged()
       m.idleCollidersDirty = true
@@ -1159,6 +1178,9 @@ namespace BGE
       m.idleEntities.Push(entity)
       m.idleCollidersDirty = true
       entity.markMoved()
+      if entity.hasActiveFlash or entity.isDying
+        entity.queueIdleTick()
+      end if
     end sub
 
 
@@ -1598,17 +1620,18 @@ namespace BGE
 
 
     ' The idle entities' part of the update, before any entity's: ticks flashes (before the
-    ' frame's render, like other entities' before onUpdate()) and invalidateAfter(), and drops
-    ' invalidated ones, colliders included, before anything collides with them.
+    ' frame's render, like other entities' before onUpdate()) and invalidateAfter(), and destroys
+    ' invalidated ones, colliders included, before anything collides with them. Only visits the
+    ' ones that asked (GameEntity.queueIdleTick()), so idle scenery costs nothing here.
     '
     ' @param {boolean} startedPaused - the game was paused when the frame started
     ' @param {float} dt - seconds
     private sub tickIdleEntities(startedPaused as boolean, dt as float)
-      idle = m.idleEntities
+      ticking = m.tickingIdleEntities
+      m.tickingIdleEntities = []
       loading = m.sceneLoading
-      for i = idle.Count() - 1 to 0 step -1
-        entity = idle[i]
-        if invalid <> entity.id and (entity.hasActiveFlash or entity.isDying) and entity.enabled and not (startedPaused and entity.pauseable) and not (loading and m.isHeldForLoading(entity, false))
+      for each entity in ticking
+        if invalid <> entity.id and entity.inIdleList and entity.enabled and not (startedPaused and entity.pauseable) and not (loading and m.isHeldForLoading(entity, false))
           if entity.hasActiveFlash
             entity.tickDrawableFlashes(dt)
           end if
@@ -1617,9 +1640,14 @@ namespace BGE
           end if
         end if
         if invalid = entity.id
+          ' stays flagged as queued, so destroying it doesn't queue it again; the draw pass
+          ' drops it from idleEntities
           m.destroyEntity(entity, false)
-          idle.Delete(i)
           m.idleCollidersDirty = true
+        else if entity.inIdleList and (entity.hasActiveFlash or entity.isDying)
+          m.tickingIdleEntities.Push(entity)
+        else
+          entity.inIdleTickList = false
         end if
       end for
     end sub
@@ -1636,6 +1664,7 @@ namespace BGE
         if invalid = entity.id
           m.destroyEntity(entity, false)
           idle.Delete(i)
+          entity.inIdleList = false
           m.idleCollidersDirty = true
         else if not loading or not m.isHeldForLoading(entity, false)
           for each drawable in entity.drawables
