@@ -342,6 +342,17 @@ def prism(m, p_bottom, p_top, r, tile, axis="y"):
         o0, o1 = offs[k], offs[(k + 1) % 3]
         m.quad(a + o0, a + o1, b + o1, b + o0, tile, (k / 3, 0, (k + 1) / 3, 1))
 
+def stone_ring(m, r, count, radius, sizes, heights, wobble):
+    """`count` low stones round the origin, each a 3-sided pyramid (no base)."""
+    for k in range(count):
+        a = k * 2 * math.pi / count + r.uniform(-wobble, wobble)
+        cx, cz, s, h = radius * math.cos(a), radius * math.sin(a), r.uniform(*sizes), r.uniform(*heights)
+        apex = (cx + r.uniform(-0.04, 0.04), h, cz + r.uniform(-0.04, 0.04))
+        turn = r.uniform(0, 2 * math.pi)
+        base = [(cx + s * math.cos(turn + i * 2 * math.pi / 3), 0, cz - s * math.sin(turn + i * 2 * math.pi / 3)) for i in range(3)]
+        for i in range(3):
+            m.gable(base[i], base[(i + 1) % 3], apex, "wellstone")
+
 def models():
     out = []
     # --- town wall segment: 8 m long, 6 m tall, 1.5 m thick. Tiles end-to-end along X.
@@ -422,22 +433,15 @@ def models():
     out.append(m)
 
     # --- bonfire: a ring of low stones round two charred logs, and a sword stuck point-down in
-    # the middle (the flame is a Torch drawn over it). Stones are 4-sided pyramids, so it stays
-    # well under 100 triangles.
+    # the middle (the flame is a Torch drawn over it). Stones are 3-sided pyramids and the sword
+    # two prisms: it's drawn close up, where every triangle costs.
     m = Model("bonfire"); r = rng(30)
-    for k in range(8):
-        a = k * 2 * math.pi / 8 + r.uniform(-0.15, 0.15)
-        cx, cz, s, h = 0.62 * math.cos(a), 0.62 * math.sin(a), r.uniform(0.13, 0.18), r.uniform(0.16, 0.24)
-        apex = (cx + r.uniform(-0.04, 0.04), h, cz + r.uniform(-0.04, 0.04))
-        base = [(cx - s, 0, cz + s), (cx + s, 0, cz + s), (cx + s, 0, cz - s), (cx - s, 0, cz - s)]
-        for i in range(4):
-            m.gable(base[i], base[(i + 1) % 4], apex, "wellstone")
+    stone_ring(m, r, 6, 0.62, (0.15, 0.2), (0.16, 0.24), 0.15)
     prism(m, (-0.45, 0.06, -0.2), (0.45, 0.06, 0.2), 0.07, "wood")
     prism(m, (-0.4, 0.06, 0.3), (0.4, 0.06, -0.3), 0.07, "wood")
-    # the sword: blade from the ground up, a crossguard, a grip
-    prism(m, (0.05, 0, 0.02), (0.08, 0.75, 0.0), 0.035, "iron")
+    # the sword: blade and grip from the ground up, a crossguard
+    prism(m, (0.06, 0, 0.0), (0.08, 0.98, 0.0), 0.035, "iron")
     prism(m, (-0.12, 0.75, 0.0), (0.28, 0.77, 0.0), 0.03, "iron")
-    prism(m, (0.08, 0.77, 0.0), (0.09, 0.98, 0.0), 0.025, "wood")
     out.append(m)
 
     # --- the orc camp (the forest). Tent: an A-frame of hide, 3.6 m square, 2.6 m to the ridge,
@@ -451,13 +455,7 @@ def models():
 
     # --- campfire: the bonfire's ring of stones and logs, without the sword, a little wider
     m = Model("campfire"); r = rng(31)
-    for k in range(6):
-        a = k * 2 * math.pi / 6 + r.uniform(-0.2, 0.2)
-        cx, cz, s, h = 0.8 * math.cos(a), 0.8 * math.sin(a), r.uniform(0.15, 0.2), r.uniform(0.18, 0.26)
-        apex = (cx + r.uniform(-0.04, 0.04), h, cz + r.uniform(-0.04, 0.04))
-        base = [(cx - s, 0, cz + s), (cx + s, 0, cz + s), (cx + s, 0, cz - s), (cx - s, 0, cz - s)]
-        for i in range(4):
-            m.gable(base[i], base[(i + 1) % 4], apex, "wellstone")
+    stone_ring(m, r, 6, 0.8, (0.17, 0.22), (0.18, 0.26), 0.2)
     prism(m, (-0.55, 0.07, -0.25), (0.55, 0.07, 0.25), 0.08, "wood")
     prism(m, (-0.5, 0.07, 0.35), (0.5, 0.07, -0.35), 0.08, "wood")
     out.append(m)
