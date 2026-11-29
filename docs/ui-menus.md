@@ -99,10 +99,12 @@ Panels take their colors from the theme (`game.defaultTheme`, or a container's `
 ## Pause menus and modals
 
 `game.pushModal()` opens a modal: the game pauses while any modal is open, and nested ones
-just count up. Bound actions pressed the frame it opens read as not pressed until released:
-entities still update for the rest of the frame the pause began in, so without that the OK
-that opened a conversation from a scene's update would also swing the player's sword. Raw
-`onInput()` isn't blocked, so read gameplay buttons through actions. `game.popModal()`
+just count up. Entities still update for the rest of the frame the pause began in, so the
+press that opened it is kept from gameplay: pauseable entities get no more `onInput()` that
+frame, and bound actions pressed that frame read as not pressed until released. Without that
+the OK that opened a conversation from a scene's update would also swing the player's sword.
+UI widgets and non-pauseable entities (the modal itself) still get that frame's input, and
+nothing is held back after it, so a modal that closes on release sees the release. `game.popModal()`
 closes one and ignores the buttons held right then until they're released, so the OK that
 picked "Resume" doesn't also jump (or close the modal underneath); when the last closes the
 game resumes, unless it was already paused before the first opened. A `Pause()` or `Resume()`
