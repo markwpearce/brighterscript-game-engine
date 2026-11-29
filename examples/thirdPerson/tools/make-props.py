@@ -470,8 +470,8 @@ def models():
     m.quad((ax1, ay_out, zf + adepth), (ax0, ay_out, zf + adepth), (ax0, ay_wall, zf), (ax1, ay_wall, zf), "awning",
            (1, 0, 0, 1))                                                                                                  # underside
     sx, sy0, sy1, sz0, sz1 = 2.55, 2.75, 3.85, zf, zf + 1.0           # sign hangs off the wall beside the door
-    m.quad((sx, sy0, sz0), (sx, sy0, sz1), (sx, sy1, sz1), (sx, sy1, sz0), "shopsign")                     # faces +X
-    m.quad((sx, sy0, sz1), (sx, sy0, sz0), (sx, sy1, sz0), (sx, sy1, sz1), "shopsign", (1, 0, 0, 1))      # faces -X, mirrored
+    m.quad((sx, sy0, sz0), (sx, sy0, sz1), (sx, sy1, sz1), (sx, sy1, sz0), "shopsign")                     # faces -X
+    m.quad((sx, sy0, sz1), (sx, sy0, sz0), (sx, sy1, sz0), (sx, sy1, sz1), "shopsign", (1, 0, 0, 1))      # faces +X, mirrored
     out.append(m)
 
 

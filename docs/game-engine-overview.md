@@ -833,7 +833,12 @@ A few things fall out of this that matter in practice:
 
 - **Entity order**: the current `GameScene` is always processed first. In update and collisions
   the other entities (`sortedEntities`) then run newest first; in both draw passes they run in the
-  order they were added. Only the scene's `onPostUpdate()` runs after everything else.
+  order they were added (idle entities' drawables update after them, newest first). Only the
+  scene's `onPostUpdate()` runs after everything else.
+- **Idle entities skip the loop.** Scenery with no per-frame logic (trees, rocks, torches) can set
+  `idle = true`: it's kept in `Game.idleEntities`, gets no `onUpdate()`/input/draw callbacks, and
+  is only visited in collisions if it has colliders. Call `markMoved()` after moving one. See
+  [Idle entities](/engine-internals#idle-entities).
 - **Callbacks can invalidate their own entity.** A callback might call `invalidate()` on itself
   (or `game.destroyEntity()` on another), or trigger a scene change. That's why the engine re-checks `isValidEntity()` before every single
   callback - if you write code that processes many entities in a loop (rare for game code, common
