@@ -104,7 +104,9 @@ processes a frame, and a deep dive on `SceneObjectPlane` (the ground-plane rende
 `BGE.UI` focus is global: one `Game` owns one `BGE.UI.FocusManager` (`Game.focusManager`), and its
 `navigationMode` is either `list` (the default - discrete next/previous stepping through registered
 widgets) or `pointer` (an opt-in virtual cursor, `cursorPosition`, hit-tested against widget bounds
-to drive hover/focus).
+to drive hover/focus). Where widgets overlap, the last one registered wins, so a panel added over
+earlier buttons takes the cursor. A widget that isn't drawn (it or a container above it has
+`enabled = false`) is skipped.
 
 Focus is normally seeded lazily: `FocusManager.update()` only focuses the first registered widget
 on its *next* call, which is driven by an actual input event (a button press/held, or, in `pointer`
