@@ -2,13 +2,13 @@
 
 | Asset | Author | License | Source |
 | --- | --- | --- | --- |
-| `src/sprites/knight.webp` (re-rendered from the Blender sources by the repo's `tools/render-character.py`: steel armor, head 1, longsword, heavy shield) | Clint Bellanger | CC-BY 3.0 | [Isometric Hero and Heroine](https://opengameart.org/content/isometric-hero-and-heroine) |
+| `src/sprites/knight*.webp`, `knight*.json` (re-rendered from the Blender sources by the repo's `tools/render-character.py`: steel armor and head 1, then the longsword, greatsword, shortsword, heavy shield and buckler as layers) | Clint Bellanger | CC-BY 3.0 | [Isometric Hero and Heroine](https://opengameart.org/content/isometric-hero-and-heroine) |
 | `src/sprites/skeleton.webp` (re-rendered from the Blender source `skeleton_0.blend` by the repo's `tools/render-character.py`) | Clint Bellanger | CC-BY-SA 3.0 | [Flare](https://github.com/flareteam/flare-game) monster sources |
 | `src/sprites/orc.webp`, `src/sprites/orc_heavy.webp` (re-rendered from the Blender source `orc_flare_0.blend` by the repo's `tools/render-character.py`) | johndh | CC-BY-SA 3.0 | [Orc Flare 3D](https://opengameart.org/content/orc-flare-3d) |
 | `src/sprites/goblin.webp` (re-rendered from the Blender source `goblin.blend` by the repo's `tools/render-character.py`, its skin darkened) | Clint Bellanger | CC-BY 3.0 | [Goblin](https://opengameart.org/content/goblin) |
 | `src/sprites/hobgoblin.webp` (re-rendered from the Blender source `knife_hobgoblin.blend` by the repo's `tools/render-character.py`, its skin recoloured) | VWolfdog; derived from Clint Bellanger's [Goblin](https://opengameart.org/content/goblin) | CC-BY 3.0 | [Flare mod: Hobgoblin](https://opengameart.org/content/flare-mod-hobgoblin) |
 | `src/sprites/werewolf.webp` (re-rendered from the Blender source `Werewolf.blend` by the repo's `tools/render-character.py`) | VWolfdog | CC-BY 3.0 | [Flare mod: Werewolf](https://opengameart.org/content/flare-mod-werewolf) |
-| `art/steel_armor.blend`, `art/male_head1.blend`, `art/longsword.blend`, `art/shield.blend` (the sprites' sources, as downloaded) | Clint Bellanger | CC-BY 3.0 | [Isometric Hero and Heroine](https://opengameart.org/content/isometric-hero-and-heroine) |
+| `art/steel_armor.blend`, `art/male_head1.blend`, `art/longsword.blend`, `art/shield.blend`, `art/greatsword.blend`, `art/shortsword.blend`, `art/buckler.blend` (the sprites' sources, as downloaded) | Clint Bellanger | CC-BY 3.0 | [Isometric Hero and Heroine](https://opengameart.org/content/isometric-hero-and-heroine) |
 | `art/skeleton_0.blend` (as downloaded) | Clint Bellanger | CC-BY-SA 3.0 | [Flare](https://github.com/flareteam/flare-game) monster sources |
 | `art/orc_flare_0.blend` (as downloaded) | johndh | CC-BY-SA 3.0 | [Orc Flare 3D](https://opengameart.org/content/orc-flare-3d) |
 | `art/goblin.blend` (as downloaded, unzipped) | Clint Bellanger | CC-BY 3.0 | [Goblin](https://opengameart.org/content/goblin) |
