@@ -833,7 +833,8 @@ A few things fall out of this that matter in practice:
 
 - **Entity order**: the current `GameScene` is always processed first. In update and collisions
   the other entities (`sortedEntities`) then run newest first; in both draw passes they run in the
-  order they were added. Only the scene's `onPostUpdate()` runs after everything else.
+  order they were added (idle entities' drawables update after them, newest first). Only the
+  scene's `onPostUpdate()` runs after everything else.
 - **Idle entities skip the loop.** Scenery with no per-frame logic (trees, rocks, torches) can set
   `idle = true`: it's kept in `Game.idleEntities`, gets no `onUpdate()`/input/draw callbacks, and
   is only visited in collisions if it has colliders. Call `markMoved()` after moving one. See

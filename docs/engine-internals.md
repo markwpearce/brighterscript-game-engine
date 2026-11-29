@@ -441,8 +441,12 @@ update loop never visits it. What it still gets and what it doesn't:
   of `sortedEntities`, like a newly added one.
 - `sortedEntities` no longer holds every entity: code that walks it (e.g. to change every
   entity's draw mode) should walk `idleEntities` too.
-- An idle entity that's invalidated or destroyed is dropped from `idleEntities` in the next draw
-  pass; a scene change destroys non-persistent idle entities like any other.
+- An idle entity's flashes and `invalidateAfter()` tick at the start of the update, before any
+  entity's (and not while it's disabled or paused). One that's invalidated is destroyed, colliders
+  and all, at the start of the next update or draw pass, whichever comes first; a scene change
+  destroys non-persistent idle entities like any other.
+- In the draw pass, idle entities' drawables update after every other entity's `onDrawBegin()`,
+  newest first.
 
 ## Garbage collection and entity lifecycle
 
