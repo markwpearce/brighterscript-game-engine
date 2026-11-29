@@ -58,6 +58,10 @@ function printNextSteps(exampleDir) {
 }
 
 async function createExample(name, title) {
+  // The name lands in package.json's `package` command and in a JSON string
+  if (!/^[A-Za-z0-9_-]+$/.test(name)) {
+    throw new Error(`Example name "${name}" may only use letters, digits, - and _.`);
+  }
   const exampleDir = path.join(EXAMPLES_DIR, name);
 
   if (fs.existsSync(exampleDir)) {
