@@ -24,6 +24,10 @@ open:
 label.setText(game.getControllerConnectionInfo())
 ```
 
+`game.getConnectedControllerCount()` is how many phone/browser controllers
+are connected. It's cheap enough to compare every frame, e.g. to hide that
+URL once one connects (thirdPerson's Controls screen does).
+
 ## Mapping input
 
 `game.controls` (a `BGE.Controller.ControlMap`) is the only concept you
