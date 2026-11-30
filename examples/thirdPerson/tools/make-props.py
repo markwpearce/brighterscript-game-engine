@@ -2,7 +2,7 @@
 Low-poly prop generator for examples/thirdPerson.
 
 Outputs (in ./out):
-  props_atlas.png   256x448 palette PNG shared by every model (4x7 grid of 64px tiles)
+  props_atlas.png   256x512 palette PNG shared by every model (4x8 grid of 64px tiles)
   props.mtl         one material, "props", pointing at the atlas
   *.obj             models: metres, Y-up, origin at the centre of the base, front faces +Z,
                     counter-clockwise winding, flat normals
@@ -18,7 +18,7 @@ from PIL import Image, ImageDraw
 SCALE = 1.0
 TILE = 64
 GRID = 4            # tiles across
-ROWS = 7            # tiles down; new tiles go on new rows so existing ones keep their place
+ROWS = 8            # tiles down; new tiles go on new rows so existing ones keep their place
 ATLAS = TILE * GRID
 ATLAS_H = TILE * ROWS
 INSET = 1.0  # px kept clear at tile edges so bilinear filtering doesn't bleed
@@ -273,6 +273,22 @@ def t_tentfront():   # gable UV (0,0) (1,0) (0.5,1): canvas with a dark doorway 
     d.polygon([(cx - T // 5, T - 1), (cx + T // 5, T - 1), (cx, T // 3)], fill=(18, 14, 10, 255))
     d.line([cx, T // 3, cx - T // 5, T - 1], fill=(62, 46, 30, 255)); d.line([cx, T // 3, cx + T // 5, T - 1], fill=(62, 46, 30, 255))
     return im
+def t_linen():       # the woodsman's tent: pale canvas in sewn panels, weathered toward the ground
+    r = rng(23); im = Image.new("RGBA", (T, T), (184, 170, 138, 255)); d = ImageDraw.Draw(im)
+    for x in range(T // 4, T, T // 4):
+        d.line([x, 0, x, T], fill=(150, 136, 106, 255)); d.line([x + 1, 0, x + 1, T], fill=(204, 192, 162, 255))
+    x, y = r.randint(4, T // 2), r.randint(T // 4, T // 2)
+    d.rectangle([x, y, x + 12, y + 10], fill=(164, 150, 118, 255), outline=(122, 108, 82, 255))
+    a = np.array(im).astype(np.float32)
+    a[:, :, :3] *= np.linspace(1.0, 0.72, T)[:, None, None]   # muddier near the foot (t = 0)
+    return noise(Image.fromarray(a.astype(np.uint8)), 7, 23)
+def t_linenfront():  # gable UV (0,0) (1,0) (0.5,1): the canvas with its door flaps tied back
+    im = t_linen(); d = ImageDraw.Draw(im); cx = T // 2
+    d.polygon([(cx - T // 4, T - 1), (cx + T // 4, T - 1), (cx, T // 4)], fill=(20, 16, 12, 255))
+    for side in (-1, 1):
+        d.polygon([(cx, T // 4), (cx + side * T // 4, T - 1), (cx + side * T // 3, T - 1), (cx + side * T // 8, T // 2)], fill=(206, 194, 164, 255))
+        d.line([cx + side * T // 5, T // 2 + 6, cx + side * T // 4, T // 2 + 10], fill=(96, 70, 44, 255), width=2)  # the ties
+    return im
 def t_palisade():    # alpha cut-out: sharpened logs lashed together
     im = Image.new("RGBA", (T, T), (0, 0, 0, 0)); d = ImageDraw.Draw(im); r = rng(22)
     n = 8; lw = T // n
@@ -305,6 +321,7 @@ TILES = [  # name, builder          grid position = index (row-major)
     ("keepdoor", t_keepdoor), ("iron", t_iron), ("merlons", t_merlons), ("banner", t_banner),
     ("canvas", t_canvas), ("tentfront", t_tentfront), ("palisade", t_palisade), ("totem", t_totem),
     ("shopfront", t_shopfront), ("awning", t_awning), ("shopsign", t_shopsign), ("altar", t_altar),
+    ("linen", t_linen), ("linenfront", t_linenfront),
 ]
 TILE_INDEX = {n: i for i, (n, _) in enumerate(TILES)}
 
@@ -533,6 +550,17 @@ def models():
     m.quad((-x, 0, -z), (-x, 0, z), (0, h, z), (0, h, -z), "canvas")
     m.gable((-x, 0, z), (x, 0, z), (0, h, z), "tentfront")
     m.gable((x, 0, -z), (-x, 0, -z), (0, h, -z), "canvas")
+    out.append(m)
+
+    # --- the woodsman's tent by the forest's bonfire: an A-frame of canvas, 2.6 m wide, 3.2 m
+    # deep and 2.1 m to the ridge, its door flaps tied back on the +Z end, the ridge pole poking
+    # out at both ends
+    m = Model("canvas_tent"); x, z, h = 1.3, 1.6, 2.1
+    m.quad((x, 0, z), (x, 0, -z), (0, h, -z), (0, h, z), "linen")
+    m.quad((-x, 0, -z), (-x, 0, z), (0, h, z), (0, h, -z), "linen")
+    m.gable((-x, 0, z), (x, 0, z), (0, h, z), "linenfront")
+    m.gable((x, 0, -z), (-x, 0, -z), (0, h, -z), "linen")
+    prism(m, (0, h + 0.03, -z - 0.2), (0, h + 0.03, z + 0.2), 0.05, "wood")
     out.append(m)
 
     # --- campfire: the bonfire's ring of stones and logs, without the sword, a little wider
