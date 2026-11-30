@@ -18,7 +18,8 @@ import bpy
 from bpy_extras import anim_utils
 from mathutils import Matrix, Vector
 
-FILES = ["steel_armor.blend", "male_head1.blend", "longsword.blend", "shield.blend"]
+FILES = ["steel_armor.blend", "male_head1.blend", "longsword.blend", "shield.blend", "greatsword.blend", "shortsword.blend",
+         "buckler.blend"]
 RIG = "MaleArm"
 ARMS = ("Upperarm", "Forearm", "Hand", "Fingers", "Thumb")
 FEET = ["Foot.Left", "Foot.Right", "Toes.Left", "Toes.Right"]

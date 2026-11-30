@@ -2,13 +2,13 @@
 
 | Asset | Author | License | Source |
 | --- | --- | --- | --- |
-| `src/sprites/knight.webp` (re-rendered from the Blender sources by the repo's `tools/render-character.py`: steel armor, head 1, longsword, heavy shield) | Clint Bellanger | CC-BY 3.0 | [Isometric Hero and Heroine](https://opengameart.org/content/isometric-hero-and-heroine) |
+| `src/sprites/knight*.webp`, `knight*.json` (re-rendered from the Blender sources by the repo's `tools/render-character.py`: steel armor and head 1, then the longsword, greatsword, shortsword, heavy shield and buckler as layers; the kite layer is the Kite Shield below) | Clint Bellanger | CC-BY 3.0 | [Isometric Hero and Heroine](https://opengameart.org/content/isometric-hero-and-heroine) |
 | `src/sprites/skeleton.webp` (re-rendered from the Blender source `skeleton_0.blend` by the repo's `tools/render-character.py`) | Clint Bellanger | CC-BY-SA 3.0 | [Flare](https://github.com/flareteam/flare-game) monster sources |
 | `src/sprites/orc.webp`, `src/sprites/orc_heavy.webp` (re-rendered from the Blender source `orc_flare_0.blend` by the repo's `tools/render-character.py`) | johndh | CC-BY-SA 3.0 | [Orc Flare 3D](https://opengameart.org/content/orc-flare-3d) |
 | `src/sprites/goblin.webp` (re-rendered from the Blender source `goblin.blend` by the repo's `tools/render-character.py`, its skin darkened) | Clint Bellanger | CC-BY 3.0 | [Goblin](https://opengameart.org/content/goblin) |
 | `src/sprites/hobgoblin.webp` (re-rendered from the Blender source `knife_hobgoblin.blend` by the repo's `tools/render-character.py`, its skin recoloured) | VWolfdog; derived from Clint Bellanger's [Goblin](https://opengameart.org/content/goblin) | CC-BY 3.0 | [Flare mod: Hobgoblin](https://opengameart.org/content/flare-mod-hobgoblin) |
 | `src/sprites/werewolf.webp` (re-rendered from the Blender source `Werewolf.blend` by the repo's `tools/render-character.py`) | VWolfdog | CC-BY 3.0 | [Flare mod: Werewolf](https://opengameart.org/content/flare-mod-werewolf) |
-| `art/steel_armor.blend`, `art/male_head1.blend`, `art/longsword.blend`, `art/shield.blend` (the sprites' sources, as downloaded) | Clint Bellanger | CC-BY 3.0 | [Isometric Hero and Heroine](https://opengameart.org/content/isometric-hero-and-heroine) |
+| `art/steel_armor.blend`, `art/male_head1.blend`, `art/longsword.blend`, `art/shield.blend`, `art/greatsword.blend`, `art/shortsword.blend`, `art/buckler.blend` (the sprites' sources, as downloaded) | Clint Bellanger | CC-BY 3.0 | [Isometric Hero and Heroine](https://opengameart.org/content/isometric-hero-and-heroine) |
 | `art/skeleton_0.blend` (as downloaded) | Clint Bellanger | CC-BY-SA 3.0 | [Flare](https://github.com/flareteam/flare-game) monster sources |
 | `art/orc_flare_0.blend` (as downloaded) | johndh | CC-BY-SA 3.0 | [Orc Flare 3D](https://opengameart.org/content/orc-flare-3d) |
 | `art/goblin.blend` (as downloaded, unzipped) | Clint Bellanger | CC-BY 3.0 | [Goblin](https://opengameart.org/content/goblin) |
@@ -33,7 +33,7 @@
 | `art/items/osare_longsword.png`, `osare_greatsword.png`, `osare_shortsword.png`, `osare_shield.png`, `osare_buckler.png` (as downloaded, renamed) | Blarumyrran, for Clint Bellanger | CC0 | [OSARE weapon icons](https://opengameart.org/content/osare-weapon-icons) |
 | `art/items/hjm-flasks.png` (as downloaded; the draught and Barrow Flask icons) | Hansjörg Malthaner ([Varkalandar](http://opengameart.org/users/varkalandar)) | CC-BY 3.0 | [Flasks and Potions](https://opengameart.org/content/flasks-and-potions) |
 | `art/items/coin_render.png` (rendered in Blender from `coin03.blend` with its own textures) | yd | CC0 | [Old Coin](https://opengameart.org/content/old-coin) |
-| `art/items/kite_shield_render.png` (rendered in Blender from `Kite Shield 1.fbx` and its "Textures 1") | Lucian Pavel | CC0 | [Kite Shield 1](https://opengameart.org/content/kite-shield-1) |
+| `art/items/kite_shield_render.png` (rendered in Blender from `Kite Shield 1.fbx` and its "Textures 1"); `art/kite_shield/kite_shield.fbx` and `kite_shield.png` (`Kite Shield 1.fbx` and its "Textures 1" colour map, renamed), for `src/sprites/knight_kite.*` | Lucian Pavel | CC0 | [Kite Shield 1](https://opengameart.org/content/kite-shield-1) |
 | `art/items/tusk.jpg` (the Chieftain's Tusk; generated with Google Gemini, scaled) | Mark Pearce | MIT (the repo's `LICENSE`) | made for this repo |
 | `src/images/Splash_HD.jpg` (the key art, also the title screen's background), `Splash_SD.jpg` (cropped from it), `Channel_Icon_HD.png`, `Channel_Icon_SD.png` (scaled from the FHD icon); `art/title/` (`keyart.py` and `bk_style.py`, which drew them over the painting, and `title_logo.png`) | Mark Pearce | MIT (the repo's `LICENSE`) | made for this repo |
 | `src/fonts/bluunext-bold.ttf` (with its `OFL-BluuNext.txt`; see `src/fonts/CREDITS.md`) | Jean-Baptiste Morizot, Velvetyne | SIL OFL 1.1 | [Bluu Next](https://github.com/velvetyne/BluuNext) |

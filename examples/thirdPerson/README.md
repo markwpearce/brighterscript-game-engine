@@ -46,7 +46,7 @@ There are no control hints on screen: the pause menu's **Controls** page shows t
 
 Movement is relative to the camera, and the camera stays put until you move it.
 
-**Items** (`Items.bs`, carried in `RunState`): healing draughts (3, refilled at a bonfire; drinking stands the knight still for about a second and heals 40% of his health, and a hit before then wastes it; a Barrow Flask adds one, up to 5), weapons and shields, which change only his numbers, and key items (the Chieftain's Tusk, for the forest). The pause menu's **Inventory** equips a weapon and a shield, with each one's numbers, and shows the draughts and key items. Quick slots bottom left show the shield, weapon and draughts left; coins are bottom right.
+**Items** (`Items.bs`, carried in `RunState`): healing draughts (3, refilled at a bonfire; drinking stands the knight still for about a second and heals 40% of his health, and a hit before then wastes it; a Barrow Flask adds one, up to 5), weapons and shields, which change his numbers and what he's seen carrying, and key items (the Chieftain's Tusk, for the forest). The pause menu's **Inventory** equips a weapon and a shield, with each one's numbers, and shows the draughts and key items. Quick slots bottom left show the shield, weapon and draughts left; coins are bottom right.
 
 | Gear | Damage | Swing | Stamina | Where |
 | --- | --- | --- | --- | --- |
@@ -164,7 +164,7 @@ No sound yet for a blade hitting flesh, footsteps, the bonfire's crackle, death,
 - Talking: walk up to someone and face them, and OK (X) talks instead of swinging. `TownStory.bs` plays `src/story/town.json` through a `BGE.Story.StorySession` in a `BGE.Story.DialogueView` box along the bottom (OK reads on, up and down pick a choice, Back leaves; the box pauses the game). One session lasts the whole run, so what's been said carries between scenes; the crypt posts `cryptBossSlain`, and the story's rules turn it into `crypt.*` flags. Lord Aldric in the keep sends you to the crypt, Father Edmund in the chapel can bless you (heals), and the villagers say a line each. A scene makes someone talk with `addTalker(entity, node, name)`; `ThirdPersonScene.beginUpdate()`, first in every scene's `onUpdate()`, runs the conversation.
 - `Scenes/InteriorScene.bs`, `Interior/Interiors.bs`: inside the keep, the chapel and the shop. Each is a text grid of 2 m cells (its key above `Interiors.keep()`) like the crypt's: one `DrawableGridWalls` for its stone walls, a `BGE.GridWallsCameraBoom` that pulls the camera in by marching the walls' grid (no colliders), black fog. Furniture has no art: each rectangle of a furniture character is a plain shaded box (`Entities/BoxProp.bs`, each box its own model so it sorts by its own centre), with a solid. The hearths and throne are boxes too, built in the scene. `Torch`'s `size` makes the candles small. The door, banners (`f`) and windows (`w`, unlit so the glass glows) are `Prop` images flat on the walls. Who stands where is `InteriorScene`'s `residents`: a layout character, a townsfolk type and their node in `story/town.json`. A place's `talkMetres` lets you talk to them from farther off (across the shop's counter). The images are from `tools/interior-art.py` (`python3 tools/interior-art.py src/sprites`, needs ImageMagick).
 - `Dressing.bs` has the scenery the town and graveyard place the same way: picket fences, trees (`Y` in `town.txt`, `T` in the graveyard), torches on wall brackets, and the graveyard's stone lantern posts: firelight, except the blue spirit flames either side of the mausoleum's door, the only blue light above ground.
-- Torches stand on a flat post image (`Torch`'s `post` arg, far cheaper than a model while the camera moves) or hang from `torch_wall` brackets (by the gate, either side of the keep's door, which `keep.obj` draws 2.5 m off the middle of its front, and by the doors of the houses turned to face a cross street), the flame at the bracket's tip.
+- Torches stand on a flat post image (`Torch`'s `post` arg, far cheaper than a model while the camera moves) or hang from `torch_wall` brackets (by the gate, either side of the keep's door, which `keep.obj` draws 2.5 m off the middle of its front, by the doors of the houses turned to face a cross street, beside the shop's door, and on the crypt's walls (`T`, and by its altars)), the flame at the bracket's tip.
 - `Entities/Townsfolk.bs` stands a person, picked and turned by a number fixed per cell (most face the well); only those within 10 m of the camera (at Medium quality: 6 m at Basic, 20 m at Ultra, by the quality's `animationLodDistanceScale`) play their idle loop, the rest hold one frame. `Town/TownsfolkTypes.bs` has each sheet's anchor and frames. `Entities/Pig.bs` ambles round the pen.
 
 ## Forest
@@ -189,7 +189,8 @@ The knight and the monsters are re-rendered from Flare-style Blender sources (Cl
 
 | Sheet | Source | Frames per direction | Untrimmed cell | Texture |
 | --- | --- | --- | --- | --- |
-| `knight.webp` | [`isometric_hero_heroine_blend.zip`](https://opengameart.org/content/isometric-hero-and-heroine): `steel_armor.blend` with `male_head1`, `longsword` and `shield`, plus the moves `tools/knight-moves.py` keys | 54 | 92×89 | 14.9 MB |
+| `knight.webp` | [`isometric_hero_heroine_blend.zip`](https://opengameart.org/content/isometric-hero-and-heroine): `steel_armor.blend` with `male_head1`, no gear, plus the moves `tools/knight-moves.py` keys | 54 | 92×92 | 13.0 MB |
+| `knight_<gear>.webp` | the same, one item each: `longsword`, `greatsword`, `shortsword`, `shield`, `buckler`, `kite` (only the equipped weapon and shield are loaded) | 54 | 92×92 | 2.1-3.9 MB each |
 | `skeleton.webp` | `skeleton_0.blend` | 30 | 112×75 | 8.2 MB |
 | `orc.webp` | `orc_flare_0.blend`, layer 2 (hand axe) | 29 | 102×84 | 7.0 MB |
 | `orc_heavy.webp` | `orc_flare_0.blend`, layer 5 (armour, shield, axe) | 26 | 116×101 | 9.2 MB |
@@ -210,7 +211,7 @@ The knight and the monsters are re-rendered from Flare-style Blender sources (Cl
 blender -b art/skeleton_0.blend --python tools/convert-flare.py -- <converted>/skeleton_0.blend
 ```
 
-   Then, for the knight, key the moves Flare doesn't have (a roll, a backstep and a side-step) into the converted `steel_armor.blend`, `male_head1.blend`, `longsword.blend` and `shield.blend`, with Blender 5. It poses the rig from Flare's own frames, in code, so it's re-run rather than edited in Blender:
+   Then, for the knight, key the moves Flare doesn't have (a roll, a backstep and a side-step) into the converted `steel_armor.blend`, `male_head1.blend` and the gear (`longsword`, `greatsword`, `shortsword`, `shield`, `buckler`), with Blender 5. Blender 5 crashes opening some of the unconverted 2.49 files (`longsword.blend`), so always work from the converted ones. It poses the rig from Flare's own frames, in code, so it's re-run rather than edited in Blender:
 
 ```
 Blender -b --python tools/knight-moves.py -- <converted>
@@ -227,6 +228,13 @@ Blender -b <converted>/goblin.blend --python ../../tools/render-character.py -- 
 Blender -b <converted>/knife_hobgoblin.blend --python ../../tools/render-character.py -- --config tools/characters.py --character hobgoblin --height 76 --packed --out <somewhere>/hobgoblin.webp
 Blender -b <converted>/Werewolf.blend --python ../../tools/render-character.py -- --config tools/characters.py --character werewolf --height 76 --packed --mirror --out <somewhere>/werewolf.webp
 ```
+
+The knight's gear comes out as layers beside his sheet (`knight_longsword.webp`/`.json`, ...: `gear` in `tools/characters.py`): the same frames and cell, each item alone with the body held out of it, so `Knight.showGear()` draws the equipped weapon and shield over him with `addSpriteLayer()` and they line up in every direction and frame. Each gear frame's `layerOrder` ranks the item by depth among all the gear in that frame, so the sword and shield draw in view order (it changes within most directions, as he swings). The knight loads his equipped gear himself (`Game.loadSpriteAtlas()`, at his body's scale, `KnightSheets.scale()`), so the inventory can swap it mid-scene, and drops what he put away. The gear sheets are WebP quality 50 (`gearQuality`), the other sheets 65, which keeps the zip under 7 MB. On the Express the two layers cost about 1.8 ms a frame (the town square, camera still: 22.4 fps against 23.3 without them). His own sheet has no gear. Each item's `layer` in `Items.bs` names its sheet. The Kite Shield isn't a Hero item: `tools/kite-shield.py` (Blender 5, after `knight-moves.py`) builds `kite_shield.blend` from the converted `shield.blend`, the kite from `art/kite_shield/` in the heavy shield's place on the forearm, a little taller, its oak brightened:
+
+```
+Blender -b --python tools/kite-shield.py -- <converted> art/kite_shield
+```
+
 
 Copy the `.webp` sheets and the `.json` into `src/sprites`. Without `--packed` it writes a full grid instead, wrapping at `--columns`. Add `--mirror` to render only the front-to-back half of the directions, for `DrawableOrientedSprite.mirrorBuckets`.
 

@@ -352,6 +352,27 @@ To replay a one-shot from its first frame, such as a second attack in a combo, p
 sprite.playOrientedAnimation("attack", true) ' Sprite.playAnimation() takes it too
 ```
 
+To show what a character carries without a sheet for every combination, draw the gear as layers
+over the body. A `SpriteLayer` follows another sprite (its leader): every update it shows the
+leader's current cell, so it plays the same animation in the same direction, mirrored with it,
+and it takes the leader's colour and hit flash. Its frames must line up with the leader's, one
+for one, with the same cell and anchor. `tools/render-character.py`'s `gear` setting renders them
+that way, with the body held out of each layer, so a layer can always draw over the body. Layers
+over each other (a sword and a shield) draw in view order: each frame's `layerOrder` in the atlas
+ranks the layer among the others by its depth in that frame (0 the farthest), since a swing can
+carry the sword behind the shield and back within one direction. A layer sorts that many steps
+nearer the camera than its leader (`Drawable.sortBias`). It takes the leader's draw mode,
+shading, scale and anchor, unless `args` says otherwise:
+
+```brighterscript
+body = m.addOrientedSprite("body", m.game.getSpriteAtlasFrames("knight"), 0, 0, 16)
+' knight_longsword.json: the same frames, the sword alone
+m.addSpriteLayer("weapon", m.game.getSpriteAtlasFrames("knight_longsword"), body)
+' to change it, remove it and add the new one
+m.removeDrawable("weapon")
+m.addSpriteLayer("weapon", m.game.getSpriteAtlasFrames("knight_greatsword"), body)
+```
+
 An animating sprite is redrawn and re-sorted every frame. For a crowd, give an animation a far
 stand-in, such as one frame of it, that plays past `lodDistance` from the camera (across x/z).
 `lodDistance` is the distance at Medium quality: the render quality's `animationLodDistanceScale`

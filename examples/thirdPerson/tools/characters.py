@@ -28,7 +28,16 @@ CHARACTERS = {
             ("backstep", [49, 50, 51, 52]),
             ("strafe", list(range(53, 61))),
         ],
-        "parts": {"MaleHead1": "male_head1.blend", "Longsword": "longsword.blend", "HeavyShield": "shield.blend"},
+        "parts": {"MaleHead1": "male_head1.blend", "Longsword": "longsword.blend", "HeavyShield": "shield.blend",
+                  "Greatsword": "greatsword.blend", "Shortsword": "shortsword.blend", "LightShield": "buckler.blend",
+                  "KiteShield": "kite_shield.blend"},
+        # each its own sheet, drawn over the body: knight_longsword.webp ...
+        "gear": {"longsword": "Longsword", "greatsword": "Greatsword", "shortsword": "Shortsword",
+                 "shield": "HeavyShield", "buckler": "LightShield", "kite": "KiteShield"},
+        # the greatsword's glowing rune, dark red rather than blown out pink
+        "colours": {"BlueCrystal.001": (0.25, 0.0, 0.0)},
+        # small on screen; keeps the zip under the simulator's cap
+        "gearQuality": (50, 35),
         "size": 2.6,
     },
     # skeleton_0.blend
