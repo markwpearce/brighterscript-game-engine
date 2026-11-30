@@ -116,9 +116,10 @@ No sound yet for a blade hitting flesh, footsteps, the bonfire's crackle, death,
 
 ## Bonfires, death and coins
 
-- Walk up to a bonfire and press OK (X) to rest: full health, draughts refilled, the scene's enemies (not bosses) back in their places, the game saved, and this bonfire is where you wake. "BONFIRE LIT" the first time, "RESTED" after. You can't rest with an enemy awake within 12 m.
+- Enemies you kill stay dead when you leave and come back, until you rest at any bonfire or die (`RunState.slainEnemies`, by each enemy's spawn cell: `ThirdPersonScene.spawnId()`; saved too). Bosses stay dead for good.
+- Walk up to a bonfire and press OK (X) to rest: full health, draughts refilled, every slain enemy (not bosses) back in its place, the game saved, and this bonfire is where you wake. "BONFIRE LIT" the first time, "RESTED" after. You can't rest with an enemy awake within 12 m.
 - Your health carries from scene to scene (`RunState.knightHealth`, saved too): only a bonfire, a draught, a priest's blessing or an altar heals you. Dying wakes you at full health.
-- Dying wakes you at the last bonfire, in another scene if it's elsewhere (`changeSceneWithFade()` with `Bonfires.sceneArgs()`); before any, where you came into the scene. Enemies come back; bosses stay dead.
+- Dying wakes you at the last bonfire, in another scene if it's elsewhere (`changeSceneWithFade()` with `Bonfires.sceneArgs()`); before any, where you came into the scene. Like a rest, every slain enemy comes back; bosses stay dead.
 - Each `EnemyType` has `coins` (bosses many more). On death every coin carried drops where you fell, as a small spirit flame (`Entities/CoinMarker.bs`); walk onto it to get them back. Dying again first loses them.
 - `Bonfires.bs` lists every bonfire (id, scene, crypt level, cell, and the cell beside it you wake toward); `ThirdPersonScene.addBonfires()` places a scene's own. `RunState.bs` holds the run: the knight's health, coins, draughts, the bonfire to wake at, the ones lit, the dropped coins. The bonfire's stones and sword are `bonfire.obj` from `tools/make-props.py` (62 triangles) under a big `Torch` flame.
 
