@@ -235,7 +235,7 @@ By default the page draws two sticks (`"1"`, `"2"`) plus A, B and Back (sending 
 ```brighterscript
 game.controls.setControllerLayout({buttons: [
   {name: "ok", label: "Attack"},
-  {name: "a", label: "Roll"},
+  {name: "x", label: "Roll"},
   {name: "y", label: "Draught"},
   {name: "back", label: "Menu"}
 ]})
@@ -243,7 +243,10 @@ game.controls.setControllerLayout({buttons: [
 
 A button's `name` is what the page sends when it's tapped, so bind it with `bindAction()`'s
 `controllerButton` like any other: `"ok"`/`"b"`/`"x"`/`"y"`/`"l1"`/`"r1"` (the names a real
-gamepad on the page sends too) or any name you like. Buttons are drawn in the order given. A
+gamepad on the page sends too) or any name you like. `"a"` and `"b"` are aliases of `"ok"` and
+`"back"` (`BGE.buttonAliasToName()`), so a button sending one also confirms or closes menus and
+fires anything bound to the remote's OK or Back; pick another name for a gameplay-only button.
+Buttons are drawn in the order given. A
 button named `"back"` is a small pill near the top. With one or two other buttons they sit where
 A and B do; with more they wrap into a grid (above the sticks in portrait, between them in
 landscape). The page draws up to two sticks, the first on the left.
