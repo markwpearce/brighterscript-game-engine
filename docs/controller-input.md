@@ -41,8 +41,9 @@ game.controls.bindAxis("move")                 ' defaults to the controller's st
 ```
 
 `controllerButton`/the stick name are whatever the browser page sends - the built-in
-page's three on-screen buttons send `"ok"`/`"b"`/`"back"` (not their on-screen "A"/"B"/
-"Back" labels) and its two sticks send `"1"`/`"2"`, but a custom page can send any name
+page's default on-screen buttons send `"ok"`/`"b"`/`"back"` (not their on-screen "A"/"B"/
+"Back" labels) and its two sticks send `"1"`/`"2"` (a game can choose other buttons - see
+"Choosing the page's buttons and sticks" below), but a custom page can send any name
 it likes (e.g. `"reload"`) and bind to it with no engine change. When a real gamepad is
 connected, the built-in page also sends its standard-mapping face/menu buttons under
 these same names (alongside their raw numeric index, e.g. `"0"`), so a binding to
@@ -224,6 +225,56 @@ the right call to use when deciding between a dual-stick scheme and a
 single-source fallback scheme (see `BGE.FreeFlyCameraController` for a
 worked example).
 
+## Choosing the page's buttons and sticks
+
+By default the page draws two sticks (`"1"`, `"2"`) plus A, B and Back (sending `"ok"`,
+`"b"` and `"back"`). A game that binds more than that can choose what the page draws with
+`game.controls.setControllerLayout()`. The page fetches the layout from the Roku
+(`GET /layout.json`) when it loads, and falls back to the default if it can't.
+
+```brighterscript
+game.controls.setControllerLayout({buttons: [
+  {name: "ok", label: "Attack"},
+  {name: "x", label: "Roll"},
+  {name: "y", label: "Draught"},
+  {name: "back", label: "Menu"}
+]})
+```
+
+A button's `name` is what the page sends when it's tapped, so bind it with `bindAction()`'s
+`controllerButton` like any other: `"ok"`/`"b"`/`"x"`/`"y"`/`"l1"`/`"r1"` (the names a real
+gamepad on the page sends too) or any name you like. `"a"` and `"b"` are aliases of `"ok"` and
+`"back"` (`BGE.buttonAliasToName()`), so a button sending one also confirms or closes menus and
+fires anything bound to the remote's OK or Back; pick another name for a gameplay-only button.
+Buttons are drawn in the order given. A
+button named `"back"` is a small pill near the top. With one or two other buttons they sit where
+A and B do; with more they wrap into a grid (above the sticks in portrait, between them in
+landscape). The page draws up to two sticks, the first on the left.
+
+Whatever the layout leaves out comes from the game's bindings (every player's):
+
+- No `sticks`: every stick passed to `bindAxis()`, sorted (`["1", "2"]`).
+- No `buttons`: one button per `bindAction()` that has a controller button, in bind order,
+  labelled with the action's label (or its name). Actions that share a button get their labels
+  joined with `" / "`. `"ok"` and `"back"` are added if no action took them, so menus still
+  work. An action bound to several controller buttons gets one touch button, sending the first
+  name that isn't a raw gamepad index (`"6"`).
+- A button with no `label`: the label of the first action bound to it, else its name (`"L1"`).
+
+So `game.controls.setControllerLayout()` with no argument builds the whole layout from the
+bindings, and `setControllerLayout({sticks: ["1"]})` keeps the derived buttons but draws one
+stick. The layout is read when the page asks for it, so it can be set before or after
+`enableControllerInput()` and bindings made later still count; a browser that's already open
+picks up a change when it reloads. `getControllerLayout()` returns the resolved layout (the
+default until `setControllerLayout()`), `getControllerLayoutJson()` the JSON the page gets,
+and `clearControllerLayout()` goes back to the default.
+
+`/layout.json` looks like this:
+
+```json
+{"sticks": ["1", "2"], "buttons": [{"name": "ok", "label": "Attack"}, {"name": "back", "label": "Menu"}]}
+```
+
 ## Labels and the raw custom payload
 
 `bindAction`/`bindAxis` take an optional trailing `label` - once a browser
@@ -254,7 +305,7 @@ above is the intended way to consume controller input.
 
 - The controller page loads a small library from a public CDN - the
   *player's phone* needs internet access for the on-screen sticks to
-  render (the Roku itself needs none).
+  render (the Roku itself needs none). Without it the page still draws its buttons.
 - Discovery is a plain LAN URL - draw it as a QR code with [`BGE.QrCode`](/qr-codes) instead of/alongside text so a player can scan rather than type it:
 
   ![A QR code drawn next to the controller connection URL text](images/qr-code-controller-connect.jpg)
