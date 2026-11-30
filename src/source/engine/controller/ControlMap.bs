@@ -1,5 +1,6 @@
 import "../../math/vector.bs"
 import "../GameInput.bs"
+import "ControllerLayout.bs"
 import "ControllerRegistry.bs"
 
 namespace BGE.Controller
@@ -57,6 +58,8 @@ namespace BGE.Controller
     private anyBindings = false
     private blockedActions = {} ' name -> true, until the action's button is released
     private actionOrder as string[] = [] ' action names in bindAction() order
+    ' setControllerLayout()'s layout, invalid for the page's default
+    private controllerLayout as BGE.Controller.ControllerLayout = invalid
     ' what stateFor() returns for an unseen or blocked action; shared, never written
     private idleState as ActionState = {press: false, held: false, release: false, heldTimeMs: 0}
 
@@ -398,10 +401,7 @@ namespace BGE.Controller
         binding = m.actionBindings[name] as ActionBinding
         wanted = binding.label <> invalid or not labelledOnly
         if wanted and (playerIndex < 0 or binding.playerIndex = playerIndex)
-          label = binding.label
-          if label = invalid
-            label = UCase(Left(name, 1)) + Mid(name, 2)
-          end if
+          label = m.actionLabel(name, binding)
           remoteNames = m.displayNames(binding.remoteButtons)
           controllerNames = m.displayNames(binding.controllerButtons)
           allNames = [] as string[]
@@ -428,6 +428,166 @@ namespace BGE.Controller
         end if
       end for
       return result
+    end function
+
+    ' The action's label, or its name capitalized when it has none.
+    private function actionLabel(name as string, binding as ActionBinding) as string
+      if binding.label <> invalid
+        return binding.label
+      end if
+      return UCase(Left(name, 1)) + Mid(name, 2)
+    end function
+
+    ' Chooses the sticks and buttons the browser controller page draws (it fetches them from
+    ' the controller server's /layout.json when it loads). Without a call the page draws its
+    ' default: two sticks plus A/B/Back (BGE.Controller.defaultControllerLayout()).
+    '
+    ' Whatever the layout leaves out comes from the bindings, across every player:
+    ' - no `sticks`: every stick passed to bindAxis(), sorted ("1" before "2").
+    ' - no `buttons`: one button per bindAction() with a controller button, in bind order,
+    '   labelled with the action's label (actions sharing that button join their labels with
+    '   " / "), then "ok" and "back" if no action took them, so menus still work.
+    ' - a button with no `label`: the label of the first action bound to it, else its name
+    '   ("l1" -> "L1").
+    ' So setControllerLayout() with no argument derives the whole layout from the bindings.
+    ' A browser that's already open picks up a change when it reloads.
+    '
+    ' @param {BGE.Controller.ControllerLayout} [layout={}] - e.g. {buttons: [{name: "ok", label: "Attack"}, {name: "b", label: "Roll"}]}
+    ' @return {void}
+    sub setControllerLayout(layout = {} as BGE.Controller.ControllerLayout)
+      m.controllerLayout = layout
+    end sub
+
+    ' Goes back to the page's default layout - see setControllerLayout().
+    '
+    ' @return {void}
+    sub clearControllerLayout()
+      m.controllerLayout = invalid
+    end sub
+
+    ' @return {boolean} - true after setControllerLayout(), until clearControllerLayout()
+    function hasControllerLayout() as boolean
+      return m.controllerLayout <> invalid
+    end function
+
+    ' The layout the browser controller page draws, with anything setControllerLayout() left out
+    ' filled in from the bindings - see setControllerLayout().
+    '
+    ' @return {BGE.Controller.ControllerLayout} - sticks and buttons always set, every button labelled
+    function getControllerLayout() as BGE.Controller.ControllerLayout
+      layout = m.controllerLayout
+      if layout = invalid
+        return BGE.Controller.defaultControllerLayout()
+      end if
+      sticks = layout.sticks
+      if sticks = invalid
+        sticks = m.boundSticks()
+      end if
+      buttons = [] as BGE.Controller.ControllerLayoutButton[]
+      if layout.buttons = invalid
+        buttons = m.boundLayoutButtons()
+      else
+        for each button in layout.buttons
+          ' a button with no name can't be bound or sent; skipped, as the page does
+          if button.name <> invalid and button.name <> ""
+            label = button.label
+            if label = invalid
+              label = m.labelForControllerButton(button.name)
+            end if
+            buttons.push({name: button.name, label: label})
+          end if
+        end for
+      end if
+      return {sticks: sticks, buttons: buttons}
+    end function
+
+    ' getControllerLayout() as the JSON the controller server sends for /layout.json.
+    '
+    ' @return {string}
+    function getControllerLayoutJson() as string
+      return BGE.Controller.controllerLayoutToJson(m.getControllerLayout())
+    end function
+
+    ' Every stick passed to bindAxis(), without repeats, sorted.
+    private function boundSticks() as string[]
+      sticks = [] as string[]
+      seen = {}
+      for each name in m.axisBindings
+        binding = m.axisBindings[name] as AxisBinding
+        if not seen.DoesExist(binding.stick)
+          seen[binding.stick] = true
+          sticks.push(binding.stick)
+        end if
+      end for
+      sticks.Sort()
+      return sticks
+    end function
+
+    ' One button per action with a controller button, then "ok" and "back" if unused.
+    private function boundLayoutButtons() as BGE.Controller.ControllerLayoutButton[]
+      buttons = [] as BGE.Controller.ControllerLayoutButton[]
+      indexByName = {} ' button name -> index in buttons
+      for each actionName in m.actionOrder
+        binding = m.actionBindings[actionName] as ActionBinding
+        if binding.controllerButtons.Count() > 0
+          label = m.actionLabel(actionName, binding)
+          existingIndex = -1
+          for each buttonName in binding.controllerButtons
+            if existingIndex < 0 and indexByName.DoesExist(buttonName)
+              existingIndex = indexByName[buttonName]
+            end if
+          end for
+          if existingIndex >= 0
+            m.appendLayoutLabel(buttons[existingIndex], label)
+          else
+            name = m.preferredLayoutButton(binding.controllerButtons)
+            indexByName[name] = buttons.Count()
+            buttons.push({name: name, label: label})
+          end if
+        end if
+      end for
+      if not indexByName.DoesExist("ok")
+        buttons.push({name: "ok", label: BGE.Controller.buttonDisplayName("ok")})
+      end if
+      if not indexByName.DoesExist("back")
+        buttons.push({name: "back", label: BGE.Controller.buttonDisplayName("back")})
+      end if
+      return buttons
+    end function
+
+    ' Adds " / <label>" to a button's label, unless it's already one of its parts (e.g. two
+    ' players' bindings with the same label).
+    private sub appendLayoutLabel(button as BGE.Controller.ControllerLayoutButton, label as string)
+      for each part in button.label.Split(" / ")
+        if part = label
+          return
+        end if
+      end for
+      button.label = button.label + " / " + label
+    end sub
+
+    ' The first name that isn't a raw gamepad index ("6"), else the first name.
+    private function preferredLayoutButton(names as string[]) as string
+      rawIndex = CreateObject("roRegex", "^[0-9]+$", "")
+      for each buttonName in names
+        if not rawIndex.IsMatch(buttonName)
+          return buttonName
+        end if
+      end for
+      return names[0]
+    end function
+
+    ' The label of the first action bound to this controller button, else its display name.
+    private function labelForControllerButton(buttonName as string) as string
+      for each actionName in m.actionOrder
+        binding = m.actionBindings[actionName] as ActionBinding
+        for each boundName in binding.controllerButtons
+          if boundName = buttonName
+            return m.actionLabel(actionName, binding)
+          end if
+        end for
+      end for
+      return BGE.Controller.buttonDisplayName(buttonName)
     end function
 
     ' @return {object} - every bound action/axis name that was given a label, name -> label.
