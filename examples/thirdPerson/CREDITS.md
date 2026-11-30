@@ -25,6 +25,7 @@
 | `src/models/chapel/*` (shared with `examples/terrain`) | - | CC0 | this repo |
 | `src/models/chapel/textures/*` (`cross.png`, `naveWall.png`, `slate.png`, `stone.png`, `towerFace.png`; the chapel's textures, shared with `examples/terrain`) | - | CC0 | this repo |
 | `src/sprites/crypt_wall.webp`, `crypt_floor.webp`, `crypt_alcove.webp`, `crypt_rubble.webp`, `crypt_block.webp`, `crypt_bones.webp`, `crypt_skulls.webp`, `crypt_ribs.webp` (drawn by `tools/crypt-art.py`) | - | CC0 | this repo |
+| `src/sprites/crypt_steps_down.webp`, `crypt_steps_up.webp` (painted by `tools/crypt-signs.js`) | - | CC0 | made for this repo |
 | `src/sprites/keep_door.webp`, `chapel_door.webp`, `chapel_window.webp`, `keep_banner.webp`, `keep_banner_blue.webp`, `shop_door.webp` (drawn by `tools/interior-art.py`) | - | CC0 | this repo |
 | `src/sprites/forest_*_ground.webp` (drawn by `tools/forest-ground.py` from the glades' maps), `src/maps/forest_*.txt` (the forest's six glades), `src/sprites/forest_hedge.webp` (drawn by `tools/hedge-art.py`) | - | CC0 | this repo |
 | `src/sprites/prop_wood.webp`, `prop_stone.webp` (drawn by `tools/prop-art.py`) | - | CC0 | this repo |
@@ -35,7 +36,8 @@
 | `art/items/coin_render.png` (rendered in Blender from `coin03.blend` with its own textures) | yd | CC0 | [Old Coin](https://opengameart.org/content/old-coin) |
 | `art/items/kite_shield_render.png` (rendered in Blender from `Kite Shield 1.fbx` and its "Textures 1"); `art/kite_shield/kite_shield.fbx` and `kite_shield.png` (`Kite Shield 1.fbx` and its "Textures 1" colour map, renamed), for `src/sprites/knight_kite.*` | Lucian Pavel | CC0 | [Kite Shield 1](https://opengameart.org/content/kite-shield-1) |
 | `art/items/tusk.jpg` (the Chieftain's Tusk; generated with Google Gemini, scaled) | Mark Pearce | MIT (the repo's `LICENSE`) | made for this repo |
-| `src/images/Splash_HD.jpg` (the key art, also the title screen's background), `Splash_SD.jpg` (cropped from it), `Channel_Icon_HD.png`, `Channel_Icon_SD.png` (scaled from the FHD icon); `art/title/` (`keyart.py` and `bk_style.py`, which drew them over the painting, and `title_logo.png`) | Mark Pearce | MIT (the repo's `LICENSE`) | made for this repo |
+| `art/items/ethereal_light.png` (the Ethereal Light; drawn by `tools/ethereal-light-icon.js`) | - | CC0 | made for this repo |
+| `src/images/Splash_HD.jpg` (the key art, also the title screen's background), `Splash_SD.jpg` (cropped from it), `Channel_Icon_HD.jpg`, `Channel_Icon_SD.jpg` (scaled from the FHD icon); `art/title/` (`keyart.py` and `bk_style.py`, which drew them over the painting, and `title_logo.png`) | Mark Pearce | MIT (the repo's `LICENSE`) | made for this repo |
 | `src/fonts/bluunext-bold.ttf` (with its `OFL-BluuNext.txt`; see `src/fonts/CREDITS.md`) | Jean-Baptiste Morizot, Velvetyne | SIL OFL 1.1 | [Bluu Next](https://github.com/velvetyne/BluuNext) |
 | `src/fonts/EBGaramond-Medium.ttf` (with its `OFL-EBGaramond.txt`; see `src/fonts/CREDITS.md`) | Georg Duffner, Octavio Pardo | SIL OFL 1.1 | [EB Garamond](https://github.com/octaviopardo/EBGaramond12) |
 | `music/the_march_upon_the_red_mountain.mp3` (the title and boss fights; re-encoded mono 80 kbps 32 kHz, streamed rather than packaged) | HitCtrl | CC-BY 3.0 | [Fantasy - The March upon the Red Mountain](https://opengameart.org/content/fantasy-the-march-upon-the-red-mountain) |
