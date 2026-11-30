@@ -34,15 +34,16 @@ A third-person, souls-like action game in 3D ([#385](https://github.com/markwpea
 | Orbit the camera | Right stick | - |
 | Lock onto the enemy in front, or release it; with none in front, recenter the camera behind the knight | L2 | Replay |
 | Switch lock-on target | Flick the right stick left or right | - |
-| Attack (press again during a swing to chain) | X | OK |
+| Attack (press again during a swing to chain) | X or R2 | OK |
 | Block (hold; walk slowly) | L1 | Play |
 | Parry | B | Fast-forward |
 | Dodge (roll toward the stick, or step back) | A | Rewind |
 | Talk, or rest at a bonfire (when its prompt shows) | X | OK |
 | Drink a healing draught | Y | `*` |
-| Pause menu (Resume, Inventory, Options, Controls, Quit to Title); Back again closes it | Select | Back |
+| Pause menu (Resume, Inventory, Options, Controls, Quit to Title); Back again closes it | Start | Back |
+| Step through the debug overlays (FPS panel, then every panel with entity details and colliders, then off) | Hold Select 2 s | Hold `*` 2 s |
 
-There are no control hints on screen: the pause menu's **Controls** page shows the remote and a gamepad side by side, each button labelled with what it does (`Menus/ControlsPanel.bs`). Its labels come from the control map (`describeBindings()`), so they follow the bindings in `main.bs`; where each button is in the pictures (the engine's input debug window's, `pkg:/source/engine/debug/images/`) is in `Menus/ControlPictures.bs`. The remote has no free button left for drinking, so `*` drinks and the debug panels (FPS, input, memory, GC, log, then entity details) need the `debug=1` deep link, where `*` cycles them too; the last level shows the knight's state top right (and the enemy count on the field).
+There are no control hints on screen: the pause menu's **Controls** page shows the remote and a gamepad side by side, each button labelled with what it does (`Menus/ControlsPanel.bs`). Its labels come from the control map (`describeBindings()`), so they follow the bindings in `main.bs`; where each button is in the pictures (the engine's input debug window's, `pkg:/source/engine/debug/images/`) is in `Menus/ControlPictures.bs`. The remote has no free button left for drinking, so `*` drinks, and holding it (or a gamepad's Select) for 2 s steps through the debug panels (FPS, input, memory, GC, log, then entity details: `DebugHold.bs`; left off the Controls page); with the `debug=1` deep link a press of `*` steps too; the last level shows the knight's state top right (and the enemy count on the field).
 
 Movement is relative to the camera, and the camera stays put until you move it.
 
@@ -82,7 +83,7 @@ When the Barrow King dies, `CryptScene` shows "THE BARROW KING FALLS", then "THE
 - Saving: `save=1` loads the save (if any) and keeps saving.
 - Testing: `ending=1` plays the ending (wakes by the Deep Tomb's bonfire and the Barrow King dies a second later; add `save=1` to keep the finished game as the save: without it nothing is saved, so the title after the credits has no Continue, and a save that has already beaten the King has no King to kill); `slay=<seconds>` kills the Orc Chieftain (the forest's camp, `scene=forest level=6`) or the level's boss (crypt) that long after arriving, rewards and banners included; `die=<seconds>` kills the knight that long after arriving; `coins=<n>` sets the coins carried; `gear=<id>,...` gives and equips weapons and shields, `items=<id>,...` gives any items (ids in `Items.bs`: `longsword`, `orcCleaver`, `wardensBlade`, `heaterShield`, `towerShield`, `oakBuckler`, `chieftainsTusk`, `barrowFlask`); `health=<percent>` starts the knight wounded; `enemies=0` (none; on the field a number caps them) and `types=<kind>,...` (the field's kinds, `EnemyTypes.named()`).
 - Audio: `music=0` turns the music off, `musicRef=<branch>` streams the tracks from that branch instead of `main`, `sfxLog=1` prints each sound effect.
-- Debug and measuring: `debug=1` (`*` cycles the debug panels), `splash=0` skips the engine splash, `res=480|360` a smaller canvas, `perf=1|phases` (`runid=<id>` tags its lines), `draw=<metres>`, `fog=0`, `hull=0`, `lead=<n>`, `groundfade=0`, `night=0`, `trees=0` (forest), `pillars=0|1` and `pillarStyle=model|cull|rect` (field), `occlusion=1` and `occlusionDebug=1` (town), `orbit=<-1..1>`, `orbitPause=<still s>,<move s>`, `walk=<seconds>`, `tilt=<radians>`, `lockZone=<0..1>`, `zoom=<n>`, and the `strips=` impostor settings (`main.bs`).
+- Debug and measuring: `debug=1` (a press of `*` steps through the debug panels, not just a 2 s hold), `splash=0` skips the engine splash, `res=480|360` a smaller canvas, `perf=1|phases` (`runid=<id>` tags its lines), `draw=<metres>`, `fog=0`, `hull=0`, `lead=<n>`, `groundfade=0`, `night=0`, `trees=0` (forest), `pillars=0|1` and `pillarStyle=model|cull|rect` (field), `occlusion=1` and `occlusionDebug=1` (town), `orbit=<-1..1>`, `orbitPause=<still s>,<move s>`, `walk=<seconds>`, `tilt=<radians>`, `lockZone=<0..1>`, `zoom=<n>`, and the `strips=` impostor settings (`main.bs`).
 
 ## Audio
 
