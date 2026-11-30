@@ -38,7 +38,6 @@ const EYE = {
 const RUN = 0.42;
 const RISE = 0.27;
 const UP_STEPS = 9;
-const HEADROOM = 2.95;
 
 const PAINT = {
   tread: [206, 150, 78],
@@ -86,13 +85,6 @@ class Canvas {
       this.rgba[i + c] = old === 0 ? rgb[c] : this.rgba[i + c] * (1 - t) + rgb[c] * t;
     }
     this.rgba[i + 3] = Math.max(this.rgba[i + 3], alpha);
-  }
-
-  alphaAt(x, y) {
-    if (x < 0 || y < 0 || x >= WIDTH || y >= HEIGHT) {
-      return 0;
-    }
-    return this.rgba[(y * WIDTH + x) * 4 + 3];
   }
 
   disc(cx, cy, r, rgb, alpha = 255) {
