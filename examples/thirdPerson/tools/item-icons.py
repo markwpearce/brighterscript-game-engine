@@ -5,12 +5,12 @@
 
 Needs ImageMagick (`magick`). The order is the `icon` index in src/source/Items.bs: longsword,
 Bloodrune Greatsword, Warden's Blade, Knight's Shield, Kite Shield, draught, coin, Chieftain's
-Tusk, Barrow Flask, Oak Buckler. Append new icons at the end so the indices don't move.
+Tusk, Barrow Flask, Oak Buckler, Ethereal Light. Append new icons at the end so the indices don't move.
 
 The weapons and the first shields are the OSARE paintings of the Isometric Hero items the knight
 is rendered from. coin_render.png and kite_shield_render.png were rendered in Blender from
 coin03.blend and Kite Shield 1.fbx (its "Textures 1"), front three-quarter, lit warm from the
-upper left. See CREDITS.md.
+upper left. ethereal_light.png is drawn by tools/ethereal-light-icon.js. See CREDITS.md.
 """
 import os
 import subprocess
@@ -35,6 +35,7 @@ ICONS = [
     ("hjm-flasks.png", ["-crop", "110x200+20+355", "+repage", "-level", "13%,100%", "-fuzz", "6%", "-trim", "+repage",
                         "-resize", "64x62"]),
     ("osare_buckler.png", FIT),
+    ("ethereal_light.png", FIT),
 ]
 
 
