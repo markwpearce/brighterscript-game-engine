@@ -104,7 +104,9 @@ processes a frame, and a deep dive on `SceneObjectPlane` (the ground-plane rende
 `BGE.UI` focus is global: one `Game` owns one `BGE.UI.FocusManager` (`Game.focusManager`), and its
 `navigationMode` is either `list` (the default - discrete next/previous stepping through registered
 widgets) or `pointer` (an opt-in virtual cursor, `cursorPosition`, hit-tested against widget bounds
-to drive hover/focus).
+to drive hover/focus). Where widgets overlap, the last one registered wins, so a panel added over
+earlier buttons takes the cursor. A widget that isn't drawn (it or a container above it has
+`enabled = false`) is skipped.
 
 Focus is normally seeded lazily: `FocusManager.update()` only focuses the first registered widget
 on its *next* call, which is driven by an actual input event (a button press/held, or, in `pointer`
@@ -158,6 +160,10 @@ different movement models. A single d-pad tap consequently moves the cursor by o
 discrete stepping instead. If `analogAxisName` names an axis you forgot to actually pass to
 `controls.bindAxis()`, `update()` detects that (`ControlMap.hasAxisBinding()`) and falls back to the
 discrete stepper instead of leaving the cursor unresponsive.
+
+For game code, see [Form Widgets](/form-widgets). The sections below cover how the widgets work
+inside: background images, `Button` sounds, the popup `Select`, text entry and the on-screen
+keyboard.
 
 ### Widget background images: 9-patch and plain
 
@@ -231,7 +237,8 @@ myButton.clickSoundKey = "specialClick"
 ```
 
 `Button.onFocus()`/`onClick()` play the button's own key if it's set, else `Game.uiFocusSoundKey`/
-`uiClickSoundKey` - both default to `""` (no sound), so this is entirely opt-in. See
+`uiClickSoundKey` - both default to `""` (no sound), so this is entirely opt-in. They play at
+`Game.uiSoundVolume` (0-100, default 100). See
 `examples/platformer`'s `main.bs` for a full example wiring these game-wide.
 
 ### Widget overlay rendering and popup Select
@@ -307,7 +314,10 @@ gameUi.addChild(textInput)
   `maxLength` are silently dropped.
 - `placeholder` — Dimmed text shown when `text` is empty *and* the widget is unfocused; disappears on focus
   or once the player types anything.
-- `onChanged()` — Callback fired after any edit (character inserted or deleted). Receives the `TextInput`
+- `setText(text)` — Replaces the text (cut to `maxLength`), moves the caret to the end, and fires
+  `onChanged()` if the text changed. Assigning `text` directly doesn't fire it.
+- `onChanged()` — Callback fired after any edit (character inserted or deleted, `setText()`, or an
+  on-screen keyboard's cancel changing the text back). Receives the `TextInput`
   itself as an argument so a closure can read the modified `text`/`cursorIndex`.
 - `onSubmit()` — Callback fired on OK press while focused. Same callback signature as `onChanged()`. If
   `keyboard` is set, OK opens that on-screen keyboard instead.
@@ -355,7 +365,7 @@ Or open it yourself with `keyboard.show(container, textInput)`; `hide()` removes
 | --- | --- |
 | D-pad | Move the highlight (it wraps; Up/Down land on the nearest key) |
 | OK | Press the highlighted key |
-| Back | Cancel: restore the text from when it opened, fire `onCancel` |
+| Back | Cancel: hide, restore the text from when it opened (firing the field's `onChanged` if that changes it), fire `onCancel` |
 | Play, or the Done key | Hide, fire `onDone`, then the field's `onSubmit` |
 | Replay | Delete |
 | Fast-forward | Space |
@@ -386,7 +396,7 @@ The 3D colliders, `SphereCollider3d` and `BoxCollider3d` (`addSphereCollider3d()
 use the same compositor. Each one owns two 2D colliders, one on the real (x, y) plane and one on a
 (y, z) plane. A pair is only a candidate when it overlaps on both, and then a true 3D check confirms
 the hit. The (y, z) colliders carry the reserved `BGE.COLLIDER_3D_YZ_PLANE_FLAG` bit, so keep it out
-of your own flags.
+of your own flags. See [3D Colliders and Raycasts](/colliders-3d) for how to use them.
 
 An `isStatic` entity never starts a check of its own - anything that moves into it finds it from
 its own side - so a town full of walls and buildings doesn't test them against each other every
@@ -394,6 +404,49 @@ frame. The mover gets the `onCollision()`; the static entity's own collision cal
 fire, so don't make a trigger zone static. Its colliders only reach the compositor when it moves
 (a frame late if a tween or `onPostUpdate()` moved it) or one of them changes: call
 `Collider.markChanged()` after resizing or moving a static entity's collider.
+
+## Idle entities
+
+Every entity in `sortedEntities` costs something each frame even with nothing to do: the loop's
+checks, an empty `onUpdate()` call, and `updateTransformationMatrix()`, which is how the renderer
+learns the entity is still. On a Roku Express that was about 90 µs per tree in the thirdPerson
+forest. Scenery that never moves and has no per-frame logic can opt out with `GameEntity.idle`:
+
+```brighterscript
+override sub onCreate(args as roAssociativeArray)
+  m.idle = true ' or pass {idle: true} as the constructor's args
+  m.isStatic = true ' separate: idle is about the game loop, isStatic about draw order and collisions
+  ...
+end sub
+```
+
+`Game.addEntity()` puts an idle entity in `Game.idleEntities` instead of `sortedEntities`, and the
+update loop never visits it. What it still gets and what it doesn't:
+
+- No `onUpdate()`, no input callbacks (`onInput()`/`onControls()`/`onECPInput()`/`onECPKeyboard()`/
+  `onAudioEvent()`/`onUrlEvent()`), no `onDrawBegin()`/`onDrawEnd()`, and `velocity` isn't applied.
+- Its drawables still update (animations play) and draw, `Drawable.flash()` and `invalidateAfter()`
+  still tick, and it gets `onPause()`/`onResume()`/`onChangeScene()`/`onGameEvent()`/
+  `onQualityChanged()` like any entity. Lookups
+  (`getEntityByID()`, `getEntitiesByTag()`), raycasts and `getColliders()` find it.
+- Only idle entities with colliders are visited in the collisions pass. Anything moving into one
+  hits it, and it gets its own `onCollision()` too, unless it's `isStatic`.
+- Nothing checks whether it moved. After changing `position`, `rotation` or `scale`, call
+  `markMoved()`: it updates the transformation matrix, flags the entity as moved until the
+  renderer has drawn the frame (so parked or replayed drawables redraw, and an `isStatic` one
+  logs its warning), and moves its colliders before the next collision checks. Tweening an idle
+  entity's transform needs a `markMoved()` each frame, so leave it in the loop instead.
+- `setIdle(true/false)` turns it on or off later. It takes effect at the start of the next frame,
+  so the loops never see their lists change under them. An entity turned back on goes to the end
+  of `sortedEntities`, like a newly added one.
+- `sortedEntities` no longer holds every entity: code that walks it (e.g. to change every
+  entity's draw mode) should walk `idleEntities` too.
+- An idle entity's flashes and `invalidateAfter()` tick at the start of the update, before any
+  entity's (and not while it's disabled or paused). One that's invalidated is destroyed, colliders
+  and all, at the start of the next update or draw pass, whichever comes first; a scene change
+  destroys non-persistent idle entities like any other.
+- In the draw pass, idle entities' drawables update after every other entity's `onDrawBegin()`,
+  newest first.
 
 ## Garbage collection and entity lifecycle
 

@@ -27,6 +27,31 @@ namespace tests
       m.assertTrue(scratchRegion.region.getHeight() >= 30)
     end function
 
+    @it("scales a region asked for bigger than the scratch size to fit it")
+    function _()
+      ' brs-cli pooling uses the default 1080 scratch size
+      scratchRegion = m.pool.getRegion(2160, 100)
+      m.assertEqual(1080, scratchRegion.region.getWidth())
+      m.assertTrue(Abs(scratchRegion.scale.x - 0.5) < 0.001)
+      m.assertTrue(Abs(scratchRegion.scale.y - 0.5) < 0.001)
+    end function
+
+    @it("scales an oversized one-off from a used-up pool the same way (#734)")
+    function _()
+      for i = 1 to m.pool.getMaxPoolCount()
+        m.pool.returnRegions([m.pool.getRegion(10, 10)])
+      end for
+      oneOff = m.pool.getRegion(2160, 100)
+      m.assertEqual("temp", oneOff.scratchBmp.id)
+      m.assertEqual(1080, oneOff.region.getWidth())
+      m.assertTrue(Abs(oneOff.scale.x - 0.5) < 0.001)
+    end function
+
+    @it("leaves a region that fits unscaled")
+    function _()
+      m.assertEqual(1.0, m.pool.getRegion(50, 30).scale.x)
+    end function
+
     @it("getBitmapObject returns the backing bitmap")
     function _()
       scratchRegion = m.pool.getRegion(20, 20)
@@ -89,6 +114,85 @@ namespace tests
       m.assertEqual(m.pool.getMaxPoolCount(), m.pool.getUsedThisFrameCount())
     end function
 
+    @describe("failed allocations (#799)")
+
+    @it("falls back to a one-off when a new pooled bitmap can't be made")
+    function _()
+      failing = new tests.FailingScratchBitmapPool(1)
+      scratchRegion = failing.getRegion(10, 10)
+      m.assertNotInvalid(scratchRegion)
+      m.assertEqual("temp", scratchRegion.scratchBmp.id)
+      m.assertEqual(0, failing.getActivePoolCount())
+    end function
+
+    @it("doesn't count a failed bitmap toward the cap, so later ones are still pooled")
+    function _()
+      failing = new tests.FailingScratchBitmapPool(failingCountForever())
+      for i = 1 to failing.getMaxPoolCount() + 1
+        failing.getRegion(10, 10)
+      end for
+      m.assertEqual(0, failing.getActivePoolCount())
+      failing.failuresLeft = 0
+      failing.onFrameEnd()
+      scratchRegion = failing.getRegion(10, 10)
+      m.assertNotEqual("temp", scratchRegion.scratchBmp.id)
+      m.assertEqual(1, failing.getActivePoolCount())
+    end function
+
+    @it("tries a failed pooled allocation at most once a frame")
+    function _()
+      failing = new tests.FailingScratchBitmapPool(failingCountForever())
+      for i = 1 to 5
+        failing.getRegion(10, 10)
+      end for
+      m.assertEqual(1, failing.allocationAttempts)
+      failing.onFrameEnd()
+      failing.getRegion(10, 10)
+      m.assertEqual(2, failing.allocationAttempts)
+    end function
+
+    @describe("one-off bitmaps (#688)")
+
+    @it("keeps a one-off bitmap until onFrameEnd() when pooling is off")
+    function _()
+      unpooled = new BGE.ScratchBitmapPool(false)
+      scratchRegion = unpooled.getRegion(10, 10)
+      m.assertEqual("temp", scratchRegion.scratchBmp.id)
+      unpooled.returnRegion(scratchRegion)
+      ' a device can still have draws from it queued
+      m.assertEqual(1, unpooled.getHeldOneOffCount())
+      unpooled.onFrameEnd()
+      m.assertEqual(0, unpooled.getHeldOneOffCount())
+    end function
+
+    @it("keeps the one-off handed out once the pool is used up until onFrameEnd()")
+    function _()
+      for i = 1 to m.pool.getMaxPoolCount()
+        m.pool.returnRegions([m.pool.getRegion(10, 10)])
+      end for
+      m.assertEqual(0, m.pool.getHeldOneOffCount())
+      oneOff = m.pool.getRegion(10, 10)
+      m.assertEqual("temp", oneOff.scratchBmp.id)
+      m.assertEqual(1, m.pool.getHeldOneOffCount())
+      m.pool.onFrameEnd()
+      m.assertEqual(0, m.pool.getHeldOneOffCount())
+      ' one-offs are freed, never added to the pool: the pool runs out at the same point
+      for i = 1 to m.pool.getMaxPoolCount()
+        m.pool.getRegion(10, 10)
+      end for
+      m.assertEqual(0, m.pool.getHeldOneOffCount())
+      m.pool.getRegion(10, 10)
+      m.assertEqual(1, m.pool.getHeldOneOffCount())
+    end function
+
+    @it("clearPool() lets go of held one-offs")
+    function _()
+      unpooled = new BGE.ScratchBitmapPool(false)
+      unpooled.getRegion(10, 10)
+      unpooled.clearPool()
+      m.assertEqual(0, unpooled.getHeldOneOffCount())
+    end function
+
     @describe("clearPool")
 
     @it("does not error, and the pool can still be used afterward")
@@ -118,6 +222,34 @@ namespace tests
       region = BGE.getNewMemoryScratchRegion(15, 25)
       m.assertNotInvalid(region)
       m.assertNotInvalid(region.getBitmapObject())
+    end function
+
+  end class
+
+  function failingCountForever() as integer
+    return 1000000
+  end function
+
+  ' A pool whose next `failuresLeft` pooled bitmaps fail to allocate.
+  class FailingScratchBitmapPool extends BGE.ScratchBitmapPool
+
+    failuresLeft as integer
+    allocationAttempts = 0
+
+    sub new(failuresLeft as integer)
+      super(true, 0, true)
+      m.failuresLeft = failuresLeft
+    end sub
+
+    protected override function createPooledBitmap(id as string) as BGE.ScratchBitmap
+      m.allocationAttempts++
+      if m.failuresLeft > 0
+        m.failuresLeft--
+        failed = new BGE.ScratchBitmap(id, 1, 1)
+        failed.bitmap = invalid
+        return failed
+      end if
+      return super.createPooledBitmap(id)
     end function
 
   end class

@@ -157,6 +157,25 @@ namespace BGE
     return -getDotProductFromSurfaceToCamera(rendererObj, facePoint, faceNormal)
   end function
 
+  ' Renderer-internal: the camera each frame, for SceneObject.staysParked(). `moved` when the
+  ' camera moved; x/y/z its position. `moveSum` and `turnSum` add up how far the camera has
+  ' moved and how far any of its frustum planes' unit normals can have turned, since `epoch`
+  ' last changed; the epoch changes when the view changes shape (projection or draw distance)
+  ' or the camera is swapped, so every parked object is judged again. `frame` counts rendered
+  ' frames.
+  interface SceneObjectParkView extends roAssociativeArray
+    ' false when nothing may park (not a Camera3d, or a shear one)
+    active as boolean
+    moved as boolean
+    x as float
+    y as float
+    z as float
+    moveSum as float
+    turnSum as float
+    epoch as integer
+    frame as integer
+  end interface
+
   class SceneObject
 
     name as string
@@ -183,7 +202,7 @@ namespace BGE
     negDistanceFromCamera as float = 0
 
     ' The negative depth the renderer sorts by: negDistanceFromCamera, or the negative ground
-    ' distance with Camera.sortsByGroundDistance
+    ' distance with Camera.sortsByGroundDistance, plus the drawable's sortBias
     negSortDepth as float = 0
 
     ' How faded this object is by the camera's draw-distance fade band, from 1 (fully
@@ -211,7 +230,8 @@ namespace BGE
     ' This object's position as used for depth classification (BGE.BSP's dynamic-item
     ' plane checks) - getPositionForCameraDistance()'s point, cached at the same time as
     ' negDistanceFromCamera (see update()). For an oriented-mode billboard this is its
-    ' quad's *center* (worldPoints.getCenter()), not worldPosition (a corner for that
+    ' quad's *center* (worldPoints.getCenter()), or Drawable.getSortPointLocal() when that
+    ' gives one (a SpriteLayer's leader's centre), not worldPosition (a corner for that
     ' mode - see SceneObjectBillboard.updateWorldPosition()); using worldPosition
     ' directly for classification would offset an oriented dynamic object by half its
     ' width/height, putting it on the wrong side of a static plane. See getDepthPosition().
@@ -330,6 +350,23 @@ namespace BGE
     ' this object's concrete type supports static BSP (isEligibleForStaticBsp()). Not
     ' meant to be set directly by game code - see Renderer.markStatic().
     isStatic as boolean = false
+
+    ' Renderer-internal: a still, culled object whose bounding sphere is wholly out of view, so
+    ' the renderer skips its update() and draw() until the view or the object changes (see
+    ' staysParked()). The renderer checks the park* fields inline each frame: it stays parked
+    ' while the view's epoch, its geometry and draw mode hold, nothing moved it, and
+    ' moveSum + parkReach * turnSum < parkLimit. Read them, don't set them.
+    isParked as boolean = false
+    parkLimit as float = 0
+    parkReach as float = 0
+    parkEpoch as integer = -1
+    parkGeometryVersion as integer = -1
+    parkDrawMode as integer = -1
+    ' the frame its cached drawings are released at (as draw() would after
+    ' releaseCachedDrawingsAfterFrames frames without a draw), or -1
+    parkReleaseFrame as integer = -1
+    ' The sphere it was parked by, which can't change while it's parked
+    private parkSphere as BGE.Math.BoundingSphere = invalid
 
     ' Set by Renderer.markOccluder() when this object hides what's behind it. Not meant
     ' to be set directly - flag the Drawable's isOccluder instead.
@@ -471,7 +508,7 @@ namespace BGE
         m.hasValidWorldPosition = m.updateWorldPosition(sceneObjDrawMode)
       end if
       ' a geometry change can move the depth point (a model's or polygon's centre) in place
-      m.depthChangedThisFrame = cameraObj.motionChecker.movedLastFrame or objMovedLastFrame or drawModeChanged or geometryChanged
+      m.depthChangedThisFrame = cameraObj.motionChecker.movedLastFrame or objMovedLastFrame or drawModeChanged or geometryChanged or m.isFirstFrameSinceEnabled
       if m.depthChangedThisFrame
         ' the depth point only moves with a recompute: a camera move just changes its distances
         if m.depthPositionStale
@@ -480,9 +517,9 @@ namespace BGE
         end if
         m.negDistanceFromCamera = -cameraObj.distanceFromCameraFront(m.depthPosition)
         if cameraObj.sortsByGroundDistance
-          m.negSortDepth = -cameraObj.groundDistanceAhead(m.depthPosition)
+          m.negSortDepth = -cameraObj.groundDistanceAhead(m.depthPosition) + m.drawable.sortBias
         else
-          m.negSortDepth = m.negDistanceFromCamera
+          m.negSortDepth = m.negDistanceFromCamera + m.drawable.sortBias
         end if
       end if
       ' a re-enabled object missed every update while disabled, and a resize moves its corners
@@ -526,9 +563,9 @@ namespace BGE
         return
       end if
       if cameraObj.sortsByGroundDistance
-        m.negSortDepth = -cameraObj.groundDistanceAhead(m.depthPosition)
+        m.negSortDepth = -cameraObj.groundDistanceAhead(m.depthPosition) + m.drawable.sortBias
       else
-        m.negSortDepth = m.negDistanceFromCamera
+        m.negSortDepth = m.negDistanceFromCamera + m.drawable.sortBias
       end if
     end sub
 
@@ -554,7 +591,88 @@ namespace BGE
     ' Called by Renderer each frame it skips update() because this object is disabled,
     ' so the frame it's re-enabled is seen as its first frame since being enabled.
     sub markSkippedWhileDisabled()
+      m.unpark()
       m.wasEnabledLastFrame = false
+    end sub
+
+    ' Called by Renderer before update() for an enabled object it hasn't already kept parked
+    ' this frame: whether it can skip update() and draw() this frame. An object that was culled
+    ' last frame, hasn't moved or changed shape, and whose bounding sphere is wholly out of view
+    ' parks, with a limit on how far the camera can move and turn before it might come into
+    ' view (Camera.getSphereOutOfViewClearance()); the renderer checks that limit inline and
+    ' calls this again once it's used up. Coming back counts as just enabled, so update() and
+    ' draw() redo everything the skipped frames missed.
+    '
+    ' @param {Camera} cameraObj
+    ' @param {BGE.SceneObjectParkView} view - this frame's camera, from the renderer
+    ' @return {boolean} true to skip this object this frame
+    function staysParked(cameraObj as Camera, view as BGE.SceneObjectParkView) as boolean
+      ' read inline: this runs for every object every frame
+      drawable = m.drawable
+      owner = drawable.owner
+      ' lastDrawMode is the mode drawn in, so matchCamera resolves to the camera's
+      drawMode = drawable.drawMode
+      if drawMode = BGE.SceneObjectDrawMode.matchCamera
+        drawMode = cameraObj.getDrawMode()
+      end if
+      still = m.lastFrameWasCulled and m.hasValidWorldPosition and not drawable.motionChecker.movedLastFrame and (invalid = owner or not owner.motionChecker.movedLastFrame) and m.lastGeometryVersion = drawable.geometryVersion and m.lastDrawMode = drawMode and drawable.fadeDistanceScale <= 1 and not drawable.isOccluder and not drawable.castsFogSilhouette
+      if still
+        still = not drawable.hasPendingTransformChange()
+      end if
+      ' a culled object that hasn't moved stays culled (draw()'s latch) until the camera moves
+      if not still or not view.active or (not m.isParked and not view.moved)
+        m.unpark()
+        return false
+      end if
+      sphere = m.parkSphere
+      if not m.isParked or invalid = sphere
+        sphere = m.getBoundingSphere()
+        if invalid = sphere
+          return false
+        end if
+      end if
+      clearance = cameraObj.getSphereOutOfViewClearance(sphere)
+      if clearance <= 0
+        m.unpark()
+        return false
+      end if
+      dx = sphere.x - view.x
+      dy = sphere.y - view.y
+      dz = sphere.z - view.z
+      reach = Sqr(dx * dx + dy * dy + dz * dz) + sphere.radius
+      m.parkReach = reach
+      m.parkLimit = view.moveSum + reach * view.turnSum + clearance
+      m.parkEpoch = view.epoch
+      m.parkGeometryVersion = drawable.geometryVersion
+      m.parkDrawMode = drawable.drawMode
+      if not m.isParked
+        m.isParked = true
+        m.parkSphere = sphere
+        m.depthChangedThisFrame = false
+        m.staticGeometryMovedThisFrame = false
+        m.recomputedThisFrame = false
+        m.parkReleaseFrame = -1
+        if m.framesWithoutDraw < m.releaseCachedDrawingsAfterFrames
+          m.parkReleaseFrame = view.frame + m.releaseCachedDrawingsAfterFrames - m.framesWithoutDraw
+        end if
+      end if
+      return true
+    end function
+
+    ' Called by Renderer on a parked object's parkReleaseFrame: frees what draw() would have
+    ' after that many frames without a draw.
+    sub releaseParkedDrawings()
+      m.parkReleaseFrame = -1
+      m.framesWithoutDraw = m.releaseCachedDrawingsAfterFrames
+      m.releaseCachedDrawings()
+    end sub
+
+    private sub unpark()
+      if m.isParked
+        m.isParked = false
+        m.parkSphere = invalid
+        m.wasEnabledLastFrame = false
+      end if
     end sub
 
     ' Called by Renderer instead of draw() for an object it skips because it's behind the
@@ -1039,7 +1157,8 @@ namespace BGE
     ' @param {integer} index
     ' @return {float}
     function getPrimitiveDepth(index as integer) as float
-      return m.negDistanceFromCamera
+      ' a cluster sorts by this, so the drawable's sortBias has to count here too
+      return m.negDistanceFromCamera + m.drawable.sortBias
     end function
 
     ' Draws primitive `index` now. The base-class default delegates to this object's
@@ -1168,11 +1287,16 @@ namespace BGE
           return true
         end if
       end if
+      ' a light (fadeDistanceScale > 1) shows past the draw distance, so isn't culled there
+      farScale = 1.0
+      if m.drawable.fadeDistanceScale > 1 and cameraObj.fadesWithDistance() and m.participatesInDistanceFade()
+        farScale = cameraObj.getFadeReach(m.drawable.fadeDistanceScale)
+      end if
       ' a still object's sphere mostly settles it without its points (#654)
       if not m.recomputedThisFrame
         sphere = m.getBoundingSphereThisFrame()
         if invalid <> sphere
-          verdict = cameraObj.getSphereInViewVerdict(sphere)
+          verdict = cameraObj.getSphereInViewVerdict(sphere, farScale)
           if verdict >= 0
             return verdict = 1
           end if
@@ -1182,7 +1306,7 @@ namespace BGE
       ' Text) rather than just the anchor. Camera2d then tests those corners' bounding box
       ' against the view, so an object bigger than the view isn't culled once all of its
       ' corners are off screen (issue #258).
-      return cameraObj.isAnyInView(m.getBoundingPointsThisFrame(cameraObj))
+      return cameraObj.isAnyInView(m.getBoundingPointsThisFrame(cameraObj), farScale)
     end function
 
 
@@ -1376,7 +1500,7 @@ namespace BGE
         return false
       end if
       ' Renderer.workOutFogBoxes() only draws casters within silhouetteReach of the draw distance
-      return cam.viewDepth(m.getDepthPosition()) < cam.getCurrentDrawDistance() * fog.silhouetteReach
+      return cam.viewDepth(m.getDepthPosition()) < cam.getCurrentDrawDistance() * cam.getFogSilhouetteReach()
     end function
 
     ' The draw mode this occluder draws in this frame, resolved so a matchCamera occluder

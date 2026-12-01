@@ -2,7 +2,7 @@
 Low-poly prop generator for examples/thirdPerson.
 
 Outputs (in ./out):
-  props_atlas.png   256x320 palette PNG shared by every model (4x5 grid of 64px tiles)
+  props_atlas.png   256x512 palette PNG shared by every model (4x8 grid of 64px tiles)
   props.mtl         one material, "props", pointing at the atlas
   *.obj             models: metres, Y-up, origin at the centre of the base, front faces +Z,
                     counter-clockwise winding, flat normals
@@ -18,7 +18,7 @@ from PIL import Image, ImageDraw
 SCALE = 1.0
 TILE = 64
 GRID = 4            # tiles across
-ROWS = 5            # tiles down; new tiles go on new rows so existing ones keep their place
+ROWS = 8            # tiles down; new tiles go on new rows so existing ones keep their place
 ATLAS = TILE * GRID
 ATLAS_H = TILE * ROWS
 INSET = 1.0  # px kept clear at tile edges so bilinear filtering doesn't bleed
@@ -131,6 +131,55 @@ def t_gable():       # triangle UV (0,0) (1,0) (0.5,1)
     d.line([3 * T // 4, T, T // 2, T // 2], fill=(58, 40, 26, 255), width=b)
     window(d, T // 2, int(T * 0.68), T // 8, T // 7)
     return im
+def t_shopfront():   # 6 m x 5.5 m: display window + door downstairs, two windows upstairs
+    im = plaster(16, (140, 126, 98)); d = ImageDraw.Draw(im); b = max(2, T // 32)
+    for x in (0, T - b - 1): beam(d, [x, 0, x + b, T])
+    beam(d, [0, T // 2, T, T // 2 + b]); beam(d, [0, 0, T, b]); beam(d, [0, T - b - 1, T, T])
+    # painted name board between the floors
+    d.rectangle([b + 2, T // 2 - T // 10, int(T * 0.62), T // 2 - 1], fill=(40, 58, 44, 255))
+    for x in range(b + 6, int(T * 0.6) - 2, max(3, T // 16)):
+        d.rectangle([x, T // 2 - T // 14, x + 1, T // 2 - T // 28], fill=(196, 168, 96, 255))
+    # display window: lit, with shelves of bottles and jars
+    wx0, wx1, wy0, wy1 = b + 3, int(T * 0.6), T // 2 + T // 10, T - T // 6
+    d.rectangle([wx0 - 2, wy0 - 2, wx1 + 2, T - 1], fill=(58, 40, 26, 255))
+    d.rectangle([wx0, wy0, wx1, wy1], fill=(226, 156, 64, 255))
+    r = rng(16)
+    for sy in (wy0 + (wy1 - wy0) // 2, wy1 - 1):
+        d.line([wx0, sy, wx1, sy], fill=(90, 58, 30, 255))
+        x = wx0 + 2
+        while x < wx1 - 3:
+            h = r.randint(3, max(4, T // 10)); c = r.choice([(70, 120, 90), (120, 60, 70), (80, 90, 140), (150, 130, 70)])
+            d.rectangle([x, sy - h, x + 1, sy - 1], fill=c + (255,)); x += r.randint(3, 5)
+    for x in range(wx0 + (wx1 - wx0) // 3, wx1, (wx1 - wx0) // 3): d.line([x, wy0, x, wy1], fill=(58, 40, 26, 255))
+    d.rectangle([wx0 - 2, wy1 + 1, wx1 + 2, T - 2], fill=(76, 56, 36, 255))   # stall-board under the window
+    door(d, int(T * 0.8), T - 1, T // 6, int(T * 0.4), (50, 70, 56))
+    window(d, T // 4, T // 4, T // 9, T // 8); window(d, 3 * T // 4, T // 4, T // 9, T // 8)
+    return im
+def t_awning():      # s across the shopfront, t from outer edge (0) up to the wall (1); scalloped outer edge
+    im = Image.new("RGBA", (T, T), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
+    n = 8; w = T / n; sc = max(3, T // 10)
+    for i in range(n):
+        c = (110, 30, 34) if i % 2 == 0 else (186, 170, 136)
+        x0, x1 = int(i * w), int((i + 1) * w) - 1
+        d.rectangle([x0, 0, x1, T - sc - 1], fill=c + (255,))
+        d.pieslice([x0, T - 2 * sc - 1, x1, T - 1], 0, 180, fill=c + (255,))
+    d.line([0, 1, T, 1], fill=(60, 40, 26, 255), width=2)                    # batten where it meets the wall
+    return noise(im, 7, 17)
+def t_shopsign():    # hanging sign: iron bracket at the top, painted board with a potion bottle
+    im = Image.new("RGBA", (T, T), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
+    iron = (30, 30, 34, 255)
+    d.rectangle([0, 0, T - 1, max(2, T // 20)], fill=iron)                  # bracket arm (wall end at s=0)
+    d.line([0, T // 5, T // 5, 0], fill=iron, width=max(2, T // 32))          # brace
+    bx0, bx1, by0, by1 = T // 5, T - T // 10, T // 5, T - 2
+    for x in (bx0 + 3, bx1 - 3): d.line([x, 2, x, by0], fill=iron)            # chains
+    d.rectangle([bx0, by0, bx1, by1], fill=(70, 48, 30, 255))
+    d.rectangle([bx0 + 2, by0 + 2, bx1 - 2, by1 - 2], fill=(44, 62, 50, 255))
+    cx, cy = (bx0 + bx1) // 2, (by0 + by1) // 2 + T // 16; rr = T // 7
+    d.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], fill=(150, 56, 70, 255))  # potion bottle
+    d.rectangle([cx - rr // 3, cy - rr - T // 8, cx + rr // 3, cy - rr + 1], fill=(160, 170, 170, 255))
+    d.rectangle([cx - rr // 3 - 1, cy - rr - T // 8 - 2, cx + rr // 3 + 1, cy - rr - T // 8], fill=(120, 90, 60, 255))
+    d.ellipse([cx - rr // 2, cy - rr // 2, cx - rr // 6, cy - rr // 6], fill=(210, 140, 150, 255))
+    return noise(im, 5, 18)
 def t_cryptside(): return blocks(T, T, max(5, T // 8), T // 4, T // 2, (70, 72, 74), (36, 38, 40), 10, moss=3)
 def t_cryptfront():
     im = t_cryptside(); d = ImageDraw.Draw(im); cx = T // 2
@@ -142,6 +191,25 @@ def t_cryptfront():
     d.rectangle([cx - 1, T // 16, cx + 1, T // 5], fill=(110, 112, 114, 255))                     # carved cross
     d.rectangle([cx - T // 20, T // 10, cx + T // 20, T // 10 + 2], fill=(110, 112, 114, 255))
     return im
+def t_altar():       # u 0-0.75: the altar's carved front (a skull, names cut in rows); u 0.75-1: candle wax
+    im = blocks(T, T, max(5, T // 8), T // 4, T // 2, (82, 82, 84), (40, 40, 42), 32); d = ImageDraw.Draw(im); r = rng(33)
+    fw = T * 3 // 4
+    d.rectangle([4, 6, fw - 5, T - 6], fill=(58, 58, 60, 255))                                     # sunk panel
+    d.rectangle([5, 7, fw - 6, T - 7], fill=(70, 70, 72, 255))
+    cx = fw // 2
+    d.ellipse([cx - 6, 11, cx + 6, 23], fill=(150, 146, 134, 255))                                 # skull relief
+    d.rectangle([cx - 3, 21, cx + 3, 26], fill=(150, 146, 134, 255))
+    d.ellipse([cx - 4, 15, cx - 1, 18], fill=(30, 28, 28, 255)); d.ellipse([cx + 1, 15, cx + 4, 18], fill=(30, 28, 28, 255))
+    for y in range(31, T - 10, 5):                                                                 # names, worn smooth
+        x = 9
+        while x < fw - 10:
+            w = r.randint(3, 8)
+            d.line([x, y, min(x + w, fw - 10), y], fill=(44, 44, 46, 255)); x += w + r.randint(2, 4)
+    wax = Image.new("RGBA", (T - fw, T), (214, 204, 176, 255)); wd = ImageDraw.Draw(wax)
+    for x in range(T - fw):
+        wd.line([x, 0, x, r.randint(0, 6)], fill=(236, 226, 196, 255))                               # drips at the top
+    im.paste(noise(wax, 4, 34), (fw, 0))
+    return noise(im, 3, 35)
 def t_wood():
     r = rng(12); im = Image.new("RGBA", (T, T), (78, 56, 36, 255)); d = ImageDraw.Draw(im)
     for x in range(0, T, T // 8):
@@ -192,12 +260,68 @@ def t_banner():       # the keep's red banner
     d.polygon([(T // 2, T // 6), (T // 2 + 8, T // 3), (T // 2, T // 2), (T // 2 - 8, T // 3)], fill=(200, 170, 70, 255))
     return noise(im, 5, 19)
 
+def t_canvas():      # the orcs' tents: patched, stitched hide
+    r = rng(20); im = Image.new("RGBA", (T, T), (112, 92, 66, 255)); d = ImageDraw.Draw(im)
+    for _ in range(5):
+        x, y = r.randint(0, T - 16), r.randint(0, T - 16); w, h = r.randint(10, 22), r.randint(8, 18)
+        d.rectangle([x, y, x + w, y + h], fill=jitter((98, 78, 54), r, 10) + (255,))
+        d.rectangle([x, y, x + w, y + h], outline=(62, 46, 30, 255))
+    for y in range(T // 4, T, T // 4): d.line([0, y, T, y + r.randint(-2, 2)], fill=(70, 54, 36, 255))
+    return noise(im, 8, 20)
+def t_tentfront():   # gable UV (0,0) (1,0) (0.5,1): canvas with a dark doorway at the foot
+    im = t_canvas(); d = ImageDraw.Draw(im); cx = T // 2
+    d.polygon([(cx - T // 5, T - 1), (cx + T // 5, T - 1), (cx, T // 3)], fill=(18, 14, 10, 255))
+    d.line([cx, T // 3, cx - T // 5, T - 1], fill=(62, 46, 30, 255)); d.line([cx, T // 3, cx + T // 5, T - 1], fill=(62, 46, 30, 255))
+    return im
+def t_linen():       # the woodsman's tent: pale canvas in sewn panels, weathered toward the ground
+    r = rng(23); im = Image.new("RGBA", (T, T), (184, 170, 138, 255)); d = ImageDraw.Draw(im)
+    for x in range(T // 4, T, T // 4):
+        d.line([x, 0, x, T], fill=(150, 136, 106, 255)); d.line([x + 1, 0, x + 1, T], fill=(204, 192, 162, 255))
+    x, y = r.randint(4, T // 2), r.randint(T // 4, T // 2)
+    d.rectangle([x, y, x + 12, y + 10], fill=(164, 150, 118, 255), outline=(122, 108, 82, 255))
+    a = np.array(im).astype(np.float32)
+    a[:, :, :3] *= np.linspace(1.0, 0.72, T)[:, None, None]   # muddier near the foot (t = 0)
+    return noise(Image.fromarray(a.astype(np.uint8)), 7, 23)
+def t_linenfront():  # gable UV (0,0) (1,0) (0.5,1): the canvas with its door flaps tied back
+    im = t_linen(); d = ImageDraw.Draw(im); cx = T // 2
+    d.polygon([(cx - T // 4, T - 1), (cx + T // 4, T - 1), (cx, T // 4)], fill=(20, 16, 12, 255))
+    for side in (-1, 1):
+        d.polygon([(cx, T // 4), (cx + side * T // 4, T - 1), (cx + side * T // 3, T - 1), (cx + side * T // 8, T // 2)], fill=(206, 194, 164, 255))
+        d.line([cx + side * T // 5, T // 2 + 6, cx + side * T // 4, T // 2 + 10], fill=(96, 70, 44, 255), width=2)  # the ties
+    return im
+def t_palisade():    # alpha cut-out: sharpened logs lashed together
+    im = Image.new("RGBA", (T, T), (0, 0, 0, 0)); d = ImageDraw.Draw(im); r = rng(22)
+    n = 8; lw = T // n
+    for i in range(n):
+        x0, x1 = i * lw, (i + 1) * lw - 1; top = T // 8 + r.randint(0, T // 12)
+        c = jitter((84, 62, 40), r, 12)
+        d.rectangle([x0, top, x1, T - 1], fill=c + (255,))
+        d.polygon([(x0, top), ((x0 + x1) / 2, top - T // 8), (x1, top)], fill=c + (255,))
+        d.line([x0, top, x0, T - 1], fill=(48, 34, 22, 255))
+        d.line([x1 - 1, top, x1 - 1, T - 1], fill=tuple(min(255, v + 18) for v in c) + (255,))
+    for y in (int(T * 0.42), int(T * 0.78)):
+        d.rectangle([0, y, T, y + 1], fill=(40, 30, 20, 255))
+    return noise(im, 6, 22)
+def t_totem():       # carved, painted faces stacked up a post
+    im = t_wood(); d = ImageDraw.Draw(im)
+    for k, y in enumerate((T // 8, T // 2 + T // 16)):
+        paint = ((150, 34, 26), (200, 170, 70))[k % 2]
+        d.rectangle([T // 6, y, 5 * T // 6, y + T // 3], fill=(70, 50, 32, 255))
+        d.rectangle([T // 4, y + T // 12, T // 4 + T // 8, y + T // 12 + T // 12], fill=paint + (255,))
+        d.rectangle([3 * T // 4 - T // 8, y + T // 12, 3 * T // 4, y + T // 12 + T // 12], fill=paint + (255,))
+        d.rectangle([T // 3, y + T // 4 - 2, 2 * T // 3, y + T // 4 + 2], fill=(20, 14, 10, 255))
+        for x in range(T // 3 + 2, 2 * T // 3, 4): d.line([x, y + T // 4 - 2, x, y + T // 4 + 4], fill=(220, 210, 180, 255))
+    return im
+
 TILES = [  # name, builder          grid position = index (row-major)
     ("stone", t_stone), ("flag", t_flag), ("tower", t_tower), ("slate", t_slate),
     ("housefront", t_housefront), ("housewall", t_housewall), ("gable", t_gable), ("thatch", t_thatch),
     ("hutdoor", lambda: t_hutwall(True)), ("hutwall", lambda: t_hutwall(False)), ("cryptfront", t_cryptfront), ("cryptside", t_cryptside),
     ("wood", t_wood), ("wellstone", t_wellstone), ("water", t_water), ("fence", t_fence),
     ("keepdoor", t_keepdoor), ("iron", t_iron), ("merlons", t_merlons), ("banner", t_banner),
+    ("canvas", t_canvas), ("tentfront", t_tentfront), ("palisade", t_palisade), ("totem", t_totem),
+    ("shopfront", t_shopfront), ("awning", t_awning), ("shopsign", t_shopsign), ("altar", t_altar),
+    ("linen", t_linen), ("linenfront", t_linenfront),
 ]
 TILE_INDEX = {n: i for i, (n, _) in enumerate(TILES)}
 
@@ -304,6 +428,17 @@ def prism(m, p_bottom, p_top, r, tile, axis="y"):
         o0, o1 = offs[k], offs[(k + 1) % 3]
         m.quad(a + o0, a + o1, b + o1, b + o0, tile, (k / 3, 0, (k + 1) / 3, 1))
 
+def stone_ring(m, r, count, radius, sizes, heights, wobble):
+    """`count` low stones round the origin, each a 3-sided pyramid (no base)."""
+    for k in range(count):
+        a = k * 2 * math.pi / count + r.uniform(-wobble, wobble)
+        cx, cz, s, h = radius * math.cos(a), radius * math.sin(a), r.uniform(*sizes), r.uniform(*heights)
+        apex = (cx + r.uniform(-0.04, 0.04), h, cz + r.uniform(-0.04, 0.04))
+        turn = r.uniform(0, 2 * math.pi)
+        base = [(cx + s * math.cos(turn + i * 2 * math.pi / 3), 0, cz - s * math.sin(turn + i * 2 * math.pi / 3)) for i in range(3)]
+        for i in range(3):
+            m.gable(base[i], base[(i + 1) % 3], apex, "wellstone")
+
 def models():
     out = []
     # --- town wall segment: 8 m long, 6 m tall, 1.5 m thick. Tiles end-to-end along X.
@@ -344,6 +479,19 @@ def models():
               ("stone", (0, 0, .15, .5)), ("stone", (0, 0, .15, .5)), ("stone", (0, 0, .15, .5)), ("stone", (0, 0, .15, .5)))
     out.append(m)
 
+    # --- shop: the house shell with a shopfront, a striped awning and a hanging sign (no chimney).
+    m = gabled_building("shop", 6.0, 8.0, 5.5, 8.5, "shopfront", "housewall", "housewall", "gable", "slate")
+    zf = 4.0
+    ax0, ax1, ay_wall, ay_out, adepth = -2.85, 0.75, 2.75, 2.3, 1.1     # awning over the display window
+    m.quad((ax0, ay_out, zf + adepth), (ax1, ay_out, zf + adepth), (ax1, ay_wall, zf), (ax0, ay_wall, zf), "awning")       # top
+    m.quad((ax1, ay_out, zf + adepth), (ax0, ay_out, zf + adepth), (ax0, ay_wall, zf), (ax1, ay_wall, zf), "awning",
+           (1, 0, 0, 1))                                                                                                  # underside
+    sx, sy0, sy1, sz0, sz1 = 2.55, 2.75, 3.85, zf, zf + 1.0           # sign hangs off the wall beside the door
+    m.quad((sx, sy0, sz0), (sx, sy0, sz1), (sx, sy1, sz1), (sx, sy1, sz0), "shopsign")                     # faces -X
+    m.quad((sx, sy0, sz1), (sx, sy0, sz0), (sx, sy1, sz0), (sx, sy1, sz1), "shopsign", (1, 0, 0, 1))      # faces +X, mirrored
+    out.append(m)
+
+
     out.append(gabled_building("crypt", 3.6, 4.5, 2.6, 3.6, "cryptfront", "cryptside", "cryptside", "cryptside", "flag"))
 
     # --- well: 1.8 m stone box, dark water top, winch frame.
@@ -381,6 +529,73 @@ def models():
     m = Model("torch_wall")
     prism(m, (0, 2.2, 0.0), (0, 2.35, 0.32), 0.04, "iron")
     prism(m, (0, 2.3, 0.36), (0, 2.75, 0.4), 0.06, "wood")
+    out.append(m)
+
+    # --- bonfire: a ring of low stones round two charred logs, and a sword stuck point-down in
+    # the middle (the flame is a Torch drawn over it). Stones are 3-sided pyramids and the sword
+    # two prisms: it's drawn close up, where every triangle costs.
+    m = Model("bonfire"); r = rng(30)
+    stone_ring(m, r, 6, 0.62, (0.15, 0.2), (0.16, 0.24), 0.15)
+    prism(m, (-0.45, 0.06, -0.2), (0.45, 0.06, 0.2), 0.07, "wood")
+    prism(m, (-0.4, 0.06, 0.3), (0.4, 0.06, -0.3), 0.07, "wood")
+    # the sword: blade and grip from the ground up, a crossguard
+    prism(m, (0.06, 0, 0.0), (0.08, 0.98, 0.0), 0.035, "iron")
+    prism(m, (-0.12, 0.75, 0.0), (0.28, 0.77, 0.0), 0.03, "iron")
+    out.append(m)
+
+    # --- the orc camp (the forest). Tent: an A-frame of hide, 3.6 m square, 2.6 m to the ridge,
+    # its doorway facing +Z.
+    m = Model("tent"); x, z, h = 1.8, 1.8, 2.6
+    m.quad((x, 0, z), (x, 0, -z), (0, h, -z), (0, h, z), "canvas")
+    m.quad((-x, 0, -z), (-x, 0, z), (0, h, z), (0, h, -z), "canvas")
+    m.gable((-x, 0, z), (x, 0, z), (0, h, z), "tentfront")
+    m.gable((x, 0, -z), (-x, 0, -z), (0, h, -z), "canvas")
+    out.append(m)
+
+    # --- the woodsman's tent by the forest's bonfire: an A-frame of canvas, 2.6 m wide, 3.2 m
+    # deep and 2.1 m to the ridge, its door flaps tied back on the +Z end, the ridge pole poking
+    # out at both ends
+    m = Model("canvas_tent"); x, z, h = 1.3, 1.6, 2.1
+    m.quad((x, 0, z), (x, 0, -z), (0, h, -z), (0, h, z), "linen")
+    m.quad((-x, 0, -z), (-x, 0, z), (0, h, z), (0, h, -z), "linen")
+    m.gable((-x, 0, z), (x, 0, z), (0, h, z), "linenfront")
+    m.gable((x, 0, -z), (-x, 0, -z), (0, h, -z), "linen")
+    prism(m, (0, h + 0.03, -z - 0.2), (0, h + 0.03, z + 0.2), 0.05, "wood")
+    out.append(m)
+
+    # --- campfire: the bonfire's ring of stones and logs, without the sword, a little wider
+    m = Model("campfire"); r = rng(31)
+    stone_ring(m, r, 6, 0.8, (0.17, 0.22), (0.18, 0.26), 0.2)
+    prism(m, (-0.55, 0.07, -0.25), (0.55, 0.07, 0.25), 0.08, "wood")
+    prism(m, (-0.5, 0.07, 0.35), (0.5, 0.07, -0.35), 0.08, "wood")
+    out.append(m)
+
+    # --- totem: a carved post 0.5 m square and 3 m tall, faces painted on every side, with a
+    # crossbar near the top
+    m = Model("totem"); s, h = 0.25, 3.0
+    box_walls(m, -s, s, -s, s, 0, h, ("totem",), ("totem",), ("totem",), ("totem",))
+    prism(m, (-0.7, 2.55, 0), (0.7, 2.75, 0), 0.08, "wood")
+    out.append(m)
+
+    # --- crypt altar: a plinth, a carved block and a slab, candles on top; 1.8 x 0.96 m, its
+    # carved front facing +Z
+    m = Model("altar")
+    side = lambda u, v: ("cryptside", (0, 0, u, v))
+    box_walls(m, -0.95, 0.95, -0.5, 0.5, 0, 0.2, side(1, .2), side(1, .2), side(.5, .2), side(.5, .2))
+    m.quad((-0.95, 0.2, 0.5), (0.95, 0.2, 0.5), (0.95, 0.2, 0.38), (-0.95, 0.2, 0.38), "flag", (0, 0, 1, .06))   # plinth step
+    box_walls(m, -0.75, 0.75, -0.38, 0.38, 0.2, 1.0, ("altar", (0, 0, .75, 1)), side(.8, .45), side(.4, .45), side(.4, .45))
+    box_walls(m, -0.9, 0.9, -0.48, 0.48, 1.0, 1.12, side(1, .06), side(1, .06), side(.5, .06), side(.5, .06))
+    m.quad((-0.9, 1.12, 0.48), (0.9, 1.12, 0.48), (0.9, 1.12, -0.48), (-0.9, 1.12, -0.48), "flag", (0, 0, .9, .48))
+    for cx, cz, h in ((-0.68, 0.12, 0.26), (-0.55, -0.2, 0.18), (0.62, 0.05, 0.22)):
+        c = 0.035
+        box_walls(m, cx - c, cx + c, cz - c, cz + c, 1.12, 1.12 + h, *([("altar", (.78, 0, .97, 1))] * 4))
+        m.quad((cx - c, 1.12 + h, cz + c), (cx + c, 1.12 + h, cz + c), (cx + c, 1.12 + h, cz - c), (cx - c, 1.12 + h, cz - c), "altar", (.8, .95, .95, 1))
+    out.append(m)
+
+    # --- crate: 0.9 m of planks, with a lid
+    m = Model("crate"); s = 0.45
+    box_walls(m, -s, s, -s, s, 0, 2 * s, ("wood",), ("wood",), ("wood",), ("wood",))
+    m.quad((-s, 2 * s, s), (s, 2 * s, s), (s, 2 * s, -s), (-s, 2 * s, -s), "wood")
     out.append(m)
 
     # --- fence: 3 m x 1.2 m alpha cut-out, both sides.

@@ -1,31 +1,31 @@
 # Ironyard Brawl (fighter)
 
-A *Street Fighter 2*-style fighting game ([#295](https://github.com/markwpearce/brighterscript-game-engine/issues/295)): one player against the CPU, two players on their own controllers, or training against a dummy. There are four fighters (Blaze, Frost, Bruno and Nova, two colours each), each with three special moves, plus throws, knockdowns, best-of-3 rounds, an announcer and music.
+A _Street Fighter 2_-style fighting game ([#295](https://github.com/markwpearce/brighterscript-game-engine/issues/295)): one player against the CPU, two players on their own controllers, or training against a dummy. There are four fighters (Blaze, Frost, Bruno and Nova, two colours each), each with three special moves, plus throws, knockdowns, best-of-3 rounds, an announcer and music.
 
 ## Playing
 
 The title menu picks **Arcade** (vs CPU), **2 Players** or **Training**, the CPU's level (Easy, Normal, Hard), and **Controllers**. On the select screen, left/right picks a fighter, up/down picks their colour, and any attack button locks it in. In 2 Players, P2 joins by pressing any button. Against the CPU, a second controller pressing a button is a new challenger and goes back to the select screen for a 2-player match. In Training, it takes over the dummy.
 
-Each player uses their own controller (`multi_controllers=1`; every remote, gamepad and phone gets its own player index, in the order they're first used). On the select screen, whichever controller presses first is P1 (and in 2 Players, the next one is P2). The **Controllers** screen sets P1 and P2 up front, and shows a QR code for using a phone as a controller.
+Each player uses their own controller (`multi_controllers=1`; every remote and web-based controller or gamepad gets its own player index, in the order they're first used). On the select screen, whichever controller presses first is P1 (and in 2 Players, the next one is P2). The **Controllers** screen sets P1 and P2 up front, and shows a QR code for using a phone as a controller.
 
-| Action | Gamepad | Roku remote | Browser controller |
-| --- | --- | --- | --- |
-| Walk / jump / crouch | D-pad or left stick | D-pad | Stick 1 |
-| Block | Hold away from the opponent (crouch to block lows) | same | same |
-| Light / heavy punch | X / Y | Rewind / Play | x / y |
-| Light / heavy kick | A / B | OK / Fast-forward | ok / b |
-| Pause | - | Back | - |
-| Debug info (FPS, then everything with colliders, then off) | - | `*` | - |
+| Action                                                     | Gamepad                                            | Roku remote       | Browser controller |
+| ---------------------------------------------------------- | -------------------------------------------------- | ----------------- | ------------------ |
+| Walk / jump / crouch                                       | D-pad or left stick                                | D-pad             | Stick 1            |
+| Block                                                      | Hold away from the opponent (crouch to block lows) | same              | same               |
+| Light / heavy punch                                        | X / Y                                              | Rewind / Play     | x / y              |
+| Light / heavy kick                                         | A / B                                              | OK / Fast-forward | ok / b             |
+| Pause                                                      | -                                                  | Back              | -                  |
+| Debug info (FPS, then everything with colliders, then off) | -                                                  | `*`               | -                  |
 
 Moves, in numpad notation (6 is toward the opponent, 2 down). The diagonals are optional, since the remote's d-pad can't press them:
 
-| Move | Input | Notes |
-| --- | --- | --- |
-| Special 1 | 2, 3, 6 + punch | Blaze/Frost/Nova: fireball (heavy punch throws a faster one; one on screen at a time; fireballs cancel). Bruno: shoulder charge, travels forward and knocks down. |
-| Special 2 | 6, 2, 3 + punch | Blaze/Frost: rising uppercut. Nova: flip kick. Both can't be hit for their first frames (anti-air), knock down, and are slow to recover if blocked. Bruno: overhead hammer fist (block it standing). |
-| Special 3 | 2, 1, 4 + kick | Blaze/Frost: cartwheel kick. Bruno/Nova: slide kick (hits low). Both travel forward and knock down. |
-| Throw | Toward or away + heavy punch, up close | Can't be blocked. Holding away throws them behind you. |
-| Sweep | Crouching heavy kick | Hits low and knocks down. |
+| Move      | Input                                  | Notes                                                                                                                                                                                                |
+| --------- | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Special 1 | 2, 3, 6 + punch                        | Blaze/Frost/Nova: fireball (heavy punch throws a faster one; one on screen at a time; fireballs cancel). Bruno: shoulder charge, travels forward and knocks down.                                    |
+| Special 2 | 6, 2, 3 + punch                        | Blaze/Frost: rising uppercut. Nova: flip kick. Both can't be hit for their first frames (anti-air), knock down, and are slow to recover if blocked. Bruno: overhead hammer fist (block it standing). |
+| Special 3 | 2, 1, 4 + kick                         | Blaze/Frost: cartwheel kick. Bruno/Nova: slide kick (hits low). Both travel forward and knock down.                                                                                                  |
+| Throw     | Toward or away + heavy punch, up close | Can't be blocked. Holding away throws them behind you.                                                                                                                                               |
+| Sweep     | Crouching heavy kick                   | Hits low and knocks down.                                                                                                                                                                            |
 
 Knocked-down fighters can't be hit until they're back up. An airborne fighter can be hit twice (a juggle) before they're safe until they land.
 
@@ -71,13 +71,16 @@ The voice lines, hits and grunts were converted from their packs to 16 kHz mono 
 
 ## Credits
 
-- Blaze and Frost: [Fighting character template Mustermann 2 (karate)](https://opengameart.org/content/fighting-character-template-mustermann-2-a001aaaa001-karate) by Puffolotti, CC0.
-- Bruno: [RJD MUGEN/Fighting character](https://opengameart.org/content/rjd-mugenfighting-character-based-on-bud-spencer-something-left-to-be-fixed) by Puffolotti, CC0.
-- Nova: [Generic woman for fighting games (stardrinkers style)](https://opengameart.org/content/generic-woman-for-fighting-games-stardrinkers-style) by Puffolotti, CC0.
-- Music: [Strap Yourselves In](https://opengameart.org/content/strap-yourselves-in) (title) and [To the Wire](https://opengameart.org/content/to-the-wire) (fight loop and victory outro) by congusbongus, CC-BY 4.0 / OGA-BY.
-- Stage: [Industrial Parallax Background](https://opengameart.org/content/industrial-parallax-background) by Luis Zuno ([@ansimuz](https://ansimuz.com)), CC0.
-- Announcer: [Voiceover Pack: Fighter](https://kenney.nl/assets/voiceover-pack-fighter) by Kenney, CC0. "K.O.", the fighters' names, "wins" and "Here comes a new challenger" were made for this example.
-- Hit and block sounds: [Fleshy Fight Sounds](https://opengameart.org/content/fleshy-fight-sounds) by will_leamon, OGA-BY 3.0.
+- Blaze and Frost: [Fighting character template Mustermann 2 (karate)](https://opengameart.org/content/fighting-character-template-mustermann-2-a001aaaa001-karate) by Puffolotti, CC0. Source sheets `art/Orangeblack.png` (Blaze) and `art/Blueehite.png` (Frost); atlases `src/sprites/fighters/blaze-*.webp` and `src/sprites/fighters/frost-*.webp`.
+- Bruno: [RJD MUGEN/Fighting character](https://opengameart.org/content/rjd-mugenfighting-character-based-on-bud-spencer-something-left-to-be-fixed) by Puffolotti, CC0. Source sheet `art/RJD-Spritesheet.png`; atlases `src/sprites/fighters/bruno-*.webp`.
+- Nova: [Generic woman for fighting games (stardrinkers style)](https://opengameart.org/content/generic-woman-for-fighting-games-stardrinkers-style) by Puffolotti, CC0. Source `art/human-fighter.gif`; atlases `src/sprites/fighters/nova-*.webp`.
+- `bodies.webp` and `portraits.webp` (select cards and HUD portraits): cut from the four characters above by `scripts/build-sprites.js`.
+- Music: [Strap Yourselves In](https://opengameart.org/content/strap-yourselves-in) (`title.mp3`) and [To the Wire](https://opengameart.org/content/to-the-wire) (fight loop `fight.mp3` and victory outro `victory.mp3`) by congusbongus, CC-BY 4.0 / OGA-BY.
+- Stage: [Industrial Parallax Background](https://opengameart.org/content/industrial-parallax-background) by Luis Zuno ([@ansimuz](https://ansimuz.com)), CC0 (`src/sprites/stage/skill-desc_*.png`, licence in `src/sprites/stage/license.txt`).
+- Announcer: [Voiceover Pack: Fighter](https://kenney.nl/assets/voiceover-pack-fighter) by Kenney, CC0: `vChoose.wav`, `vCombo.wav`, `vFight.wav`, `vFinalRound.wav`, `vFlawless.wav`, `vGameOver.wav`, `vReady.wav`, `vRound1.wav` to `vRound5.wav` (`vRound2.wav`, `vRound3.wav`, `vRound4.wav`), `vSuddenDeath.wav`, `vTie.wav`, `vTime.wav` and `vYouWin.wav`.
+- Announcer lines made for this example by Mark Pearce: "K.O." (`vKO.wav`), the fighters' names (`vBlaze.wav`, `vFrost.wav`, `vBruno.wav`, `vNova.wav`), "wins" (`vWins.wav`) and "Here comes a new challenger" (`vNewChallenger.wav`).
+- Hit and block sounds: [Fleshy Fight Sounds](https://opengameart.org/content/fleshy-fight-sounds) by will_leamon, OGA-BY 3.0: `hitLight.wav` (punch_1a), `hitLight2.wav` (punch_1b), `hitHeavy.wav` (hammer-1a), `hitHeavy2.wav` (punch_alt-2a), `block.wav` (guns-arm-2a) and `blockHeavy.wav` (hammer-arm-2a).
 - Grunts: [DAMAGE SOUNDS (Male) - Audio Pack](https://opengameart.org/content/damage-sounds-male-audio-pack) by VoiceBosch, CC-BY-SA 4.0. The converted `grunt*.wav` files are shared under the same license.
 - Font: Viper Command, from [FontSpace](https://www.fontspace.com/viper-command-font-f157886) (see `src/fonts/CREDITS.md`).
-- Synthesized sounds, logo and UI art: made for this example (`scripts/`).
+- Synthesized sounds, generated by `scripts/synth-audio.js` for this example: `whiffLight.wav`, `whiffHeavy.wav`, `jump.wav`, `land.wav`, `thump.wav`, `fireball.wav`, `menuMove.wav`, `menuSelect.wav` and `koSting.wav`.
+- Logo and UI art (`ui.webp`), splash screens (`Splash_HD.jpg`, `Splash_SD.jpg`), channel icons (`Channel_Icon_HD.jpg`, `Channel_Icon_SD.jpg`) and the title backdrop (`title_bg.jpg`): generated by `scripts/build-ui-art.js` for this example, drawn over the stage art above in the Viper Command font. The splash screens also show a Blaze and a Frost frame from the Mustermann sheets.

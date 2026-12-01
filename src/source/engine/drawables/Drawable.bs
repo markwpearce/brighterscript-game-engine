@@ -22,6 +22,13 @@ namespace BGE
     ' The image scale
     scale = BGE.Math.VectorOps.create(1, 1, 1)
 
+    ' World size of one of this drawable's pixels, on top of `scale`: 2 for a sprite whose sheets
+    ' were loaded at half size (`BGE.SpriteFrames.texelScale`), so it draws the same size. Set
+    ' before the first draw.
+    texelScale as float = 1.0
+    ' the texelScale in transformationMatrix: a change isn't movement the MotionChecker sees
+    private matrixTexelScale as float = 1.0
+
     ' Rotation of the image
     rotation = BGE.Math.VectorOps.create()
 
@@ -103,9 +110,9 @@ namespace BGE
 
     ' Makes this drawable hide whatever sits behind it (occlusion culling). Only takes
     ' effect when the owning GameEntity is `isStatic`, the drawable is fully opaque
-    ' (an Image, Rectangle or Model3d), its `drawMode` is an oriented one (not
-    ' directToCamera/directScaled), and the game uses a Camera3d. Otherwise it's ignored
-    ' and the drawable draws as normal.
+    ' (an Image, DrawableRectangle or DrawableModel), its `drawMode` is an oriented one (not
+    ' directToCamera, directScaled or axisAligned, nor a wireframe), and the game uses a
+    ' Camera3d. Otherwise it's ignored and the drawable draws as normal.
     '
     ' Only flag a drawable that is fully opaque: an Image with no transparent pixels, a
     ' model with no translucent face colors. The engine can't check this, and anything
@@ -134,7 +141,8 @@ namespace BGE
     ' far. Over 1 for something that gives off light, e.g. a torch flame, so it still shows
     ' through fog, beyond where everything else has faded; meant for fogged scenes, as past the
     ' ground's edge it hangs against the sky. With level walls it reaches no farther than they
-    ' can hide it (Camera3d.fadeDistanceScaleLimit). 0 or less counts as 1; to never fade, see
+    ' can hide it (Camera3d.fadeDistanceScaleLimit). Over 1, it's times the draw distance before
+    ' `Game.setDrawDistanceScale()` shortens it. 0 or less counts as 1; to never fade, see
     ' fadesWithDistance. Set it before the first draw.
     fadeDistanceScale as float = 1.0
 
@@ -157,6 +165,12 @@ namespace BGE
     ' to 0.25 (25% grey). Raise it for a flatter, more washed-out look; lower it (down to
     ' 0) to allow true black. With lights, it applies to each color channel separately.
     ambientBrightness as float = 0.25
+
+    ' World units this drawable sorts nearer the camera than where it is (negative: farther),
+    ' to order drawables at the same spot, e.g. a SpriteLayer's sword over its shield. Call
+    ' invalidateGeometry() after changing it. Keep it small: it can also put it in front of
+    ' something that's actually nearer.
+    sortBias as float = 0.0
 
     ' Active flash() state; see getDisplayColor() and getDisplayAlpha(). -1 keeps the drawable's own.
     private flashColor as integer = &hFFFFFF
@@ -217,7 +231,7 @@ namespace BGE
     end sub
 
     sub computeTransformationMatrix()
-      currentlyMoved = m.motionChecker.check(m.offset, m.rotation, m.scale)
+      currentlyMoved = m.motionChecker.check(m.offset, m.rotation, m.scale) or m.texelScale <> m.matrixTexelScale
 
       if m.movedLastFrame() and not currentlyMoved
         m.motionChecker.resetMovedFlag()
@@ -226,7 +240,8 @@ namespace BGE
 
       if currentlyMoved
         m.motionChecker.setTransform(m.offset, m.rotation, m.scale)
-        BGE.Math.Matrix44.setFrom(m.transformationMatrix, BGE.Math.getTransformationMatrix(m.offset, m.rotation, m.scale))
+        m.matrixTexelScale = m.texelScale
+        BGE.Math.Matrix44.setFrom(m.transformationMatrix, BGE.Math.getTransformationMatrix(m.offset, m.rotation, m.getTexelledScale()))
       end if
     end sub
 
@@ -236,7 +251,7 @@ namespace BGE
     '
     ' @return {boolean}
     function hasPendingTransformChange() as boolean
-      return m.motionChecker.check(m.offset, m.rotation, m.scale)
+      return m.motionChecker.check(m.offset, m.rotation, m.scale) or m.texelScale <> m.matrixTexelScale
     end function
 
     ' Marks this drawable's geometry as changed, so the renderer recomputes its world and
@@ -362,7 +377,19 @@ namespace BGE
     end function
 
     function getDrawnSize() as SizeWH
-      return {width: m.width * m.scale.x, height: m.height * m.scale.y}
+      return {width: m.width * m.scale.x * m.texelScale, height: m.height * m.scale.y * m.texelScale}
+    end function
+
+    ' `scale` times `texelScale`: how big each of this drawable's pixels is.
+    '
+    ' @return {BGE.Math.Vector}
+    function getTexelledScale() as BGE.Math.Vector
+      t = m.texelScale
+      if t = 1
+        return m.scale
+      end if
+      s = m.scale
+      return BGE.Math.VectorOps.create(s.x * t, s.y * t, (s.z ?? 1) * t)
     end function
 
     function getWorldPosition() as BGE.Math.Vector
@@ -371,6 +398,14 @@ namespace BGE
 
     function getPretranslation() as BGE.Math.Vector
       return BGE.Math.VectorOps.create(-m.width * m.anchor.x, -m.height * m.anchor.y)
+    end function
+
+    ' The point, before this drawable's transform (x right, y up), an oriented quad is
+    ' depth sorted by. Invalid sorts it by its own quad's centre.
+    '
+    ' @return {BGE.Math.Vector}
+    function getSortPointLocal() as BGE.Math.Vector
+      return invalid
     end function
 
     function getFillColorRGBA(ignoreColor = false as boolean) as integer
@@ -406,6 +441,9 @@ namespace BGE
       m.flashBlinkSeconds = blinkSeconds
       if seconds > 0 and invalid <> m.owner
         m.owner.hasActiveFlash = true
+        if m.owner.inIdleList
+          m.owner.queueIdleTick()
+        end if
       end if
     end sub
 
@@ -529,10 +567,12 @@ namespace BGE
       if invalid = game
         return
       end if
+      scaleX = m.scale.x * m.texelScale
+      scaleY = m.scale.y * m.texelScale
       if invalid <> drawTo
-        game.canvas.renderer.drawRegionTo(drawTo, region, x, y, m.scale.x, m.scale.y, -totalRotation, rgba)
+        game.canvas.renderer.drawRegionTo(drawTo, region, x, y, scaleX, scaleY, -totalRotation, rgba)
       else
-        game.canvas.renderer.drawRegion(region, x, y, m.scale.x, m.scale.y, -totalRotation, rgba)
+        game.canvas.renderer.drawRegion(region, x, y, scaleX, scaleY, -totalRotation, rgba)
       end if
     end sub
 

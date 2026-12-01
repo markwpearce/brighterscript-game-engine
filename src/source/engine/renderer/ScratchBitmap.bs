@@ -80,6 +80,14 @@ namespace BGE
     ' reusing (and clearing) one mid-frame wiped triangles drawn from it (#345).
     private usedThisFrame as ScratchBitmap[] = []
 
+    ' One-off bitmaps handed out this frame. A device drops queued draws whose source was
+    ' freed, even after Finish(), so these are held until onFrameEnd() (#688).
+    private oneOffsThisFrame as ScratchBitmap[] = []
+
+    ' A failed pooled allocation is only retried next frame, so a drained pool under texture
+    ' pressure doesn't try (and log) a full-size bitmap for every draw.
+    private poolAllocFailedThisFrame = false
+
     ' initialCount < 0 uses the device tier's default (see setUpBasedOnDevice())
     sub new(doPooling = true as boolean, initialCount = -1 as integer, forcePoolingRegardlessOfDevice = false as boolean)
       m.doPooling = doPooling
@@ -117,22 +125,31 @@ namespace BGE
       end if
     end sub
 
-    private sub addNewBitmapToPool()
+    ' Returns false when the bitmap couldn't be made: a failed one isn't counted toward
+    ' maxPoolCount, so the pool can try again later (#799).
+    private function addNewBitmapToPool() as boolean
       if not m.doPooling
-        return
+        return false
       end if
 
-      id = m.nextId.toStr()
+      bmp = m.createPooledBitmap(m.nextId.toStr())
+      if invalid = bmp or invalid = bmp.bitmap
+        return false
+      end if
       m.nextId++
-
-      m.pool.push(new ScratchBitmap(id, m.scratchWidth, m.scratchHeight))
+      m.pool.push(bmp)
       m.activePoolCount++
-    end sub
+      return true
+    end function
+
+    protected function createPooledBitmap(id as string) as ScratchBitmap
+      return new ScratchBitmap(id, m.scratchWidth, m.scratchHeight)
+    end function
 
 
     function getRegion(askedForWidth as float, askedForHeight as float, onTopRight = false as boolean) as BGE.ScratchRegion
       if not m.doPooling
-        return getNewMemoryScratchRegion(askedForWidth, askedForHeight)
+        return m.getHeldOneOffRegion(askedForWidth, askedForHeight)
       end if
       width = BGE.Math.Clamp(fix(askedForWidth + 1), 1, m.scratchWidth)
       height = BGE.Math.Clamp(fix(askedForHeight + 1), 1, m.scratchHeight)
@@ -146,22 +163,24 @@ namespace BGE
         bmp = m.pool[0]'m.pool.count() - 1]
         m.pool.Shift()'pop()
       end if
-      if bmp = invalid and m.activePoolCount < m.maxPoolCount
+      if bmp = invalid and m.activePoolCount < m.maxPoolCount and not m.poolAllocFailedThisFrame
         BGE.Debug.logMessage("[BGE.ScratchBitmap] bitmap pool has been drained, adding a new bitmap to it", BGE.Debug.LogLevel.info)
-        m.addNewBitmapToPool()
-        'bmp = m.pool[m.pool.count() - 1]
-        bmp = m.pool[0]
-        m.pool.Shift()'pop()
-        if bmp = invalid or bmp.bitmap = invalid
-          return invalid
+        if m.addNewBitmapToPool()
+          bmp = m.pool[0]
+          m.pool.Shift()
+        else
+          m.poolAllocFailedThisFrame = true
         end if
       end if
 
 
       region as roRegion = invalid
       if bmp = invalid
-        ' every pooled bitmap is in use this frame - a one-off bitmap is safe to draw into
-        return getNewMemoryScratchRegion(width, height)
+        ' every pooled bitmap is in use this frame, or a new one couldn't be made: a
+        ' one-off of just the size asked for is safe to draw into, and may still fit
+        oneOff = m.getHeldOneOffRegion(width, height)
+        m.setScaleForClampedSize(oneOff, askedForWidth, askedForHeight, width, height)
+        return oneOff
       end if
       if not onTopRight
         ' create region on top left
@@ -177,9 +196,26 @@ namespace BGE
       end if
 
       result = new ScratchRegion(region, bmp)
+      m.setScaleForClampedSize(result, askedForWidth, askedForHeight, width, height)
+      return result
+    end function
+
+    ' A region clamped to the scratch size gets the scale that fits what was asked for into it.
+    private sub setScaleForClampedSize(result as object, askedForWidth as float, askedForHeight as float, width as integer, height as integer)
+      ' result is a ScratchRegion, typed `as object` for the bsc self-reference bug
+      if invalid = result
+        return
+      end if
       if askedForWidth > m.scratchWidth or askedForHeight > m.scratchHeight
         minScale = BGE.Math.min(width / askedForWidth, height / askedForHeight)
         result.scale = BGE.Math.createScaleVector(minScale)
+      end if
+    end sub
+
+    private function getHeldOneOffRegion(width as float, height as float) as BGE.ScratchRegion
+      result = getNewMemoryScratchRegion(width, height)
+      if invalid <> result
+        m.oneOffsThisFrame.push(result.scratchBmp)
       end if
       return result
     end function
@@ -217,19 +253,23 @@ namespace BGE
     sub returnStagedRegions()
     end sub
 
-    ' Makes every bitmap returned this frame available again. Call once per frame, after
-    ' the screen has been swapped (Renderer.onSwapBuffers() does).
+    ' Makes every bitmap returned this frame available again, and frees this frame's
+    ' one-offs. Call once per frame, after the screen has been swapped (Renderer.onSwapBuffers() does).
     sub onFrameEnd()
       for each bmp in m.usedThisFrame
         m.pool.push(bmp)
       end for
       m.usedThisFrame = []
+      m.oneOffsThisFrame = []
+      m.poolAllocFailedThisFrame = false
     end sub
 
     sub clearPool()
       m.pool = []
       m.usedThisFrame = []
+      m.oneOffsThisFrame = []
       m.activePoolCount = 0
+      m.poolAllocFailedThisFrame = false
     end sub
 
     ' Whether regions come from pooled bitmaps (and so are limited to getMaxSize()).
@@ -244,6 +284,16 @@ namespace BGE
     ' How many returned bitmaps are waiting for onFrameEnd().
     function getUsedThisFrameCount() as integer
       return m.usedThisFrame.count()
+    end function
+
+    ' How many one-off bitmaps are held until onFrameEnd().
+    function getHeldOneOffCount() as integer
+      return m.oneOffsThisFrame.count()
+    end function
+
+    ' How many pooled bitmaps have been made (toward getMaxPoolCount()).
+    function getActivePoolCount() as integer
+      return m.activePoolCount
     end function
 
     ' The hard cap on how many ScratchBitmap instances this pool will ever create.
@@ -263,7 +313,7 @@ namespace BGE
       return invalid
     end if
     bmp = new ScratchBitmap("temp", width, height)
-    if invalid = bmp
+    if invalid = bmp.bitmap
       return invalid
     end if
     region = CreateObject("roRegion", bmp.bitmap, 0, 0, width, height)

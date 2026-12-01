@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Draws the keep's and chapel's wall dressing (32 px per metre, like the crypt's art).
+"""Draws the keep's, chapel's and shop's wall dressing (32 px per metre, like the crypt's art).
 
     python3 tools/interior-art.py src/sprites [preview.png]
 
 Writes keep_door.webp (an arched double door filling the keep's 4 x 5 m doorway, stone above),
 chapel_door.webp (a single door, 2 x 6 m), chapel_window.webp (a lancet of stained glass, drawn
-unlit), keep_banner.webp and keep_banner_blue.webp (hung banners), as lossless WebP. The stone
+unlit), keep_banner.webp and keep_banner_blue.webp (hung banners) and shop_door.webp (a single door,
+2 x 4 m), as lossless WebP. The stone
 round the doors is the crypt wall's (tools/crypt-art.py), so it matches the walls.
 With a second path, also writes a preview of all of them side by side.
 Needs ImageMagick (`magick`) to write the images.
@@ -204,6 +205,8 @@ def main():
         "chapel_window": window(rng),
         "keep_banner": banner(rng, (128, 22, 30)),
         "keep_banner_blue": banner(rng, (30, 44, 112)),
+        # last, so the rng draws the others as before
+        "shop_door": door(rng, 1, 4),
     }
     for name, img in images.items():
         img.write(os.path.join(out, name + ".webp"))

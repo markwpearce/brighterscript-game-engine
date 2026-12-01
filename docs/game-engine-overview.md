@@ -461,6 +461,9 @@ it next frame unless something moves the player back into it. A "grounded" flag 
 every frame and expect `onCollision` to set again will flicker. Keep applying gravity while
 grounded, or check for ground directly, as the platformer's `Player` does.
 
+For 3D games, `addSphereCollider3d()` and `addBoxCollider3d()` do the same job with true 3D overlap,
+and `game.raycast()` casts a ray through either kind. See [3D Colliders and Raycasts](/colliders-3d).
+
 ### Tags
 
 Every entity and collider has a `tagsList` (`BGE.TagList`) for marking what it is, so
@@ -816,8 +819,10 @@ the row keeps the current target. Both return the candidate itself; cast it back
 Headings follow the engine's convention, 0 facing -z, so a camera's heading goes straight in.
 Positions are on the ground (x and z) by default. For a 2D game such as a twin-stick or top-down
 shooter, pass `{plane: BGE.SeparationPlane.xy}`: heading 0 then faces -y and PI/2 faces +x.
-World +y is up, so heading 0 points down the screen. `BGE.Targeting.bearing()` and
-`distance()` measure the same way, e.g. to aim a turret.
+World +y is up, so heading 0 points down the screen and headings run counterclockwise on
+screen. `nextByBearing()`'s `side` is still the player's right (1) or left (-1), clockwise on
+screen: screen right when facing up the screen, screen left when facing down.
+`BGE.Targeting.bearing()` and `distance()` measure the same way, e.g. to aim a turret.
 `examples/thirdPerson`'s `CombatDirector` uses both for the knight's lock-on.
 
 ## The game loop
@@ -830,7 +835,12 @@ A few things fall out of this that matter in practice:
 
 - **Entity order**: the current `GameScene` is always processed first. In update and collisions
   the other entities (`sortedEntities`) then run newest first; in both draw passes they run in the
-  order they were added. Only the scene's `onPostUpdate()` runs after everything else.
+  order they were added (idle entities' drawables update after them, newest first). Only the
+  scene's `onPostUpdate()` runs after everything else.
+- **Idle entities skip the loop.** Scenery with no per-frame logic (trees, rocks, torches) can set
+  `idle = true`: it's kept in `Game.idleEntities`, gets no `onUpdate()`/input/draw callbacks, and
+  is only visited in collisions if it has colliders. Call `markMoved()` after moving one. See
+  [Idle entities](/engine-internals#idle-entities).
 - **Callbacks can invalidate their own entity.** A callback might call `invalidate()` on itself
   (or `game.destroyEntity()` on another), or trigger a scene change. That's why the engine re-checks `isValidEntity()` before every single
   callback - if you write code that processes many entities in a loop (rare for game code, common
@@ -962,6 +972,8 @@ occlusion and impostor counts to the line.
   explaining the collider-offset and velocity choices made for each entity.
 - Loading lots of assets, or building a big level? See [Loading Assets](/loading-assets) for
   `onLoad()`, loading screens and background loading, and `examples/loading` for a runnable demo.
+- Making a 3D level? See [Occlusion Culling](/occlusion) for marking big solid objects so the
+  renderer skips what's hidden behind them.
 - Building a level out of tiles? See [Tile Maps](/tile-maps) for baking the ground, tile
   collision for side-scrolling and top-down games, and auto-tiling.
 - See [Engine Internals](/engine-internals) for how the renderer, camera, and collision

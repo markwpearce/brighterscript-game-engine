@@ -1,4 +1,5 @@
 import "../World.bs"
+import "../GameAudio.bs"
 import "../Night.bs"
 import "../Entities/Enemy.bs"
 import "../Entities/EnemyTypes.bs"
@@ -36,7 +37,7 @@ class GraveyardScene extends ThirdPersonScene
   ' Skeletons wake when the knight is this close
   wakeDistance as float = World.metres(10)
 
-  private layout as GraveyardLayout
+  protected layout as GraveyardLayout
   private skeletonType as EnemyType = EnemyTypes.skeleton()
   private skeletonSpots as BGE.CharGridCell[] = []
   ' The way in from the town (`@`)
@@ -54,6 +55,7 @@ class GraveyardScene extends ThirdPersonScene
   ' Bitmaps only this scene uses, freed when it ends
   private bitmapPaths as roAssociativeArray = {
     graveSlab: "pkg:/models/props/grave_slab.png",
+    propStone: "pkg:/sprites/prop_stone.webp",
     graveCross: "pkg:/models/props/grave_cross.png",
     graveBroken: "pkg:/models/props/grave_broken.png",
     ' white, clear at the top and bottom: the fog backdrop's soft edges
@@ -63,19 +65,26 @@ class GraveyardScene extends ThirdPersonScene
     chapel: "pkg:/models/chapel/chapel.obj",
     mausoleum: "pkg:/models/props/crypt.obj",
     hut: "pkg:/models/props/hut.obj",
-    well: "pkg:/models/props/well.obj"
+    well: "pkg:/models/props/well.obj",
+    bonfire: "pkg:/models/props/bonfire.obj"
   }
   private graveBitmaps as string[] = ["graveSlab", "graveCross", "graveBroken"]
 
   sub new(game as BGE.Game)
     super(game)
     m.name = "GraveyardScene"
+    m.musicTrack = MusicTrack.foreboding
     m.qualityOptions = {targetFps: 20}
   end sub
 
   override sub onLoad(loader as BGE.AssetLoader, args as roAssociativeArray)
     m.loadSceneAtlas(loader, "knight", true)
     m.loadSceneAtlas(loader, m.skeletonType.atlas)
+    m.loadWorld(loader)
+  end sub
+
+  ' The graveyard's bitmaps and models, without the characters (the title screen's backdrop)
+  protected sub loadWorld(loader as BGE.AssetLoader)
     m.loadSceneBitmaps(loader, m.sharedBitmapPaths, true)
     m.loadSceneBitmaps(loader, m.bitmapPaths)
     m.loadSceneBitmaps(loader, Dressing.treeBitmapPaths())
@@ -84,6 +93,55 @@ class GraveyardScene extends ThirdPersonScene
 
   override sub onCreate(args as roAssociativeArray)
     m.readCommonArgs(args)
+    solids = m.buildWorld()
+    m.addBonfires(m.layout, solids)
+
+    ' Where he arrives, by the scene he came from (args.from)
+    spawns = new BGE.SpawnPoints("from")
+    ' Through the gap in the fence from the town, or a fresh start: by the gate, facing in
+    spawns.add("town", m.layout.cellCenter(m.gateCell.col, m.gateCell.row))
+    if invalid <> m.chapelDoor
+      ' Out of the chapel: a few metres from its door, facing away from it
+      spawns.add("chapel", BGE.Math.VectorOps.add(m.chapelDoor, BGE.Math.VectorOps.create(0, 0, World.metres(2.5))), BGE.Math.PI)
+    end if
+    ' Up from the crypt: a few metres out from the mausoleum's door, facing away from it, so the
+    ' camera behind him isn't inside the mausoleum
+    doorstep = m.layout.groups.D as BGE.CharGridGroup
+    spawns.add("crypt", m.layout.cellCenter(doorstep.col + (doorstep.cols - 1) / 2, doorstep.row + doorstep.rows + 2), BGE.Math.PI)
+    spawn = spawns.resolve(args, "town")
+    spot = spawn.position
+    heading = spawn.heading
+    wake = m.bonfireWake(args)
+    if invalid <> wake
+      spot = BGE.Math.VectorOps.create(wake.x, 0, wake.z)
+      heading = wake.heading
+    end if
+    at = m.parseAt()
+    if invalid <> at
+      ' Measuring: starts in another cell
+      spot = m.layout.cellCenter(at.col, at.row)
+      heading = at.heading
+    end if
+    m.addKnight(spot.x, spot.z, heading)
+    ' Down into the crypt, back through the fence to the town, and walking up to the chapel's door
+    m.exits.add(World.groupArea(m.layout, doorstep), "CryptScene", {from: "graveyard"})
+    m.exits.add(World.groupArea(m.layout, m.layout.groups.E as BGE.CharGridGroup), "TownScene", {from: "graveyard"})
+    if invalid <> m.chapelDoor
+      m.exits.add(new BGE.CircleExitArea(m.chapelDoor, World.metres(1.2)), "InteriorScene", {place: "chapel"})
+    end if
+    ' Short like the town's, its end hidden by the same fog: the chapel and trees cost a lot to
+    ' redraw while the camera moves
+    m.setUpCamera(m.drawDistance(32), 0.5, 0)
+    m.useTownFog(args)
+    m.useSolids(solids)
+    ' Measuring: `enemies=0` leaves the skeletons out
+    m.showSkeletons = args.enemies <> "0"
+    m.addSkeletons()
+  end sub
+
+  ' The graveyard without anyone in it: ground, sky, lights, fences, buildings, graves, trees and
+  ' torches. Returns the solids bodies keep out of.
+  protected function buildWorld() as BGE.SolidWorld
     m.skeletonSpots = []
     ' The sky texture's zenith, for anything past its top
     m.game.setBackgroundColor(&h080E28FF)
@@ -108,44 +166,8 @@ class GraveyardScene extends ThirdPersonScene
     for each cell in m.layout.cells
       m.addCellContents(cell, solids)
     end for
-
-    ' Where he arrives, by the scene he came from (args.from)
-    spawns = new BGE.SpawnPoints("from")
-    ' Through the gap in the fence from the town, or a fresh start: by the gate, facing in
-    spawns.add("town", m.layout.cellCenter(m.gateCell.col, m.gateCell.row))
-    if invalid <> m.chapelDoor
-      ' Out of the chapel: a few metres from its door, facing away from it
-      spawns.add("chapel", BGE.Math.VectorOps.add(m.chapelDoor, BGE.Math.VectorOps.create(0, 0, World.metres(2.5))), BGE.Math.PI)
-    end if
-    ' Up from the crypt: a few metres out from the mausoleum's door, facing away from it, so the
-    ' camera behind him isn't inside the mausoleum
-    doorstep = m.layout.groups.D as BGE.CharGridGroup
-    spawns.add("crypt", m.layout.cellCenter(doorstep.col + (doorstep.cols - 1) / 2, doorstep.row + doorstep.rows + 2), BGE.Math.PI)
-    spawn = spawns.resolve(args, "town")
-    spot = spawn.position
-    heading = spawn.heading
-    at = m.parseAt()
-    if invalid <> at
-      ' Measuring: starts in another cell
-      spot = m.layout.cellCenter(at.col, at.row)
-      heading = at.heading
-    end if
-    m.addKnight(spot.x, spot.z, heading)
-    ' Down into the crypt, back through the fence to the town, and walking up to the chapel's door
-    m.exits.add(World.groupArea(m.layout, doorstep), "CryptScene", {from: "graveyard"})
-    m.exits.add(World.groupArea(m.layout, m.layout.groups.E as BGE.CharGridGroup), "TownScene", {from: "graveyard"})
-    if invalid <> m.chapelDoor
-      m.exits.add(new BGE.CircleExitArea(m.chapelDoor, World.metres(1.2)), "InteriorScene", {place: "chapel"})
-    end if
-    ' Short like the town's, its end hidden by the same fog: the chapel and trees cost a lot to
-    ' redraw while the camera moves
-    m.setUpCamera(m.drawDistance(32), 0.5, 0)
-    m.useTownFog(args)
-    m.useSolids(solids)
-    ' Measuring: `enemies=0` leaves the skeletons out
-    m.showSkeletons = args.enemies <> "0"
-    m.addSkeletons()
-  end sub
+    return solids
+  end function
 
   ' One wall per straight run of fence, a thin solid along it, and a stone post either side of the
   ' gate
@@ -163,7 +185,7 @@ class GraveyardScene extends ThirdPersonScene
       post = new Pillar(m.game)
       width = World.metres(0.5)
       ' Static rectangles, like the lantern posts: too small to need blocking the camera
-      m.game.addEntity(post, {x: spot.x, z: spot.z, width: width, height: World.metres(1.6), style: "rect", blocksCamera: false})
+      m.game.addEntity(post, {x: spot.x, z: spot.z, width: width, height: World.metres(1.6), style: "rect", blocksCamera: false, texture: "propStone"})
       solids.addSolid(spot.x - width / 2, spot.z - width / 2, width, width)
     end for
   end sub
@@ -247,27 +269,35 @@ class GraveyardScene extends ThirdPersonScene
     end if
   end sub
 
-  ' A skeleton on each `S`, facing the gate, asleep until the knight comes near; every other one
-  ' lies as a heap of bones until then
+  ' A skeleton on each `S` not slain since the last rest, facing the gate, asleep until the
+  ' knight comes near; every other one lies as a heap of bones until then
   private sub addSkeletons()
     if not m.showSkeletons
       return
     end if
     for i = 0 to m.skeletonSpots.Count() - 1
       cell = m.skeletonSpots[i]
-      spot = m.layout.cellCenter(cell.col, cell.row)
-      skeleton = new Enemy(m.game)
-      m.game.addEntity(skeleton, {
-        type: m.skeletonType,
-        director: m.director,
-        x: spot.x,
-        z: spot.z,
-        heading: BGE.Math.PI,
-        wakeDistance: m.wakeDistance,
-        rise: i mod 2 = 0
-      })
-      m.trackBody(skeleton)
+      if not m.isSlain(cell)
+        m.addSkeleton(cell, i mod 2 = 0)
+      end if
     end for
+  end sub
+
+  ' A skeleton asleep on `cell` (lying as a heap of bones with `rise`)
+  private sub addSkeleton(cell as BGE.CharGridCell, rise as boolean)
+    spot = m.layout.cellCenter(cell.col, cell.row)
+    skeleton = new Enemy(m.game)
+    m.game.addEntity(skeleton, {
+      type: m.skeletonType,
+      spawnId: m.spawnId(cell),
+      director: m.director,
+      x: spot.x,
+      z: spot.z,
+      heading: BGE.Math.PI,
+      wakeDistance: m.wakeDistance,
+      rise: rise
+    })
+    m.trackBody(skeleton)
   end sub
 
   ' Start over: every skeleton back on its feet and asleep

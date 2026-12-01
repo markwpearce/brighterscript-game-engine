@@ -99,16 +99,23 @@ Panels take their colors from the theme (`game.defaultTheme`, or a container's `
 ## Pause menus and modals
 
 `game.pushModal()` opens a modal: the game pauses while any modal is open, and nested ones
-just count up. `game.popModal()` closes one and ignores the buttons held right then until
-they're released, so the OK that picked "Resume" doesn't also jump (or close the modal
-underneath); when the last closes the game resumes, unless it was already paused before the
-first opened. A `Pause()` or `Resume()` while a modal
-is open takes over, and closing the modal leaves it alone. Changing scene resumes the game
+just count up. Entities still update for the rest of the frame the pause began in, so the
+press that opened it is kept from gameplay: pauseable entities get no more `onInput()` that
+frame, and bound actions pressed that frame read as not pressed until released. Without that
+the OK that opened a conversation from a scene's update would also swing the player's sword.
+UI widgets and non-pauseable entities (the modal itself) still get that frame's input, and
+nothing is held back after it, so a modal that closes on release sees the release. `game.popModal()`
+closes one and ignores the buttons held right then until they're released, so the OK that
+picked "Resume" doesn't also jump (or close the modal underneath); when the last closes the
+game resumes, unless it was already paused before the first opened. A `Pause()` or `Resume()`
+while a modal is open takes over, and closing the modal leaves it alone. Changing scene resumes the game
 and forgets open modals, unless `game.keepPauseOnSceneChange` is set - and even then a pause
 that only came from modals ends. `game.isModalOpen()` says whether any modal is open, and
 `game.getModalDepth()` how many.
 
 `BGE.PauseMenu` is a ready-made pause entity built on those:
+
+![The BGE.PauseMenu in examples/breakout, with the default Resume and Quit buttons (the snippet below picks its own): a "Paused" panel over the game](images/ui-menus-pause-menu.jpg)
 
 ```brighterscript
 pause = new BGE.PauseMenu(m.game, {buttons: ["resume", "restart", "title"], titleScene: "TitleScene"})
@@ -130,3 +137,8 @@ just draws the title instead of a panel. Subclass it to change the look (`create
 leaves or resets the scene the widget is removed after `onDestroy()`, and its buttons stop
 taking focus. A `MenuList` opened with no parent is added this way. Add a widget to
 `game.gameUi` directly to keep it across scenes, e.g. a HUD owned by a persistent entity.
+
+## Form widgets
+
+Checkboxes, sliders, selects, text input and the on-screen keyboard are covered in
+[Form Widgets](/form-widgets), with a settings screen built from them.

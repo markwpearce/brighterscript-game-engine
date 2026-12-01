@@ -21,6 +21,15 @@
 #   rig (optional): the armature an animation's action is assigned to (default: every animated one)
 #   turn (optional): degrees to start the turntable at, so the character faces the camera at direction 0
 #   turntable (optional): objects to stand on the turntable that aren't parented to it
+#   gear (optional): layer name -> object (a weapon or shield, usually from parts). The main sheet
+#     is then the character without any of them, and each gets its own sheet beside it
+#     (knight_longsword.webp ...) with the same frames, cell and anchor: the object alone, cut
+#     where the body hides it (a Cycles holdout), so it's drawn over the body in the same place
+#     in any direction or frame. Each gear frame's `layerOrder` (0 the farthest from the camera)
+#     ranks it among all the gear by depth in that frame, so layers over each other draw nearest
+#     last (BGE.SpriteLayer). No ground shadow for the gear.
+#   gearQuality (optional): (WebP quality, alpha quality) for the gear's sheets, if not the
+#     sheets' (65, 50): gear is small on screen
 # An object with a material named "ShadowCatcher" catches the ground shadow.
 # See examples/thirdPerson/tools/characters.py.
 #
@@ -41,6 +50,8 @@ import json
 import math
 import os
 import runpy
+import shutil
+import subprocess
 import sys
 
 import bpy
@@ -195,11 +206,55 @@ def setup_scene(args, character):
     return sc, cam
 
 
-def render_frames(sc, cam, args, character, frame_dir, platform):
+# Shows only `layer`'s gear object (None: the body, without any), holding the body out of it
+def choose_layer(character, layer):
+    gear = character.get("gear", {})
+    objects = set(gear.values())
+    for obj in bpy.data.objects:
+        if obj.name in objects:
+            obj.hide_render = layer is None or gear[layer] != obj.name
+        elif obj.type == "MESH" and obj.is_shadow_catcher:
+            obj.hide_render = layer is not None
+        elif obj.type == "MESH":
+            obj.is_holdout = layer is not None
+
+
+def frames_to_render(args, character):
     # (action or None, frame) for each frame
     frames = [(anim[2] if len(anim) > 2 else None, f) for anim in character["animations"] for f in anim[1]]
-    if args.test:
-        frames = frames[:1]
+    return frames[:1] if args.test else frames
+
+
+# For each gear layer, its rank by distance from the camera among all the gear (0 the farthest)
+# in every cell, in cell order: the centre of each object's bounding box
+def gear_orders(sc, cam, args, character, platform):
+    gear = character.get("gear", {})
+    orders = {layer: [] for layer in gear}
+    if not gear:
+        return orders
+    turn = character.get("turn", 0)
+    rendered = args.directions // 2 + 1 if args.mirror else args.directions
+    for d in range(rendered):
+        platform.rotation_euler = (0, 0, math.radians(turn + d * 360.0 / args.directions))
+        for action, f in frames_to_render(args, character):
+            if action:
+                set_action(character, action)
+            sc.frame_set(int(f), subframe=f - int(f))
+            to_camera = cam.matrix_world.inverted()
+            distance = {}
+            for layer, name in gear.items():
+                obj = bpy.data.objects[name]
+                centre = sum((obj.matrix_world @ Vector(c) for c in obj.bound_box), Vector()) / 8
+                distance[layer] = -(to_camera @ centre).z
+            for rank, layer in enumerate(sorted(gear, key=lambda k: -distance[k])):
+                orders[layer].append(rank)
+    platform.rotation_euler = (0, 0, math.radians(turn))
+    sc.frame_set(1)
+    return orders
+
+
+def render_frames(sc, cam, args, character, frame_dir, platform):
+    frames = frames_to_render(args, character)
     turn = character.get("turn", 0)
     paths = []
     rendered = args.directions // 2 + 1 if args.mirror else args.directions
@@ -235,14 +290,26 @@ def load_rgba(path):
     return np.flipud(px.reshape(h, w, 4))
 
 
-# Sheets are lossy WebP (alpha stays lossless) to keep the channel under Roku's 4 MB limit
-def save_webp(pixels, path):
+# Sheets are lossy WebP, alpha too when cwebp is installed: the soft ground shadows make lossless
+# alpha half of each sheet, and the BrightScript Simulator won't load a zip over ~7.1 MB. q65
+# (alpha 50) looks the same as q80 at the size characters are drawn, and is ~15% smaller.
+def save_webp(pixels, path, quality=(65, 50)):
     h, w = pixels.shape[:2]
     img = bpy.data.images.new("sheet", w, h, alpha=True)
     img.pixels.foreach_set(np.flipud(pixels).ravel())
-    img.filepath_raw = path
-    img.file_format = "WEBP"
-    img.save(quality=90)
+    cwebp = shutil.which("cwebp")
+    if cwebp:
+        png = path + ".png"
+        img.filepath_raw = png
+        img.file_format = "PNG"
+        img.save()
+        subprocess.run([cwebp, "-quiet", "-q", str(quality[0]), "-alpha_q", str(quality[1]), "-alpha_filter", "best", "-m", "6",
+                        "-exact", png, "-o", path], check=True)
+        os.remove(png)
+    else:
+        img.filepath_raw = path
+        img.file_format = "WEBP"
+        img.save(quality=90)
     bpy.data.images.remove(img)
 
 
@@ -253,21 +320,34 @@ def opaque_box(alpha):
     return ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
 
 
-def pack(paths, feet, out, columns, animations, packed, sheet_size):
+def load_cells(paths):
     cells = [load_rgba(p) for row in paths for p in row]
     # Drop the faint edge of the ground shadow, which otherwise pads every cell to the full render
     for cell in cells:
         cell[cell[:, :, 3] < 0.1] = 0
-    per_direction = len(paths[0])
-    alpha = np.max(np.stack([c[:, :, 3] for c in cells]), axis=0)
-    y0, y1, x0, x1 = opaque_box(alpha)
+    return cells
+
+
+# Each layer is (out, paths, extras, quality): extras are more fields for each cell's frame
+# (packed only). All are cropped to one box, so their frames line up.
+def pack_layers(layers, feet, columns, animations, packed, sheet_size):
+    cells_by_layer = [load_cells(layer[1]) for layer in layers]
+    alpha = np.max(np.stack([c[:, :, 3] for cells in cells_by_layer for c in cells]), axis=0)
+    box = opaque_box(alpha)
+    for (out, paths, extras, quality), cells in zip(layers, cells_by_layer):
+        pack(cells, len(paths), len(paths[0]), box, feet, out, columns, animations, packed, sheet_size, extras, quality)
+
+
+def pack(cells, directions, per_direction, box, feet, out, columns, animations, packed, sheet_size, extras=None,
+         quality=(65, 50)):
+    y0, y1, x0, x1 = box
     cw, ch = x1 - x0, y1 - y0
     cells = [cell[y0:y1, x0:x1] for cell in cells]
     fx, fy = feet[0] - x0, feet[1] - y0
     if packed:
-        texture = pack_trimmed(cells, cw, ch, out, sheet_size)
+        texture = pack_trimmed(cells, cw, ch, out, sheet_size, extras, quality)
         print("PACKED %s cell %dx%d, %d directions x %d frames, anchor (%.3f, %.3f), %.1f MB texture" % (
-            out, cw, ch, len(paths), per_direction, fx / cw, fy / ch, texture / 1048576))
+            out, cw, ch, directions, per_direction, fx / cw, fy / ch, texture / 1048576))
     else:
         cols = columns or per_direction
         rows = (len(cells) + cols - 1) // cols
@@ -275,9 +355,9 @@ def pack(paths, feet, out, columns, animations, packed, sheet_size):
         for i, cell in enumerate(cells):
             r, c = divmod(i, cols)
             sheet[r * ch:(r + 1) * ch, c * cw:(c + 1) * cw] = cell
-        save_webp(sheet, out)
+        save_webp(sheet, out, quality)
         print("SHEET %s %dx%d cell %dx%d, %d directions x %d frames, %d columns, anchor (%.3f, %.3f), %.1f MB texture" % (
-            out, cols * cw, rows * ch, cw, ch, len(paths), per_direction, cols, fx / cw, fy / ch, cols * cw * rows * ch * 4 / 1048576))
+            out, cols * cw, rows * ch, cw, ch, directions, per_direction, cols, fx / cw, fy / ch, cols * cw * rows * ch * 4 / 1048576))
     offset = 0
     for name, fs, *_ in animations:
         print("ANIM %s frames %d-%d" % (name, offset, offset + len(fs) - 1))
@@ -285,9 +365,14 @@ def pack(paths, feet, out, columns, animations, packed, sheet_size):
 
 
 # Trims each cell to its opaque pixels and shelf-packs them, tallest first, into as many
-# sheet_size sheets as it takes. Writes the sheets and a .json frame list next to `out`, in
-# frame order. Returns the total texture bytes.
-def pack_trimmed(cells, cw, ch, out, sheet_size):
+# sheet_size sheets as it takes, GAP px apart. Writes the sheets and a .json frame list next to
+# `out`, in frame order. Returns the total texture bytes.
+# The gap keeps neighbours out of a frame when the engine loads the sheets shrunk: each frame's
+# rect grows to whole pixels and the resize blends across it, up to 1 / scale px each.
+GAP = 2
+
+
+def pack_trimmed(cells, cw, ch, out, sheet_size, extras=None, quality=(65, 50)):
     trimmed = []
     for cell in cells:
         ty0, ty1, tx0, tx1 = opaque_box(cell[:, :, 3])
@@ -298,13 +383,13 @@ def pack_trimmed(cells, cw, ch, out, sheet_size):
     for i in sorted(range(len(trimmed)), key=lambda k: -trimmed[k][0].shape[0]):
         h, w = trimmed[i][0].shape[:2]
         if x + w > sheet_size:
-            x, y, shelf = 0, y + shelf, 0
+            x, y, shelf = 0, y + shelf + GAP, 0
         if y + h > sheet_size:
             sheet, x, y, shelf = sheet + 1, 0, 0, 0
             sizes.append([0, 0])
         placed[i] = (sheet, x, y)
         sizes[sheet] = [max(sizes[sheet][0], x + w), max(sizes[sheet][1], y + h)]
-        x, shelf = x + w, max(shelf, h)
+        x, shelf = x + w + GAP, max(shelf, h)
     base, _ = os.path.splitext(out)
     sheets = [np.zeros((h, w, 4), dtype=np.float32) for w, h in sizes]
     frames = []
@@ -312,15 +397,19 @@ def pack_trimmed(cells, cw, ch, out, sheet_size):
         s, px, py = placed[i]
         h, w = pixels.shape[:2]
         sheets[s][py:py + h, px:px + w] = pixels
-        frames.append({"sheet": s, "x": px, "y": py, "width": w, "height": h,
-                       "offsetX": ox, "offsetY": oy, "sourceWidth": int(cw), "sourceHeight": int(ch)})
+        frame = {"sheet": s, "x": px, "y": py, "width": w, "height": h,
+                 "offsetX": ox, "offsetY": oy, "sourceWidth": int(cw), "sourceHeight": int(ch)}
+        if extras:
+            frame.update(extras[i])
+        frames.append(frame)
     names = []
     for s, pixels in enumerate(sheets):
         path = out if s == 0 else "%s_%d.webp" % (base, s)
-        save_webp(pixels, path)
+        save_webp(pixels, path, quality)
         names.append(os.path.basename(path))
     with open(base + ".json", "w") as f:
-        json.dump({"sheets": names, "frames": frames}, f, separators=(",", ":"))
+        # sheetSizes lets the engine load the sheets at a reduced size (SpriteAtlasLoadOptions.scale)
+        json.dump({"sheets": names, "sheetSizes": [[int(w), int(h)] for w, h in sizes], "frames": frames}, f, separators=(",", ":"))
     return sum(w * h * 4 for w, h in sizes)
 
 
@@ -339,10 +428,21 @@ def main():
     recolour(character)
     sc, cam = setup_scene(args, character)
     out = os.path.abspath(args.out)
-    frame_dir = os.path.join(os.path.dirname(out), "%s_%d_frames" % (args.character, args.height))
-    os.makedirs(frame_dir, exist_ok=True)
-    paths, feet = render_frames(sc, cam, args, character, frame_dir, platform)
-    pack(paths, feet, out, args.columns, character["animations"], args.packed, args.sheet_size)
+    base, ext = os.path.splitext(out)
+    orders = gear_orders(sc, cam, args, character, platform)
+    layers = []
+    for layer in [None] + list(character.get("gear", {})):
+        choose_layer(character, layer)
+        name = args.character if layer is None else "%s_%s" % (args.character, layer)
+        frame_dir = os.path.join(os.path.dirname(out), "%s_%d_frames" % (name, args.height))
+        os.makedirs(frame_dir, exist_ok=True)
+        paths, feet = render_frames(sc, cam, args, character, frame_dir, platform)
+        if layer is None:
+            layers.append((out, paths, None, (65, 50)))
+        else:
+            extras = [{"layerOrder": rank} for rank in orders[layer]]
+            layers.append(("%s_%s%s" % (base, layer, ext), paths, extras, tuple(character.get("gearQuality", (65, 50)))))
+    pack_layers(layers, feet, args.columns, character["animations"], args.packed, args.sheet_size)
 
 
 if __name__ == "__main__":

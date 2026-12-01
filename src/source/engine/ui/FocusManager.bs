@@ -1,4 +1,5 @@
 import "UiWidget.bs"
+import "UiContainer.bs"
 import "Style.bs"
 import "Theme.bs"
 import "../Game.bs"
@@ -50,7 +51,8 @@ namespace BGE.UI
     ' Every focusable widget registered across every focusEnabled container
     ' (gameUi and any of its focusEnabled descendants) - flat, in register()
     ' order. In list mode this order IS the navigation order; in pointer mode
-    ' it's used only to seed initial focus and as the hit-test target.
+    ' it's used only to seed initial focus and as the hit-test target
+    ' (last registered wins where widgets overlap).
     protected focusOrder as UiWidget[] = []
 
     ' list mode only: index of currentlyFocused within focusOrder, or -1
@@ -131,14 +133,34 @@ namespace BGE.UI
     ' @param {UiWidget} widget
     ' @param {UiWidget} before
     sub registerBefore(widget as UiWidget, before as UiWidget)
-      index = -1
+      m.insertAt(widget, m.registeredIndexOf(before))
+    end sub
+
+    ' Registers a focusable widget just after `after` in the focus order, or at the end if
+    ' `after` isn't registered.
+    '
+    ' @param {UiWidget} widget
+    ' @param {UiWidget} after
+    sub registerAfter(widget as UiWidget, after as UiWidget)
+      index = m.registeredIndexOf(after)
+      if index >= 0
+        index++
+      end if
+      m.insertAt(widget, index)
+    end sub
+
+    private function registeredIndexOf(widget as UiWidget) as integer
       for i = 0 to m.focusOrder.count() - 1
-        if m.focusOrder[i].id = before.id
-          index = i
-          exit for
+        if m.focusOrder[i].id = widget.id
+          return i
         end if
       end for
-      if index < 0
+      return -1
+    end function
+
+    ' Inserts widget at index in focusOrder, or at the end if index is out of range.
+    private sub insertAt(widget as UiWidget, index as integer)
+      if index < 0 or index >= m.focusOrder.count()
         m.focusOrder.push(widget)
         return
       end if
@@ -176,9 +198,11 @@ namespace BGE.UI
     ' @return {void}
     sub unregister(widget as UiWidget)
       wasFocused = m.currentlyFocused <> invalid and m.currentlyFocused.id = widget.id
+      removed = false
       for i = m.focusOrder.count() - 1 to 0 step -1
         if m.focusOrder[i].id = widget.id
           m.focusOrder.delete(i)
+          removed = true
           ' list mode: currentlyFocusedIndex is a plain index into focusOrder,
           ' so removing anything before it shifts every later index down by
           ' one - without this, navigation desyncs from the visible list
@@ -188,6 +212,11 @@ namespace BGE.UI
           end if
         end if
       end for
+      ' Not one of ours (UiContainer unregisters every child it removes): the reset
+      ' below would otherwise re-seed a pointer cursor resting on empty space.
+      if not removed and not wasFocused
+        return
+      end if
       ' Reset whenever removal leaves nothing focused - either this removal
       ' just blurred the focused widget (wasFocused), or nothing was focused
       ' to begin with (e.g. a pointer-mode container cleared while its cursor
@@ -200,6 +229,19 @@ namespace BGE.UI
         m.currentlyFocused = invalid
         m.currentlyFocusedIndex = -1
         m.hasSeededFocus = false
+      end if
+      ' Nothing else would clear these once currentlyFocused is gone (#767).
+      ' Called after the state above is settled, so a handler that moves
+      ' focus isn't undone (or blurred again by focusTo()).
+      ' (pointer mode hovers currentlyFocused, and focusTo() can leave an
+      ' earlier widget hovered.)
+      if widget.hovered
+        widget.hovered = false
+        widget.onMouseOut()
+      end if
+      if wasFocused
+        widget.focused = false
+        widget.onBlur()
       end if
     end sub
 
@@ -473,14 +515,15 @@ namespace BGE.UI
       end if
     end sub
 
-    ' Focuses a specific registered widget directly (list mode) - e.g. a
+    ' Focuses a specific registered widget directly - e.g. a
     ' freshly-shown panel wanting a particular button focused by default,
     ' rather than whatever seedList()/navigateList() would otherwise leave
     ' focused (seedList() only ever seeds once per FocusManager, not once per
     ' panel, so a panel rebuilt and reshown later - see BGE.UI.MessagePanel's
     ' own doc comment on why it rebuilds fresh each time - doesn't get this
-    ' for free). A no-op if `widget` isn't currently registered (e.g. its
-    ' container was hidden/torn down already).
+    ' for free). In pointer mode the cursor and hover move onto it too. A no-op
+    ' if `widget` isn't currently registered (e.g. its container was hidden/torn
+    ' down already).
     '
     ' @param {BGE.UI.UiWidget} widget
     ' @return {void}
@@ -494,7 +537,11 @@ namespace BGE.UI
           m.analogListSuppressed = true
           ' Explicit focus counts as seeded, or the next update() would re-seed focusOrder[0] over it.
           m.hasSeededFocus = true
-          m.focusTo(i)
+          if m.navigationMode = BGE.UI.FocusNavigationMode.pointer
+            m.pointTo(i)
+          else
+            m.focusTo(i)
+          end if
           return
         end if
       end for
@@ -514,6 +561,26 @@ namespace BGE.UI
       m.currentlyFocusedIndex = index
       m.currentlyFocused.focused = true
       m.currentlyFocused.onFocus()
+    end sub
+
+    ' pointer mode: focusTo() that also moves hover and the cursor onto the widget, so the next
+    ' hit-test (updateHoverAndFocus()) keeps it rather than blurring it or jumping back.
+    '
+    ' @param {integer} index
+    ' @return {void}
+    private sub pointTo(index as integer)
+      widget = m.focusOrder[index]
+      ' focused in list mode, or by focusTo(), it may never have been hovered
+      if m.currentlyFocused <> invalid and m.currentlyFocused.id <> widget.id and m.currentlyFocused.hovered
+        m.currentlyFocused.hovered = false
+        m.currentlyFocused.onMouseOut()
+      end if
+      m.moveCursorOnto(widget)
+      if not widget.hovered
+        widget.hovered = true
+        widget.onMouseOver()
+      end if
+      m.focusTo(index)
     end sub
 
     ' pointer mode: seeds m.cursorPosition on the very first call, then
@@ -547,13 +614,23 @@ namespace BGE.UI
         ' frame), so seeding doesn't read a stale/default position. A single-
         ' level reposition against just seed.parentContainer isn't enough if
         ' that parent is itself nested and hasn't been positioned yet.
-        m.repositionAncestorChain(seed)
-        m.cursorPosition = BGE.Math.VectorOps.create(seed.position.x + seed.width / 2, seed.position.y + seed.height / 2, 0)
+        m.moveCursorOnto(seed)
         m.hasSeededFocus = true
         return true
       end if
       return false
     end function
+
+    ' pointer mode: puts the cursor on widget's centre, kept on the canvas. Repositions the
+    ' ancestor chain first: this can run before any draw() has positioned it.
+    '
+    ' @param {UiWidget} widget
+    ' @return {void}
+    private sub moveCursorOnto(widget as UiWidget)
+      m.repositionAncestorChain(widget)
+      m.cursorPosition = BGE.Math.VectorOps.create(widget.position.x + widget.width / 2, widget.position.y + widget.height / 2, 0)
+      m.clampCursorToCanvas()
+    end sub
 
     ' Repositions widget and every UiContainer ancestor above it, root-first,
     ' via repositionBasedOnParent() - the same computation draw() normally
@@ -660,10 +737,16 @@ namespace BGE.UI
     '
     private sub updateHoverAndFocus()
       hit = invalid as BGE.UI.UiWidget
-      for each widget in m.focusOrder
-        if widget.containsPoint(m.cursorPosition)
-          hit = widget
-          exit for
+      ' The top-most drawn widget under the cursor wins (#787, #802). Scanning last
+      ' registered first means widgets in unrelated trees fall back to registration order.
+      for i = m.focusOrder.count() - 1 to 0 step -1
+        candidate = m.focusOrder[i]
+        if candidate.containsPoint(m.cursorPosition) and m.isDrawn(candidate)
+          if invalid = hit
+            hit = candidate
+          else if m.drawsAbove(candidate, hit)
+            hit = candidate
+          end if
         end if
       end for
 
@@ -683,6 +766,70 @@ namespace BGE.UI
         m.currentlyFocused = hit
       end if
     end sub
+
+    ' Whether a is drawn over b, from where their branches split in the widget tree:
+    ' UiContainer.drawChildren() draws siblings by zIndex, then in the order added, and a
+    ' container's children over the container. False when they share no container.
+    private function drawsAbove(a as UiWidget, b as UiWidget) as boolean
+      aChain = m.rootFirstAncestry(a)
+      bChain = m.rootFirstAncestry(b)
+      if aChain[0].id <> bChain[0].id
+        return false
+      end if
+      depth = 1
+      while depth < aChain.count() and depth < bChain.count()
+        if aChain[depth].id <> bChain[depth].id
+          exit while
+        end if
+        depth++
+      end while
+      if depth >= bChain.count()
+        ' b is a itself or one of a's containers
+        return depth < aChain.count()
+      end if
+      if depth >= aChain.count()
+        return false
+      end if
+      aBranch = aChain[depth]
+      bBranch = bChain[depth]
+      if aBranch.zIndex <> bBranch.zIndex
+        return aBranch.zIndex > bBranch.zIndex
+      end if
+      container = aChain[depth - 1] as UiContainer
+      for i = 0 to container.childCount() - 1
+        childId = container.getChild(i).id
+        if childId = aBranch.id
+          return false
+        else if childId = bBranch.id
+          return true
+        end if
+      end for
+      return false
+    end function
+
+    ' widget's containers from the root down, then widget.
+    private function rootFirstAncestry(widget as UiWidget) as UiWidget[]
+      chain = [] as UiWidget[]
+      current = widget
+      while current <> invalid
+        chain.Unshift(current)
+        current = current.parentContainer
+      end while
+      return chain
+    end function
+
+    ' False when widget or a container above it is disabled, so drawChildren() skips it:
+    ' a hidden panel registered later mustn't take the cursor from a visible widget.
+    private function isDrawn(widget as UiWidget) as boolean
+      current = widget
+      while current <> invalid
+        if not current.enabled
+          return false
+        end if
+        current = current.parentContainer
+      end while
+      return true
+    end function
 
     ' Draws the focused widget's overlay (in that widget's own theme), then the
     ' single global cursor indicator. The cursor is pointer mode only - list

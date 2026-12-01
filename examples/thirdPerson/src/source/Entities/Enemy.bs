@@ -1,6 +1,8 @@
 import "../World.bs"
 import "../CombatDirector.bs"
 import "Fighter.bs"
+import "../RunData.bs"
+import "../Audio.bs"
 import "pkg:/source/utils/StateClock.bs"
 import "pkg:/source/engine/drawables/ParticlePresets.bs"
 import "pkg:/source/engine/navigation/NavFollower.bs"
@@ -110,6 +112,17 @@ interface EnemyType
   ' Chance that a strike is followed straight away by a second, quicker one (half the wind-up).
   ' Default 0.
   optional comboChance as float
+  ' Coins the knight gets for killing it. Default 0.
+  optional coins as integer
+  ' The sheet was rendered with --mirror: only front to back, the other side drawn flipped
+  ' (DrawableOrientedSprite.mirrorBuckets). Default false.
+  optional mirrored as boolean
+  ' Roams in bounds, a run cycle at full speed then a pause, rather than walking: for a creature
+  ' with no walk cycle (its run slowed down looks like slow motion). Default false.
+  optional prowls as boolean
+  ' Its voice, a GameAudio sound group ("orc", "giant", "undead", "beast", "bite"): heard when it
+  ' first sees the knight, as it winds up an attack, when it's hit and when it dies. Default silent.
+  optional voice as string
 end interface
 
 enum EnemyState
@@ -138,6 +151,9 @@ class Enemy extends Fighter
   clock as BGE.StateClock = new BGE.StateClock(EnemyState.approach)
   ' The slowest the windup and strike play (frames per second)
   attackFrameRate as float = 12
+  ' Its spawn spot's id (ThirdPersonScene.spawnId()): killed, it stays dead until a rest or
+  ' death (RunState.markSlain()). "" for one that always comes back (bosses, the field's).
+  spawnId as string = ""
 
   private flankSeconds as float = 0
   ' 1 or -1: which way it circles the player
@@ -148,6 +164,10 @@ class Enemy extends Fighter
   private retreatDuration as float = 0
   ' 0 is always awake
   private wakeDistance as float = 0
+  ' Has cried out at the knight: once, when it first sees him
+  private noticed as boolean = false
+  ' An enemy that's always awake cries out once the knight comes this close, not as it spawns
+  private noticeDistance as float = World.metres(12)
   ' Lies dormant as a heap (its last death frame), and gets up when it wakes
   private risesOnWake as boolean = false
   ' How fast its death plays, and its rise (backwards)
@@ -159,6 +179,13 @@ class Enemy extends Fighter
   ' With a nav grid it finds its way round walls to the player, and only wakes when it can see
   ' them. Without one it goes straight at them.
   private follower as BGE.NavFollower = invalid
+  ' Asleep, it walks back and forth between these (`roamTo`), at roamPace of its speed
+  private roamFrom as BGE.Math.Vector = invalid
+  private roamTo as BGE.Math.Vector = invalid
+  private roamPace as float = 0.4
+  ' Prowling (EnemyType.prowls): seconds left of this bound, or of the pause after it
+  private boundSeconds as float = 0
+  private pauseSeconds as float = 0
 
   sub new(game as BGE.Game)
     super(game)
@@ -168,9 +195,14 @@ class Enemy extends Fighter
   ' args: type (EnemyType), director (CombatDirector), x, z, heading (optional, radians), wakeDistance
   ' (optional: stands still until the player is this close or hits it), rise (optional: with a
   ' wakeDistance, lies dormant as a heap and gets up when it wakes), nav (optional BGE.NavGrid:
-  ' finds its way round walls, and wakes only in sight of the player)
+  ' finds its way round walls, and wakes only in sight of the player), roamTo (optional
+  ' BGE.Math.Vector: with a wakeDistance, it walks back and forth between where it starts and
+  ' here until it wakes), spawnId (optional: see spawnId)
   override sub onCreate(args as roAssociativeArray)
     m.type = args.type
+    if invalid <> args.spawnId
+      m.spawnId = args.spawnId
+    end if
     m.director = args.director
     m.name = m.type.name
     m.health.reset(m.type.maxHealth)
@@ -186,6 +218,10 @@ class Enemy extends Fighter
       m.wakeDistance = args.wakeDistance
       m.clock.set(EnemyState.dormant)
       m.risesOnWake = args.rise = true
+      if invalid <> args.roamTo
+        m.roamFrom = BGE.Math.VectorOps.create(m.position.x, 0, m.position.z)
+        m.roamTo = args.roamTo
+      end if
     end if
     if invalid <> args.nav
       m.follower = new BGE.NavFollower(args.nav, {
@@ -196,12 +232,17 @@ class Enemy extends Fighter
     end if
     m.director.addEnemy(m)
 
+    mirrored = false
+    if invalid <> m.type.mirrored
+      mirrored = m.type.mirrored
+    end if
     m.sprite = m.addOrientedSprite("body", m.game.getSpriteAtlasFrames(m.type.atlas), 0, 0, m.numDirections, 1, {
       drawMode: BGE.SceneObjectDrawMode.axisAligned,
       ' Lit by the night, like the knight
       isShaded: true,
       lightWrap: 0.5,
-      ambientBrightness: 0
+      ambientBrightness: 0,
+      mirrorBuckets: mirrored
     })
     ' Rendered from the same 12 degrees as the knight, at the same scale
     m.sprite.axisAlignedFullHeightPitch = 12
@@ -219,6 +260,7 @@ class Enemy extends Fighter
     m.sprite.addOrientedAnimation("idle", tables.idle, 5, BGE.SpritePlayMode.PingPong)
     m.sprite.addOrientedAnimation("run", tables.run, World.runFrameRate(m.type.speed))
     m.sprite.addOrientedAnimation("backpedal", tables.backpedal, World.runFrameRate(m.type.speed * 0.6))
+    m.sprite.addOrientedAnimation("walk", tables.run, World.runFrameRate(m.type.speed * m.roamPace))
     ' Spread over the windup and strike, so the swing lines up with its timing, but never under
     ' attackFrameRate: a long windup reaches the top of the swing early and holds it
     m.sprite.addOrientedAnimation("windup", tables.windup, BGE.frameRateFor(frames.windup.Count(), attack.windupSeconds, m.attackFrameRate), BGE.SpritePlayMode.Forward)
@@ -234,6 +276,8 @@ class Enemy extends Fighter
     m.clock.orientedSprite = m.sprite
     if m.risesOnWake
       m.clock.play("bones")
+    else if invalid <> m.roamTo and m.type.prowls <> true
+      m.clock.play("walk")
     else
       m.clock.play("idle")
     end if
@@ -273,6 +317,7 @@ class Enemy extends Fighter
     if m.clock.state = EnemyState.dead
       ' Lies there until it's removed
     else if m.clock.state = EnemyState.dormant
+      m.roam(dt)
       player = m.director.player
       if invalid <> player and player.isAlive() and m.distanceTo(player) <= m.wakeDistance and m.canSee(player, dt)
         m.wake()
@@ -317,6 +362,42 @@ class Enemy extends Fighter
     m.updateCombatEffects(dt)
   end sub
 
+  ' Asleep with somewhere to roam: walks toward roamTo, and turns back at either end
+  private sub roam(dt as float)
+    if invalid = m.roamTo
+      return
+    end if
+    pace = m.roamPace
+    if m.type.prowls = true
+      if m.boundSeconds <= 0
+        m.pauseSeconds -= dt
+        if m.pauseSeconds > 0
+          return
+        end if
+        m.boundSeconds = m.type.frames.run.Count() / World.runFrameRate(m.type.speed)
+        m.clock.play("run", true)
+      end if
+      m.boundSeconds -= dt
+      if m.boundSeconds <= 0
+        m.pauseSeconds = 1 + Rnd(0) * 1.5
+        m.clock.play("idle")
+      end if
+      pace = 1
+    end if
+    dx = m.roamTo.x - m.position.x
+    dz = m.roamTo.z - m.position.z
+    distance = Sqr(dx * dx + dz * dz)
+    if distance < World.metres(0.5)
+      target = m.roamTo
+      m.roamTo = m.roamFrom
+      m.roamFrom = target
+      return
+    end if
+    way = BGE.Math.VectorOps.create(dx / distance, 0, dz / distance)
+    m.rotation.y = BGE.Math.turnToward(m.rotation.y, BGE.Math.headingOf(way), m.type.turnSpeed * dt)
+    m.moveBy(way, m.type.speed * pace * dt)
+  end sub
+
   ' Movement while it isn't attacking: wait its turn, flank, retreat or close in.
   private sub think(dt as float)
     player = m.director.player
@@ -325,6 +406,9 @@ class Enemy extends Fighter
       return
     end if
     distance = m.distanceTo(player)
+    if not m.noticed and distance <= m.noticeDistance
+      m.noticePlayer()
+    end if
     toPlayer = m.directionTo(player)
 
     ' Backing off comes first: losing sight round a corner shouldn't cut the breather short
@@ -372,6 +456,7 @@ class Enemy extends Fighter
         m.comboUsed = false
         m.windupDuration = m.type.attack.windupSeconds
         m.setState(EnemyState.windup, "windup")
+        m.speak()
       end if
       return
     end if
@@ -425,6 +510,7 @@ class Enemy extends Fighter
         m.comboUsed = true
         m.windupDuration = attack.windupSeconds / 2
         m.setState(EnemyState.windup, "windupQuick")
+        m.speak()
       else
         m.setState(EnemyState.recover, "idle")
       end if
@@ -435,7 +521,9 @@ class Enemy extends Fighter
     if not m.isAlive()
       return HitResult.dodged
     end if
-    if m.clock.state = EnemyState.dormant
+    ' Woken by the hit: its waking cry stands in for the hurt one
+    woken = m.clock.state = EnemyState.dormant
+    if woken
       m.wake()
     end if
     notBusy = m.clock.state = EnemyState.approach or m.clock.state = EnemyState.circle or m.clock.state = EnemyState.flank or m.clock.state = EnemyState.guard
@@ -443,9 +531,13 @@ class Enemy extends Fighter
       m.setState(EnemyState.guard, "guard")
       m.pushAwayFrom(attacker, World.metres(0.3))
       m.spray(BGE.ParticlePresets.blockSparks(World.particleUnits()), attacker)
+      Audio.current(m.game).play("block")
       return HitResult.blocked
     end if
     m.takeDamage(damage, attacker, World.metres(1.2))
+    if not woken
+      m.speak()
+    end if
     m.spray(BGE.ParticlePresets.blood(m.bloodColor, World.particleUnits()), attacker)
     if not m.isAlive()
       m.die()
@@ -475,10 +567,54 @@ class Enemy extends Fighter
     m.setState(EnemyState.retreat, "backpedal")
   end sub
 
+  ' Dies on the spot (debug deep links), coins and all
+  sub kill()
+    if not m.isAlive()
+      return
+    end if
+    ' Set directly: damage() does nothing while it's invulnerable
+    m.health.current = 0
+    m.die()
+  end sub
+
   private sub die()
     m.setState(EnemyState.dead, "die")
     m.director.removeEnemy(m)
+    if m.spawnId <> ""
+      RunData.current().markSlain(m.spawnId)
+    end if
+    RunData.current().addCoins(m.type.coins ?? 0)
+    if (m.type.coins ?? 0) > 0
+      Audio.current(m.game).play("coin")
+      m.sprayCoins()
+    end if
     m.invalidateAfter(4000)
+  end sub
+
+  ' A fountain of gold glints from the body, for a kill that pays
+  private sub sprayCoins()
+    if invalid = m.director or invalid = m.director.bursts
+      return
+    end if
+    style = BGE.ParticlePresets.inUnits({
+      shape: BGE.ParticleShape.Rectangle,
+      count: 20,
+      startColor: &hFFE070,
+      endColor: &hC08010,
+      startSize: 0.08,
+      endSize: 0.04,
+      sizeInWorldUnits: true,
+      lifetime: 0.7,
+      lifetimeSpread: 0.15,
+      speed: 1.2,
+      speedSpread: 0.6,
+      lift: 3.2,
+      liftSpread: 1.0,
+      spreadRadians: BGE.Math.PI * 0.6,
+      acceleration: BGE.Math.VectorOps.create(0, -9, 0)
+    }, World.particleUnits())
+    position = BGE.Math.VectorOps.create(m.position.x, m.height * 0.6, m.position.z)
+    m.director.bursts.play(position, BGE.Math.VectorOps.create(0, 1, 0), style)
   end sub
 
   protected override function restingColor() as integer
@@ -509,6 +645,13 @@ class Enemy extends Fighter
     return m.follower.steer(m.position, player.position, dt)
   end function
 
+  ' Its voice (EnemyType.voice), if it has one; the sound group's gap keeps a crowd quiet
+  private sub speak()
+    if invalid <> m.type.voice
+      Audio.current(m.game).play(m.type.voice)
+    end if
+  end sub
+
   private function comboChance() as float
     if invalid = m.type.comboChance
       return 0
@@ -516,7 +659,14 @@ class Enemy extends Fighter
     return m.type.comboChance
   end function
 
+  ' Cries out, the first time it sees the knight
+  private sub noticePlayer()
+    m.noticed = true
+    m.speak()
+  end sub
+
   private sub wake()
+    m.noticePlayer()
     if m.risesOnWake
       m.setState(EnemyState.rise, "rise")
     else
@@ -525,7 +675,7 @@ class Enemy extends Fighter
   end sub
 
   ' Not dormant and not dead
-  function isAwake() as boolean
+  override function isAwake() as boolean
     return m.clock.state <> EnemyState.dormant and m.clock.state <> EnemyState.dead
   end function
 

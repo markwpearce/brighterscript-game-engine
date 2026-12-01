@@ -5,8 +5,8 @@
 
 Writes crypt_wall.webp (one 2 x 4 m wall segment, tiles left/right), crypt_floor.webp (flagstones,
 tiles both ways), crypt_alcove.webp (a niche with a seated skeleton, hung on a wall),
-crypt_rubble.webp, crypt_bones.webp and crypt_altar.webp (cut-outs, base on the bottom row), as
-lossless WebP.
+crypt_rubble.webp, crypt_block.webp, crypt_bones.webp, crypt_skulls.webp and crypt_ribs.webp
+(cut-outs, base on the bottom row), as lossless WebP. The altar is a model (tools/make-props.py).
 With a second path, also writes a preview of the wall and floor tiled, to check the seams.
 Needs ImageMagick (`magick`) to write the images.
 """
@@ -214,17 +214,61 @@ def bones(rng):
     return img
 
 
-def altar(rng):
-    """64 x 40 (2 x 1.25 m): a stone altar with a cloth and candles."""
-    img = Image(64, 40)
-    fill_stone(img, 6, 30, 58, 40, (76, 72, 68), rng, False)
-    fill_stone(img, 10, 14, 54, 30, (88, 84, 80), rng, False)
-    fill_stone(img, 4, 10, 60, 15, (100, 96, 90), rng, False)
-    img.rect(22, 10, 42, 26, (70, 18, 22))
-    img.rect(22, 25, 42, 27, (150, 120, 40))
-    for x in (10, 16, 48, 54):
-        img.rect(x, 3, x + 2, 10, (210, 200, 170))
-        img.ellipse(x + 1, 2, 1.2, 1.8, (255, 200, 90))
+def skulls(rng):
+    """32 x 16 (1 x 0.5 m): skulls heaped against a wall."""
+    img = Image(32, 16)
+    for (x, y, r) in [(7, 12, 3.6), (14, 12.5, 3.8), (22, 12, 3.6), (27, 13, 3), (10, 7.5, 3.5), (18, 7.5, 3.6), (14, 3.5, 3.2)]:
+        x += rng.uniform(-0.6, 0.6)
+        img.ellipse(x, y, r, r * 0.9, shade(BONE, rng.uniform(0.8, 1)))
+        img.ellipse(x - r * 0.4, y, r * 0.25, r * 0.3, (20, 18, 16))
+        img.ellipse(x + r * 0.4, y, r * 0.25, r * 0.3, (20, 18, 16))
+    return img
+
+
+def ribs(rng):
+    """40 x 14 (1.25 x 0.45 m): a fallen skeleton, ribs, spine and long bones, a skull at one end."""
+    img = Image(40, 14)
+    img.line(9, 10, 27, 10, BONE_DARK, 1.6)
+    for i in range(6):
+        x = 11 + i * 2.6
+        img.line(x, 10, x - 1.5, 4 + abs(i - 2.5) * 0.6, shade(BONE, rng.uniform(0.85, 1)), 1.1)
+        img.line(x, 10, x - 1, 12.5, shade(BONE, 0.8), 1)
+    img.ellipse(28.5, 10.5, 3.5, 2, BONE)
+    img.line(31, 11, 38, 12.5, BONE, 1.4)
+    img.line(30, 12, 36, 13.2, shade(BONE, 0.85), 1.4)
+    img.line(10, 9, 3, 12, BONE, 1.2)
+    img.ellipse(5.5, 9, 3.5, 3.2, BONE)
+    img.ellipse(4.3, 8.6, 0.9, 1, (20, 18, 16))
+    img.ellipse(6.7, 8.6, 0.9, 1, (20, 18, 16))
+    return img
+
+
+def block(rng):
+    """48 x 24 (1.5 x 0.75 m): a broken carved block fallen from the vault, and the chips off it."""
+    img = Image(48, 24)
+    base = (86, 82, 78)
+    top, t = [], 8
+    for x in range(48):
+        t = max(7, min(10, t + rng.choice([-1, 0, 0, 1])))
+        top.append(t)
+    for x in range(5, 36):
+        # broken off to the right: the top falls away
+        t = top[x] + max(0, x - 26)
+        for y in range(t, 24):
+            k = rng.uniform(0.88, 1.06) * (1.2 if y == t else 1) * (0.8 if y > 19 else 1)
+            img.put(x, y, shade(base, k))
+    for x in range(7, 26):
+        img.put(x, 14, shade(base, 0.6))
+        img.put(x, 17, shade(base, 0.6))
+        if x % 4 == 0:
+            img.put(x, 15, shade(base, 0.7))
+            img.put(x, 16, shade(base, 0.7))
+    img.line(19, 10, 22, 15, shade(base, 0.45), 1)
+    img.line(22, 15, 20, 23, shade(base, 0.45), 1)
+    for _ in range(8):
+        w, h = rng.randrange(3, 7), rng.randrange(2, 5)
+        x = rng.choice([rng.randrange(0, 4), rng.randrange(36, 44)])
+        fill_stone(img, x, 24 - h, min(48, x + w), 24, stone_colour(rng), rng, False)
     return img
 
 
@@ -241,7 +285,9 @@ def main():
         "crypt_alcove": alcove(rng),
         "crypt_rubble": rubble(rng),
         "crypt_bones": bones(rng),
-        "crypt_altar": altar(rng),
+        "crypt_skulls": skulls(rng),
+        "crypt_ribs": ribs(rng),
+        "crypt_block": block(rng),
     }
     for name, img in images.items():
         img.write(os.path.join(out, name + ".webp"))

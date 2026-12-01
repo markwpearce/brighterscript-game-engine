@@ -291,6 +291,9 @@ namespace BGE
         gotPreBmp = m.populatePerspectiveBmp(rendererObj, m.perspectivePoints.mapped, m.superTextureRegion, textureDest, wrappedAnchor, m.tiledScratchBmp, 1 / m.superTextureScale, textureTint)
         if gotPreBmp and pools.count() > 0
           if invalid <> m.poolBaseBmp
+            if rendererObj.drawsOffScreen
+              m.poolBaseBmp.Finish()
+            end if
             m.copyBitmap(m.poolBaseBmp, m.prePerspectiveBmp)
           end if
           m.drawLightPools(rendererObj, pools)
@@ -512,6 +515,9 @@ namespace BGE
           rendererObj.drawScaledObjectTo(bmp, placement.x, placement.y, placement.width / size, placement.height / size, gradient, placement.rgba)
         end if
       end for
+      ' drawn from with draws still queued into it, a device never frees it (#748). Can run
+      ' every frame while a light moves: ~40 µs on an Express
+      bmp.Finish()
       m.bakedSourceRegion = CreateObject("roRegion", bmp, 0, 0, width, height)
       m.bakedSourceKey = key
       m.lightBakeCount++
@@ -716,6 +722,8 @@ namespace BGE
         end for
       end for
       bmp.SetAlphaEnable(true)
+      ' drawn from with draws still queued into it, a device never frees it (#748)
+      bmp.Finish()
       gradient = CreateObject("roRegion", bmp, 0, 0, size, size)
       if invalid = gradient
         return invalid
@@ -907,7 +915,7 @@ namespace BGE
     '
     ' @return {float}
     function getTexelScale() as float
-      scale = m.drawable.scale
+      scale = m.drawable.getTexelledScale()
       return BGE.Math.Max(0.01, BGE.Math.Min(Abs(scale.x), Abs(scale.y)))
     end function
 
@@ -917,7 +925,7 @@ namespace BGE
     ' @return {BGE.Math.Vector}
     function getTextureStretch() as BGE.Math.Vector
       texelScale = m.getTexelScale()
-      scale = m.drawable.scale
+      scale = m.drawable.getTexelledScale()
       return BGE.Math.VectorOps.create(BGE.Math.Max(0.01, Abs(scale.x)) / texelScale, BGE.Math.Max(0.01, Abs(scale.y)) / texelScale, 1)
     end function
 
@@ -979,6 +987,8 @@ namespace BGE
       if not rendererObj.drawScaledObjectTo(bmp, 0, 0, width / m.drawable.region.GetWidth(), height / m.drawable.region.GetHeight(), m.drawable.region)
         return invalid
       end if
+      ' drawn from with draws still queued into it, a device never frees it (#748)
+      bmp.Finish()
       m.stretchedSourceRegion = CreateObject("roRegion", bmp, 0, 0, width, height)
       m.stretchedSourceKey = key
       return m.stretchedSourceRegion
@@ -1106,11 +1116,14 @@ namespace BGE
           failedBlits++
         end if
       end for
+      ' drawn from with draws still queued into it, a device never frees it (#748)
+      strip.Finish()
       for row = 0 to m.tilesPerAxis - 1
         if not rendererObj.drawObjectTo(m.superTextureBmp, 0, row * m.tileHeight * m.superTextureScale, strip)
           failedBlits++
         end if
       end for
+      m.superTextureBmp.Finish()
       if failedBlits > 0
         BGE.Debug.logMessage("[BGE.SceneObjectPlane] " + failedBlits.toStr() + " of " + (2 * m.tilesPerAxis).toStr() + " tiledImage supertexture blits failed - the ground will have gaps", BGE.Debug.LogLevel.warning)
       end if
@@ -1302,6 +1315,10 @@ namespace BGE
       destRegion.Clear(&h00000000)
 
       worked = rendererObj.drawRotatedImageWithCenterTo(scratchDrawTo, srcRegion, anchorPoint, rotation, rotateTranslation)
+      if rendererObj.drawsOffScreen
+        scratchDrawTo.Finish()
+      end if
+      ' destRegion is Finish()ed (off-screen) by whatever draws from it next: the slicing, or copyBitmap() for poolBaseBmp
       worked = worked and rendererObj.drawScaledObjectTo(destRegion, scratchOffset.x * horizScale, scratchOffset.y * vertScale, horizScale, vertScale, scratchDrawTo, rgba)
       if not worked
         BGE.Debug.logMessage("[BGE.SceneObjectPlane] couldn't draw the ground texture into the plane's perspective bitmap - skipping this plane this frame", BGE.Debug.LogLevel.warning)
@@ -1498,6 +1515,10 @@ namespace BGE
         canvasHeight = compositeSize
       end if
 
+      if rendererObj.drawsOffScreen
+        ' light pools may have been drawn into it since populatePerspectiveBmp()
+        srcBmp.Finish()
+      end if
       slices = m.computePerspectiveSlices(rendererObj, srcBmp.GetWidth(), srcBmp.GetHeight(), points, sliceCount)
       if slices.count() = 0
         ' nothing to draw - don't cache a blank composite as if it were the ground
@@ -1505,6 +1526,7 @@ namespace BGE
       end if
 
       if invalid = m.tempBitmap or m.tempBitmap.GetWidth() <> destWidth or m.tempBitmap.GetHeight() <> canvasHeight
+        ' per-frame scratch: Finish()ed only off-screen, see drawsOffScreen (#806, #850)
         m.tempBitmap = CreateObject("roBitmap", {width: destWidth, height: canvasHeight, AlphaEnable: true})
       end if
       if invalid = m.tempBitmap
@@ -1525,6 +1547,9 @@ namespace BGE
         thisSliceWorked = rendererObj.drawScaledObjectTo(m.tempBitmap, Int(slice.destX + 0.5), Int(slice.destY + 0.5), slice.scaleX, slice.scaleY, sliceRegion)
         worked = thisSliceWorked and worked
       end for
+      if rendererObj.drawsOffScreen
+        m.tempBitmap.Finish()
+      end if
 
       if not isRolled
         finalBlitWorked = rendererObj.drawObject(0, 0, m.tempBitmap, m.getCompositeTintRGBA(rendererObj))
@@ -1547,6 +1572,7 @@ namespace BGE
       cropOffset = BGE.Math.VectorOps.create((compositeSize - camera.frameSize.x) / 2, (compositeSize - camera.frameSize.y) / 2 - camera.getPitchShiftY())
 
       if invalid = m.rotatedTempBitmap or m.rotatedTempBitmap.GetWidth() <> camera.frameSize.x or m.rotatedTempBitmap.GetHeight() <> camera.frameSize.y
+        ' per-frame scratch: Finish()ed only off-screen, see drawsOffScreen (#806, #850)
         m.rotatedTempBitmap = CreateObject("roBitmap", {width: camera.frameSize.x, height: camera.frameSize.y, AlphaEnable: true})
       end if
       if invalid = m.rotatedTempBitmap
@@ -1556,6 +1582,9 @@ namespace BGE
       m.rotatedTempBitmap.Clear(&h00000000)
 
       worked = worked and rendererObj.drawRotatedImageWithCenterTo(m.rotatedTempBitmap, m.tempBitmap, center, rollRad, BGE.Math.VectorOps.negative(cropOffset))
+      if rendererObj.drawsOffScreen
+        m.rotatedTempBitmap.Finish()
+      end if
       worked = worked and rendererObj.drawObject(0, 0, m.rotatedTempBitmap, m.getCompositeTintRGBA(rendererObj))
       return worked
     end function

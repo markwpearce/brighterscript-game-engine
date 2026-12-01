@@ -352,6 +352,27 @@ To replay a one-shot from its first frame, such as a second attack in a combo, p
 sprite.playOrientedAnimation("attack", true) ' Sprite.playAnimation() takes it too
 ```
 
+To show what a character carries without a sheet for every combination, draw the gear as layers
+over the body. A `SpriteLayer` follows another sprite (its leader): every update it shows the
+leader's current cell, so it plays the same animation in the same direction, mirrored with it,
+and it takes the leader's colour and hit flash. Its frames must line up with the leader's, one
+for one, with the same cell and anchor. `tools/render-character.py`'s `gear` setting renders them
+that way, with the body held out of each layer, so a layer can always draw over the body. Layers
+over each other (a sword and a shield) draw in view order: each frame's `layerOrder` in the atlas
+ranks the layer among the others by its depth in that frame (0 the farthest), since a swing can
+carry the sword behind the shield and back within one direction. A layer sorts that many steps
+nearer the camera than its leader (`Drawable.sortBias`). It takes the leader's draw mode,
+shading, scale and anchor, unless `args` says otherwise:
+
+```brighterscript
+body = m.addOrientedSprite("body", m.game.getSpriteAtlasFrames("knight"), 0, 0, 16)
+' knight_longsword.json: the same frames, the sword alone
+m.addSpriteLayer("weapon", m.game.getSpriteAtlasFrames("knight_longsword"), body)
+' to change it, remove it and add the new one
+m.removeDrawable("weapon")
+m.addSpriteLayer("weapon", m.game.getSpriteAtlasFrames("knight_greatsword"), body)
+```
+
 An animating sprite is redrawn and re-sorted every frame. For a crowd, give an animation a far
 stand-in, such as one frame of it, that plays past `lodDistance` from the camera (across x/z).
 `lodDistance` is the distance at Medium quality: the render quality's `animationLodDistanceScale`
@@ -659,7 +680,7 @@ house = new BGE.DrawableModel(m, model, {isOccluder: true, castsFogSilhouette: t
 walls = new BGE.DrawableWalls(m, segments, textures, {castsFogSilhouette: true})
 ```
 
-That does three things:
+That does four things:
 
 - **The backdrop.** The strip of screen from where the ground ends up to `backdropHeight` at the
   draw distance, or the horizon if that's lower, is filled with the fog colour, behind everything. Objects fading out across the
@@ -680,6 +701,11 @@ That does three things:
 - **Walls.** Level walls (`DrawableWalls`, `DrawableGridWalls`) with `castsFogSilhouette` keep
   their real outline past the draw distance as flat fog-coloured strips, with solid fog under
   them across the fade band, so a fading wall and its fog add up to fully opaque.
+- **The ground.** A level `DrawablePlane` ground (normal straight up) fades into the fog colour
+  across the same band objects fade in, then stays solid fog out to where it ends, so it has no
+  hard far edge. It's drawn in `fogGroundBands` steps, which the render quality level sets;
+  `fog.groundFade = false` turns it off. The steps are level across the screen, so they don't
+  follow a rolled camera.
 
 For fog that fades things out without a skyline - a dungeon fading to black, say - set
 `fog.silhouetteReach = 1`: fading objects and walls still fade into the fog colour, but nothing
@@ -754,6 +780,8 @@ or `unknown` (no drawables, or not drawn yet). An entity with several drawables 
 most visible one, in the order visible > occluded > offCamera > unknown. `isOnScreen()` is true for
 `visible` and `unknown`. Nothing in the engine skips an entity's `onUpdate()` or collisions for
 you; this is only a signal.
+
+For how the renderer decides what's hidden, the draw policies and the cost, see [Occlusion Culling](/occlusion).
 
 To see what's going on, call `game.debugDrawOcclusion(true)` (it shades the canvas areas the
 occluders cover and draws a red box around each hidden object), and read `renderer.getOccludedCountLastFrame()`. The `terrain` example has a
@@ -868,6 +896,16 @@ but most of the expensive work is skipped unless something actually changed:
   `getPositionsForFrustumCheck()` gives the object's real extent (two or more points), so an object
   just off the edge of the screen is culled. A single anchor point can't say how big its object is,
   so it gets a wider margin.
+- **Parking** (`SceneObject.staysParked()`, `Camera3d` only, not a shear-pitch camera) - while
+  the camera moves, a culled object that hasn't moved, changed shape or changed draw mode, and
+  whose bounding sphere is wholly outside the view, is *parked*: the renderer skips both its
+  `update()` and its `draw()`. It records how far outside the view the sphere was
+  (`Camera.getSphereOutOfViewClearance()`), and the renderer keeps it parked, with a few field reads
+  a frame, until the camera may have moved or turned far enough to bring it in, or the projection
+  or draw distance changes. Then it's judged again, and if it may be in view it comes back as if
+  just enabled, so nothing it missed is stale. Off-screen trees and props in a 3D level cost almost
+  nothing this way (#782). Occluders, fog silhouette casters and drawables with
+  `fadeDistanceScale` above 1 never park. `Renderer.getParkedCountLastFrame()` says how many did.
 - **`findCanvasPosition(rendererObj, drawMode)`** - only re-run when `objMovedInRelationToCamera()`
   is true (the object or camera moved), there's no valid canvas position yet, or the camera's
   projection changed (`Camera.projectionVersion`, same signal as above). This is where a
@@ -986,16 +1024,10 @@ of two texels wide and runs only as far as the face's UV triangle reaches. The c
 face and strip width (`BGE.TriangleColumnCuts`, via `Model3dTexture.getColumnCuts()`) and shared by
 every instance of the model, so drawing a face only projects its strips. A moving model draws its
 faces straight to the canvas, and a still one draws them once into its temp bitmap and blits that.
-With `useImpostor` (the default), only the model's own movement or turning counts: while just the
-camera moves, the impostor reuses its last capture, scaled and shifted to fit. That only lasts
-while the fit stays within the render quality's limits: `modelImpostorError` (how far off it
-may be), `modelImpostorMaxSizeChange` (how much it may grow or shrink),
-`modelImpostorMaxAngleDegrees` (how far the view direction may turn) and
-`modelImpostorMaxDepthRatio` (how deep the model may be for its distance). Past them it falls back
-to strips (`useImpostorStrips`, on by default) or redraws the model.
-Its `impostor*` fields tune that; `applyImpostorOptions()` sets them from a bag of short names
-that can come straight from deep-link params (`model.applyImpostorOptions(params.pick(["strips",
-"stripStep"]))`; see `BGE.ImpostorOptions`).
+With `useImpostor` (the default), only the model's own movement or turning redraws it: while just
+the camera moves, the model reuses its last drawing, scaled and shifted to fit. It falls back to
+strips or a redraw when the fit leaves the render quality's limits. See
+[Model Impostors](/model-impostors) for how it works, its fields, and `applyImpostorOptions()`.
 A `Camera2d` projects the strips orthographically (rendererTest's `camera2d-model` demo). A face
 that crosses the camera's near plane has its strips cut back to it. A face columns can't draw (the
 per-frame column budget is spent, or its UV triangle has no area) is filled with its shaded color
@@ -1034,8 +1066,8 @@ texture. Other `.mtl` properties (`map_Bump`, `Ks`/`Ns`, `d` transparency, `illu
 ## Deep dive: `SceneObjectPlane` (`DrawablePlane`)
 
 `DrawablePlane`/`SceneObjectPlane` render a textured, (mostly) infinite ground/floor plane -
-`examples/terrain` is a small, playable demo of it (drive a camera around above a Mario Kart track
-image, or toggle to a checkerboard). It works nothing like the other `SceneObject`s, which each
+`examples/terrain` is a small, playable demo of it (drive a camera around above a race track
+image, or cycle to a tiled checkerboard or a plain color). It works nothing like the other `SceneObject`s, which each
 draw one small object; a plane covers the camera's entire view of the ground, so the implementation
 is closer to a classic SNES "Mode 7" renderer than to a sprite draw call.
 

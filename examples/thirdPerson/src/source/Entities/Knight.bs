@@ -1,9 +1,14 @@
 import "../World.bs"
 import "../CombatDirector.bs"
+import "../RunData.bs"
+import "../Items.bs"
+import "../Audio.bs"
 import "pkg:/source/utils/RegenPool.bs"
 import "pkg:/source/utils/StateClock.bs"
+import "pkg:/source/utils/deviceRenderTier.bs"
 import "Fighter.bs"
 import "pkg:/source/engine/drawables/ParticlePresets.bs"
+import "pkg:/source/engine/renderer/lighting/Light.bs"
 
 enum KnightState
   idle = "idle"
@@ -12,14 +17,20 @@ enum KnightState
   block = "block"
   parry = "parry"
   dodge = "dodge"
+  ' Locked on and moving sideways or away: keeps facing the target
+  strafe = "strafe"
   hurt = "hurt"
+  ' Drinking a healing draught: stands still, healing partway through
+  drink = "drink"
   dead = "dead"
 end enum
 
 ' The player: Flare's male hero knight, re-rendered from its Blender sources by
 ' tools/render-character.py (sprites/knight.json) and shown as a 16-direction oriented sprite. Moves
 ' relative to the camera and has light attacks (chained), a held block, a timed parry and a dodge,
-' all paid for with stamina. Locked onto an enemy, he faces it (unless running away) and swings at it.
+' all paid for with stamina. His weapon and shield (RunState's equipped gear) set the swing's
+' damage, length and stamina and how well he blocks. A draught heals him, after a moment stood still. Locked onto an enemy, he faces it, side-steps round it or backs away from
+' it, and swings at it.
 class Knight extends Fighter
   ' A move stick reading used while the real stick is centred (deep link `walk`), or invalid
   scriptedMove as BGE.Math.Vector = invalid
@@ -36,15 +47,22 @@ class Knight extends Fighter
   lockHalfAngle as float = BGE.Math.PI * 0.4
   ' Drops the lock past this
   lockBreakRange as float = World.metres(20)
-  ' Locked on, he only keeps facing the target while running within this of it
+  ' Locked on, he runs at the target within this of it; further round he side-steps, and past
+  ' lockBackHalfAngle from it he backs away
   lockRunHalfAngle as float = BGE.Math.PI * 0.25
+  lockBackHalfAngle as float = BGE.Math.PI * 0.75
 
   runSpeed as float = World.metres(3.5)
   blockWalkSpeed as float = World.metres(1.5)
+  ' Side-stepping or backing away while locked on
+  strafeSpeed as float = World.metres(1.8)
   turnSpeed as float = 12 ' radians/sec
   ' Animation rates; the attack's frames fit attackSeconds, and the parry lasts as long as its 4 frames
   frameRate as float = 12
   runFrameRate as float = World.runFrameRate(World.metres(3.5))
+  ' The side-step cycle covers 1.02 m (tools/knight-moves.py)
+  strafeFrameRate as float = BGE.frameRateForStride(8, World.metres(1.02), World.metres(1.8))
+  backpedalFrameRate as float = World.runFrameRate(World.metres(1.8))
   idleFrameRate as float = 5
   attackSeconds as float = 0.5833
   attackLunge as float = World.metres(0.6)
@@ -58,6 +76,9 @@ class Knight extends Fighter
   ' Fraction of a hit the shield lets through
   blockLeak as float = 0.2
   hurtSeconds as float = 0.35
+  ' Drinking a draught; it heals this far through
+  drinkSeconds as float = 1.1
+  drinkHealAt as float = 0.6
 
   ' Any stamina left is enough to start an action, which can take it down to zero (souls-style)
   stamina as BGE.RegenPool = new BGE.RegenPool(100)
@@ -73,14 +94,24 @@ class Knight extends Fighter
   private attackLanded as boolean = false
   private dodgeDirection as BGE.Math.Vector = BGE.Math.VectorOps.create()
   private hurtForSeconds as float = 0
+  private drinkHealed as boolean = false
+  ' The gear layers showing, by drawable name ("weapon", "shield")
+  private gearLayers as roAssociativeArray = {weapon: "", shield: ""}
   ' The look stick has been centred since the last target switch
   private switchReady as boolean = true
+  ' He owns the Ethereal Light, and the light over him once the scene has lights to add it to
+  private carriesLight as boolean = false
+  private carriedLight as BGE.PointLight = invalid
+  ' How far he goes before it catches up (KnightLight.stepMetres(), in world units)
+  private lightStep as float = 0
 
   sub new(game as BGE.Game)
     super(game)
     m.name = "Knight"
-    ' 34 frames per direction: idle 0-3, run 4-11, attack 12-20, block 21-23, hit 24-26, die 27-33.
-    m.framesPerDirection = 34
+    ' 54 frames per direction: idle 0-3, run 4-11, attack 12-20, block 21-23, hit 24-26, die 27-33,
+    ' roll 34-41, backstep 42-45, strafe (to his right) 46-53.
+    m.framesPerDirection = 54
+    m.lightStep = World.metres(KnightLight.stepMetres())
   end sub
 
   override sub onCreate(args as roAssociativeArray)
@@ -101,30 +132,95 @@ class Knight extends Fighter
     m.sprite.axisAlignedFullHeightPitch = 12
     ' Anchor at the feet, as printed by render-character.py. He's rendered 64 px tall, which
     ' is already 2 m at 32 units per metre.
-    m.sprite.setAnchor(0.5, 0.886)
+    m.sprite.setAnchor(0.5, 0.857)
 
     m.sprite.addOrientedAnimationColumns("idle", [0, 1, 2, 3], m.framesPerDirection, m.idleFrameRate, BGE.SpritePlayMode.PingPong)
     m.sprite.addOrientedAnimationColumns("run", [4, 5, 6, 7, 8, 9, 10, 11], m.framesPerDirection, m.runFrameRate)
-    m.sprite.addOrientedAnimationColumns("attack", [12, 13, 14, 15, 16, 17, 18, 19, 20], m.framesPerDirection, BGE.frameRateFor(9, m.attackSeconds), BGE.SpritePlayMode.Forward)
+    ' the attack's animation fits the weapon's swing
+    m.applyGear()
     ' Raises the shield, then holds it up
     m.sprite.addOrientedAnimationColumns("block", [21, 22, 23], m.framesPerDirection, m.frameRate, BGE.SpritePlayMode.Forward)
     m.sprite.addOrientedAnimationColumns("parry", [21, 22, 23, 22], m.framesPerDirection, m.frameRate, BGE.SpritePlayMode.Forward)
-    m.sprite.addOrientedAnimationColumns("roll", [4, 5, 6, 7, 8, 9, 10, 11], m.framesPerDirection, m.frameRate)
-    m.sprite.addOrientedAnimationColumns("backstep", [11, 10, 9, 8, 7, 6, 5, 4], m.framesPerDirection, m.frameRate)
+    m.sprite.addOrientedAnimationColumns("roll", [34, 35, 36, 37, 38, 39, 40, 41], m.framesPerDirection, BGE.frameRateFor(8, m.dodgeSeconds), BGE.SpritePlayMode.Forward)
+    m.sprite.addOrientedAnimationColumns("backstep", [42, 43, 44, 45], m.framesPerDirection, BGE.frameRateFor(4, m.dodgeSeconds), BGE.SpritePlayMode.Forward)
+    ' The side-step played backwards steps the other way, as the run does to back away
+    m.sprite.addOrientedAnimationColumns("strafeRight", [46, 47, 48, 49, 50, 51, 52, 53], m.framesPerDirection, m.strafeFrameRate)
+    m.sprite.addOrientedAnimationColumns("strafeLeft", [53, 52, 51, 50, 49, 48, 47, 46], m.framesPerDirection, m.strafeFrameRate)
+    m.sprite.addOrientedAnimationColumns("backpedal", [11, 10, 9, 8, 7, 6, 5, 4], m.framesPerDirection, m.backpedalFrameRate)
     ' Reels back and recovers; a guard break holds the last frame for longer
     m.sprite.addOrientedAnimationColumns("hurt", [24, 25, 26, 25], m.framesPerDirection, BGE.frameRateFor(4, m.hurtSeconds, m.frameRate), BGE.SpritePlayMode.Forward)
+    ' No drinking art: he lowers his guard and sways slowly through the idle frames
+    m.sprite.addOrientedAnimationColumns("drink", [0, 1, 2, 3, 2, 1], m.framesPerDirection, BGE.frameRateFor(6, m.drinkSeconds), BGE.SpritePlayMode.Forward)
     ' Falls, then lies there
     m.sprite.addOrientedAnimationColumns("dead", [27, 28, 29, 30, 31, 32, 33], m.framesPerDirection, m.frameRate, BGE.SpritePlayMode.Forward)
     m.clock.orientedSprite = m.sprite
     m.clock.play("idle")
   end sub
 
-  ' The story's `heal` post (a priest's blessing). Runs even while a conversation pauses the game.
+  ' The story's `heal` post (a priest's blessing) and `remember` (a crypt altar: half his health
+  ' back), and `gearChanged` from the inventory. Runs even while a conversation or menu pauses
+  ' the game.
   override sub onGameEvent(eventName as string, data as roAssociativeArray)
     if eventName = "heal" and m.isAlive()
       m.health.refill()
       m.stamina.refill()
+    else if eventName = "remember" and m.isAlive()
+      m.health.heal(m.health.max * 0.5)
+    else if eventName = "gearChanged"
+      m.applyGear()
     end if
+  end sub
+
+  ' Takes the equipped weapon's and shield's numbers (RunState), and fits the attack's
+  ' animation to the swing. Lights the Ethereal Light if he owns it.
+  sub applyGear()
+    state = RunData.current()
+    m.refreshCarriedLight()
+    weapon = state.equipped(ItemKind.weapon)
+    m.attackDamage = weapon.damage
+    m.attackSeconds = weapon.swingSeconds
+    m.attackStamina = weapon.stamina
+    shield = state.equipped(ItemKind.shield)
+    m.blockLeak = shield.blockLeak
+    m.blockStaminaPerDamage = shield.blockStaminaPerDamage
+    m.stamina.slowedRegenFactor = shield.raisedRegen
+    if invalid = m.sprite
+      return
+    end if
+    m.showGear("weapon", weapon.layer)
+    m.showGear("shield", shield.layer)
+    m.sprite.addOrientedAnimationColumns("attack", [12, 13, 14, 15, 16, 17, 18, 19, 20], m.framesPerDirection, BGE.frameRateFor(9, m.attackSeconds), BGE.SpritePlayMode.Forward)
+    if m.clock.state = KnightState.attack
+      ' re-registering stopped it, and the swing's timing changed under it: end the swing
+      m.attackQueued = false
+      m.setState(KnightState.idle)
+    end if
+  end sub
+
+  ' Draws `layer`'s sheet (sprites/knight_<layer>.json, render-character.py's `gear`) over the
+  ' body as the drawable `slot`, in place of whatever it showed
+  private sub showGear(slot as string, layer as string)
+    if m.gearLayers[slot] = layer
+      return
+    end if
+    old = m.gearLayers[slot]
+    if "" <> old
+      m.removeDrawable(slot)
+      ' only what he's carrying stays loaded
+      m.game.unloadSpriteAtlas("knight_" + old)
+      m.gearLayers[slot] = ""
+    end if
+    if "" = layer
+      return
+    end if
+    ' loaded here, not by the scene: it changes in the inventory, mid-scene
+    atlasName = "knight_" + layer
+    if invalid = m.game.getSpriteAtlas(atlasName) and not m.game.loadSpriteAtlas(atlasName, `pkg:/sprites/${atlasName}.json`, {scale: KnightSheets.scale()})
+      ' left empty, so equipping it again tries again
+      return
+    end if
+    m.addSpriteLayer(slot, m.game.getSpriteAtlasFrames(atlasName), m.sprite)
+    m.gearLayers[slot] = layer
   end sub
 
   override sub onUpdate(dt as float)
@@ -132,6 +228,8 @@ class Knight extends Fighter
     m.clock.update(dt)
     move = m.cameraRelativeMove()
     m.updateLockOn()
+    ' A gamepad's A arrives as both "ok" (attack) and "0" (dodge): a dodge press never swings
+    dodgePressed = controls.isActionPressed("dodge")
 
     if m.clock.state = KnightState.dead
       ' Waits for the scene to respawn him
@@ -140,34 +238,45 @@ class Knight extends Fighter
         m.setState(KnightState.idle)
       end if
     else if m.clock.state = KnightState.attack
-      m.updateAttack(dt, controls.isActionPressed("attack"))
+      m.updateAttack(dt, controls.isActionPressed("attack") and not dodgePressed)
     else if m.clock.state = KnightState.parry
       if m.clock.seconds >= m.parrySeconds
         m.setState(KnightState.idle)
       end if
     else if m.clock.state = KnightState.dodge
       m.updateDodge(dt)
-    else if controls.isActionPressed("dodge") and m.stamina.spend(m.dodgeStamina)
+    else if m.clock.state = KnightState.drink
+      m.updateDrink()
+    else if dodgePressed and m.stamina.spend(m.dodgeStamina)
       m.startDodge(move)
-    else if controls.isActionPressed("attack") and m.stamina.spend(m.attackStamina)
+    else if controls.isActionPressed("attack") and not dodgePressed and m.stamina.spend(m.attackStamina)
       m.startAttack(move)
     else if controls.isActionPressed("parry") and m.stamina.spend(m.parryStamina)
       m.setState(KnightState.parry)
+    else if controls.isActionPressed("drink") and RunData.current().drink()
+      m.drinkHealed = false
+      m.setState(KnightState.drink)
     else if controls.isActionHeld("block")
       m.setState(KnightState.block)
       ' Walk slowly behind the shield without turning, unless locked on
       m.faceLockTarget(dt)
       m.moveBy(move, m.blockWalkSpeed * dt)
     else if BGE.Math.VectorOps.length(move) > 0.25
-      ' Always full speed: there's only a run animation, so slower would slide the feet
+      ' Always full speed: the cycles' frame rates match their speeds, so slower would slide the feet
       direction = BGE.Math.VectorOps.scale(move, 1 / BGE.Math.VectorOps.length(move))
-      m.setState(KnightState.run)
-      ' Locked on, he keeps facing the target while running roughly toward it. Running away or
-      ' sideways turns him to run that way: there's no strafe or backpedal animation.
-      if not (m.isRunningAtLockTarget(direction) and m.faceLockTarget(dt))
-        m.rotation.y = BGE.Math.turnToward(m.rotation.y, BGE.Math.headingOf(direction), m.turnSpeed * dt)
+      strafe = m.strafeAnimation(direction)
+      if strafe <> ""
+        m.setState(KnightState.strafe)
+        m.clock.play(strafe)
+        m.faceLockTarget(dt)
+        m.moveBy(direction, m.strafeSpeed * dt)
+      else
+        m.setState(KnightState.run)
+        if not m.faceLockTarget(dt)
+          m.rotation.y = BGE.Math.turnToward(m.rotation.y, BGE.Math.headingOf(direction), m.turnSpeed * dt)
+        end if
+        m.moveBy(direction, m.runSpeed * dt)
       end if
-      m.moveBy(direction, m.runSpeed * dt)
     else
       m.setState(KnightState.idle)
       m.faceLockTarget(dt)
@@ -176,6 +285,48 @@ class Knight extends Fighter
     ' Holding the shield up slows recovery
     m.stamina.update(dt, m.clock.state = KnightState.block)
     m.updateCombatEffects(dt)
+    m.followWithLight()
+  end sub
+
+  ' Carries the Ethereal Light from now on if he owns it (RunState), lit at once, and puts it out
+  ' if he doesn't
+  sub refreshCarriedLight()
+    m.carriesLight = RunData.current().owns(Items.ETHEREAL_LIGHT)
+    if not m.carriesLight and invalid <> m.carriedLight
+      m.removeLight(m.carriedLight)
+      m.carriedLight = invalid
+    end if
+    m.followWithLight()
+  end sub
+
+  ' Keeps the Ethereal Light over him, catching up once he's m.lightStep (KnightLight.stepMetres()) from it
+  private sub followWithLight()
+    if not m.carriesLight
+      return
+    end if
+    light = m.carriedLight
+    if invalid = light
+      ' a scene with no lights shades by the camera instead: one light would turn that off
+      if m.game.canvas.renderer.lights.count() = 0
+        return
+      end if
+      position = BGE.Math.VectorOps.create(m.position.x, m.position.y + World.metres(KnightLight.HEIGHT_METRES), m.position.z)
+      light = new BGE.PointLight(position, World.metres(KnightLight.RANGE_METRES), KnightLight.COLOR, KnightLight.INTENSITY)
+      m.carriedLight = light
+      ' his own, so it goes when he does
+      m.addLight(light)
+      return
+    end if
+    ' any light change relights every shaded thing in the scene, so not every frame
+    dx = m.position.x - light.position.x
+    dz = m.position.z - light.position.z
+    reach = m.lightStep
+    if dx * dx + dz * dz < reach * reach
+      return
+    end if
+    light.position.x = m.position.x
+    light.position.y = m.position.y + World.metres(KnightLight.HEIGHT_METRES)
+    light.position.z = m.position.z
   end sub
 
   ' Lock-on presses, target switching with the look stick, and dropping a target that died or
@@ -229,13 +380,22 @@ class Knight extends Fighter
     end if
   end sub
 
-  ' Whether there's a lock target within lockRunHalfAngle of `direction`.
-  private function isRunningAtLockTarget(direction as BGE.Math.Vector) as boolean
+  ' Locked on, the animation for moving in `direction` round the target: a side-step, or backing
+  ' away. "" with no target, or when running at it.
+  private function strafeAnimation(direction as BGE.Math.Vector) as string
     if invalid = m.lockTarget
-      return false
+      return ""
     end if
-    toward = BGE.Math.headingOf(m.directionTo(m.lockTarget))
-    return Abs(BGE.Math.wrapAngle(BGE.Math.headingOf(direction) - toward)) <= m.lockRunHalfAngle
+    ' Clockwise from the target is to his right as he faces it
+    offset = BGE.Math.wrapAngle(BGE.Math.headingOf(direction) - BGE.Math.headingOf(m.directionTo(m.lockTarget)))
+    if Abs(offset) <= m.lockRunHalfAngle
+      return ""
+    else if Abs(offset) >= m.lockBackHalfAngle
+      return "backpedal"
+    else if offset > 0
+      return "strafeRight"
+    end if
+    return "strafeLeft"
   end function
 
   ' Turns toward the lock target, if there is one; returns whether there was.
@@ -266,7 +426,8 @@ class Knight extends Fighter
       return
     end if
     m.invulnerable = false
-    if state <> KnightState.dodge
+    ' A dodge and a strafe pick their own animations
+    if state <> KnightState.dodge and state <> KnightState.strafe
       m.clock.play(state, restart)
     end if
   end sub
@@ -281,6 +442,7 @@ class Knight extends Fighter
     m.attackQueued = false
     m.attackLanded = false
     m.setState(KnightState.attack, true)
+    Audio.current(m.game).play("swing")
   end sub
 
   private sub updateAttack(dt as float, attackPressed as boolean)
@@ -310,9 +472,24 @@ class Knight extends Fighter
     end if
   end sub
 
+  ' Heals partway through the drink (a hit before then wastes the draught), then idles
+  private sub updateDrink()
+    if not m.drinkHealed and m.clock.seconds >= m.drinkSeconds * m.drinkHealAt
+      m.drinkHealed = true
+      m.health.heal(m.health.max * Items.DRAUGHT_HEAL)
+      m.sprite.flash(&h60E070, 0.3)
+      ' the scene plays the drinking sound
+      m.game.postGameEvent("draughtDrunk")
+    end if
+    if m.clock.seconds >= m.drinkSeconds
+      m.setState(KnightState.idle)
+    end if
+  end sub
+
   ' Rolls toward the stick, or steps back (still facing forward) with the stick centred.
   private sub startDodge(move as BGE.Math.Vector)
     m.setState(KnightState.dodge)
+    Audio.current(m.game).play("dodge")
     if BGE.Math.VectorOps.length(move) > 0.3
       m.dodgeDirection = BGE.Math.VectorOps.scale(move, 1 / BGE.Math.VectorOps.length(move))
       m.rotation.y = BGE.Math.headingOf(move)
@@ -340,6 +517,7 @@ class Knight extends Fighter
     end if
     if m.clock.state = KnightState.parry and m.clock.seconds < m.parrySeconds and m.isFacing(attacker, BGE.Math.PI / 2)
       attacker.parried()
+      Audio.current(m.game).play("parry")
       m.spray(BGE.ParticlePresets.parrySparks(World.particleUnits()), attacker)
       return HitResult.parried
     end if
@@ -352,6 +530,7 @@ class Knight extends Fighter
       end if
       m.takeDamage(damage * m.blockLeak, attacker, push)
       m.spray(BGE.ParticlePresets.blockSparks(World.particleUnits()), attacker)
+      Audio.current(m.game).play("block")
       result = HitResult.blocked
     else
       m.takeDamage(damage, attacker, World.metres(1))
@@ -382,6 +561,16 @@ class Knight extends Fighter
     m.rotation.y = BGE.Math.headingOf(BGE.Math.flatDirection(m.position, point))
   end sub
 
+  ' Dies on the spot (the `die` debug deep link)
+  sub kill()
+    if not m.isAlive()
+      return
+    end if
+    m.setLockTarget(invalid)
+    m.health.damage(m.health.current)
+    m.setState(KnightState.dead)
+  end sub
+
   ' Back on his feet at full health.
   sub respawn(x as float, z as float)
     m.setLockTarget(invalid)
@@ -410,3 +599,43 @@ class Knight extends Fighter
   end function
 
 end class
+
+namespace KnightSheets
+
+  ' The scale his sheets load at: his body's and his gear's alike. On an HD Roku sheets load at
+  ' 75% (#683), but his at 85%: he's drawn big, right in front of the camera.
+  function scale() as float
+    tier = BGE.getDeviceRenderTier()
+    if tier = BGE.DeviceRenderTier.hd or tier = BGE.DeviceRenderTier.sd
+      return 0.85
+    end if
+    return 1.0
+  end function
+
+end namespace
+
+' The Ethereal Light he carries once Father Edmund has blessed him (Items.ETHEREAL_LIGHT): faint and
+' cool, so it shows the ground round him without washing out the night
+namespace KnightLight
+
+  ' RGB, a pale moonlit blue (tools/ethereal-light-icon.js draws the icon in it)
+  const COLOR = &h8CB4FF
+  const INTENSITY = 0.6
+  const RANGE_METRES = 5
+  ' Above his head, so it falls on the ground and walls round him rather than edge-on
+  const HEIGHT_METRES = 2.2
+  ' How far he goes before it catches up. Each move relights everything shaded (about 12 ms a
+  ' move on the Express), so on HD and SD Rokus he gets further ahead of it (#839).
+  const STEP_METRES = 0.75
+  const STEP_METRES_LOW_TIER = 2.5
+
+  ' How far he goes before it catches up on this Roku, in metres
+  function stepMetres() as float
+    tier = BGE.getDeviceRenderTier()
+    if tier = BGE.DeviceRenderTier.hd or tier = BGE.DeviceRenderTier.sd
+      return STEP_METRES_LOW_TIER
+    end if
+    return STEP_METRES
+  end function
+
+end namespace

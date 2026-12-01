@@ -11,6 +11,8 @@ Each level is a bundle of draw-quality settings: how far the camera draws, how m
 slices a ground plane uses, how small triangles are drawn, and when billboards can
 use a cheaper draw call.
 
+![The same view in examples/flightSim at Basic (left) and Ultra (right): Basic draws fewer, wider voxel columns and fades the far hills into fog much sooner](images/render-quality-basic-vs-ultra.jpg)
+
 ## Default: chosen for the device
 
 You don't need to do anything. When your `Game` is created, the engine picks a
@@ -106,6 +108,23 @@ game struggling.
 m.qualityOptions = {fixedDrawDistance: true}
 ```
 
+### Per device
+
+On top of the level, the whole session draws at a scale picked once from the device: half
+the distance on one that starts at Basic or Low (a Roku Express, say), the full distance
+elsewhere. Adaptive quality never changes it, and it applies with fog or `fixedDrawDistance`
+on too, so a fog's edge moves in with it. Fog silhouettes (a `silhouetteReach` over 1) and
+lights (a `fadeDistanceScale` over 1) still reach as far as they would at the full distance,
+so the skyline and far torches stay put. On an Express, this takes a frame in thirdPerson's
+town from ~155 ms to ~130 ms.
+
+Change it with `game.setDrawDistanceScale()`, e.g. from a player's draw distance setting,
+or to draw the full distance on every device:
+
+```brighterscript
+game.setDrawDistanceScale(1)
+```
+
 The distance actually used is
 `camera.getEffectiveMaxDrawDistance()`, which is also capped per device to avoid
 running out of memory: 900 in the simulator, 1000 on an HD Roku, 2500 on an FHD one.
@@ -143,6 +162,11 @@ camera) reuses last frame's rendering instead of drawing again:
 - `billboardReuseMaxAngleDegrees` - how far the direction it's seen from may turn before it's
   redrawn. 180 (no limit) up to Medium, 20 at High, 10 at Ultra.
 
+Model impostors (a `DrawableModel` reusing its last drawing while the camera moves) have their
+own: `modelImpostorError`, `modelImpostorMaxSizeChange`, `modelImpostorMaxAngleDegrees`,
+`modelImpostorMaxDepthRatio` and the rest, with values at every level. See
+[Model Impostors](/model-impostors#quality-settings).
+
 ## Walls
 
 [`DrawableWalls`](/drawables-and-scene-objects) (and `DrawableGridWalls`) draws one strip per
@@ -167,11 +191,22 @@ about one rect per band it spans, so smaller bands follow it more closely for mo
 
 | Level  | `fogSilhouetteBand` |
 | ------ | ------------------- |
-| Basic  | 8                   |
-| Low    | 6                   |
+| Basic  | 16                  |
+| Low    | 8                   |
 | Medium | 4                   |
 | High   | 3                   |
 | Ultra  | 2                   |
+
+With fog on, the far ground fades into the fog colour in `fogGroundBands` steps (see
+`fog.groundFade`), one rect each.
+
+| Level  | `fogGroundBands` |
+| ------ | ---------------- |
+| Basic  | 4                |
+| Low    | 6                |
+| Medium | 8                |
+| High   | 12               |
+| Ultra  | 16               |
 
 Past `wallLodDistanceFraction` of the current draw distance, walls draw one strip per two rays,
 twice as wide: far walls are small on screen, and each strip costs about the same however big

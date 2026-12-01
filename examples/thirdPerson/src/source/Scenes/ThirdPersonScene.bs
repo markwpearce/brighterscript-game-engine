@@ -4,13 +4,26 @@ import "../CombatDirector.bs"
 import "../Hud.bs"
 import "../PerfLog.bs"
 import "../TownStory.bs"
+import "../GameSave.bs"
+import "../SaveData.bs"
+import "../RunData.bs"
+import "../Bonfires.bs"
+import "../Entities/Bonfire.bs"
+import "../Entities/CoinMarker.bs"
+import "../Menus/MenuTheme.bs"
+import "../Menus/ShopPanel.bs"
+import "../Items.bs"
+import "../GameAudio.bs"
+import "../Audio.bs"
 import "pkg:/source/story/DialogueView.bs"
 import "pkg:/source/utils/Interactables.bs"
 import "pkg:/source/engine/ui/Theme.bs"
 import "pkg:/source/engine/colliders/SolidWorld.bs"
 import "pkg:/source/engine/sceneFlow/SceneExits.bs"
 import "pkg:/source/utils/RespawnTimer.bs"
+import "pkg:/source/utils/deviceRenderTier.bs"
 import "pkg:/source/engine/renderer/cameras/GridWallsCameraBoom.bs"
+import "pkg:/source/engine/gridMaps/CharGrid.bs"
 
 ' The `at=<col>,<row>[,<heading in degrees>]` deep link (see ThirdPersonScene.parseAt())
 interface AtCell extends roAssociativeArray
@@ -21,8 +34,38 @@ interface AtCell extends roAssociativeArray
   hasHeading as boolean
 end interface
 
-' What every playable scene shares: the knight, the chase camera, the HUD, the control hints,
-' respawning and the walls bodies slide along. Subclasses load in onLoad() with
+' Where the knight wakes beside a bonfire, in world units
+interface BonfireWake extends roAssociativeArray
+  x as float
+  z as float
+  ' Radians, facing the fire (so the camera behind him isn't over it)
+  heading as float
+end interface
+
+' Scene exits that play the door sound as the knight goes through, and keep him from dying in
+' the fade-out: the next scene would wake him at full, a free heal
+class DoorExits extends BGE.SceneExits
+
+  ' The knight's (the run's) health, set by addKnight()
+  health as BGE.Health = invalid
+
+  sub new(game as BGE.Game)
+    super(game)
+  end sub
+
+  protected override sub onLeave(sceneExit as BGE.SceneExit)
+    Audio.current(m.game).play("door")
+    ' only over a fade: an instant change has already run the next scene's addKnight(), which
+    ' clears this (the knight never ticks his invulnerability down)
+    if invalid <> m.health and sceneExit.fadeSeconds > 0
+      m.health.makeInvulnerable(1)
+    end if
+  end sub
+
+end class
+
+' What every playable scene shares: the knight, the chase camera, the HUD, respawning
+' and the walls bodies slide along. Subclasses load in onLoad() with
 ' loadSceneBitmaps()/loadSceneAtlas()/loadSceneModels() (the engine frees what a visit owns and
 ' its lights, added with addLight(), when the game leaves the scene), build
 ' their world in onCreate() and call addKnight(), then add their ways out to `exits`, and
@@ -31,6 +74,8 @@ end interface
 class ThirdPersonScene extends BGE.GameScene
 
   knight as Knight
+  ' The music here (a MusicTrack), started as the scene is entered; set it in the constructor
+  musicTrack as string = MusicTrack.none
   cameraRig as BGE.OrbitCamera
   director as CombatDirector = new CombatDirector()
   hud as Hud = invalid
@@ -44,7 +89,7 @@ class ThirdPersonScene extends BGE.GameScene
 
   ' Ways out of the scene, cleared by addKnight(); once one is taken there's nothing more to do
   ' this visit
-  protected exits as BGE.SceneExits
+  protected exits as DoorExits
   ' Grid walls (crypt, interiors), set before setUpCamera() so the camera boom marches them
   protected wallsMap as BGE.GridWallsMap
   ' Where addKnight() put him, and where he respawns
@@ -58,6 +103,39 @@ class ThirdPersonScene extends BGE.GameScene
   talkView as BGE.Story.DialogueView = invalid
   ' How far away, and how far either side of where he faces, someone can be talked to
   talkReach as float = World.metres(2.4)
+  ' This place's bonfires to rest at (addBonfires()), with ids "bonfire:<Bonfires id>", and where
+  ' the knight wakes beside each, and the Bonfire entities, by Bonfires id
+  bonfires as BGE.Interactables = new BGE.Interactables()
+  bonfireWakes as roAssociativeArray = {}
+  bonfireFires as roAssociativeArray = {}
+  ' Resting is refused with an awake enemy this close
+  restSafeDistance as float = World.metres(12)
+  ' Dying wakes him at the last bonfire rested at, even in another scene. Off: he gets up here.
+  respawnsAtBonfire as boolean = true
+  ' The coins dropped at the last death, when they're in this place
+  coinMarker as CoinMarker = invalid
+  ' Walking this close to the marker picks the coins up
+  coinPickupReach as float = World.metres(1.2)
+  ' The merchant asked to show his wares; the shop opens when the conversation ends
+  private shopPending as boolean = false
+  ' Lord Aldric's last words posted "theEnd": the credits roll when the conversation ends
+  private endingPending as boolean = false
+  ' Coins were spent at an altar, or the Ethereal Light given: saved when the conversation ends, so
+  ' the save isn't mid-dialogue
+  private savePending as boolean = false
+  ' Father Edmund gave the Ethereal Light: its banner shows when the conversation ends
+  private lightBannerPending as boolean = false
+  ' The death has been dealt with (coins dropped, saved), until he respawns
+  private deathHandled as boolean = false
+  ' A respawn has asked for another scene; nothing more to do this visit
+  private respawnLeaving as boolean = false
+  ' A scene change the story asked for (the ending), tried each frame until its fade starts
+  private leaveSceneName as string = ""
+  private leaveSceneArgs as roAssociativeArray = invalid
+  ' That fade has started: the knight can't talk, fight or die in it
+  private leaving as boolean = false
+  ' Debug deep link `die=<seconds>`: the knight dies this long after arriving (0 is off)
+  private dieAfterSeconds as float = 0
 
   ' Camera spin speed with no input (deep link `orbit`), for repeatable measurements
   autoOrbit as float = 0
@@ -81,14 +159,36 @@ class ThirdPersonScene extends BGE.GameScene
   sub new(game as BGE.Game)
     super(game)
     m.hud = new Hud(game)
-    m.exits = new BGE.SceneExits(game)
+    m.exits = new DoorExits(game)
   end sub
 
   ' Deep links every scene takes: `orbit=<-1..1>`, `walk=<seconds>`, `tilt=<radians>`, `lockZone=<0..1>`, `zoom=<camera zoom>` and `perf=1` (or `perf=phases`, frame rate only;
   ' `runid=<id>` tags its console lines)
+  ' It also saves the game, arriving here (see GameSave.saveArrival()).
+  ' Debug deep links: `die=<seconds>` kills the knight that long after arriving, `coins=<n>` sets
+  ' the coins carried, `gear=<id>,...` gives and equips weapons and shields, `items=<id>,...`
+  ' gives any items, `health=<percent>` wounds him (the run's health, so it lasts).
   protected sub readCommonArgs(args as roAssociativeArray)
     params = new BGE.LaunchParams(args)
     m.params = params
+    m.dieAfterSeconds = params.getFloat("die", 0)
+    state = RunData.current()
+    if params.has("coins")
+      state.coins = params.getInt("coins", 0)
+    end if
+    for each id in m.idList("items")
+      state.grantItem(id)
+    end for
+    for each id in m.idList("gear")
+      state.grantItem(id)
+      state.equip(id)
+    end for
+    if params.has("health")
+      health = state.knightHealth
+      health.current = BGE.Math.Max(1, health.max * params.getFloat("health", 100) / 100)
+    end if
+    SaveData.current().saveArrival(m.game, m.name, args)
+    Audio.current(m.game).playArea(m.musicTrack)
     m.autoOrbit = params.getFloat("orbit", m.autoOrbit)
     m.walkSeconds = params.getFloat("walk", m.walkSeconds)
     m.startTilt = params.getFloat("tilt", m.startTilt)
@@ -107,6 +207,21 @@ class ThirdPersonScene extends BGE.GameScene
     end if
   end sub
 
+  ' A comma-separated deep link's values (`gear=a,b`), none when it's missing
+  private function idList(name as string) as string[]
+    ids = [] as string[]
+    text = m.params.getString(name)
+    if text = ""
+      return ids
+    end if
+    for each part in text.split(",")
+      if part.trim() <> ""
+        ids.push(part.trim())
+      end if
+    end for
+    return ids
+  end function
+
   ' The `at=<col>,<row>[,<heading in degrees>]` measuring deep link, or invalid. Where it's
   ' given it wins over where a scene change would put the knight.
   protected function parseAt() as AtCell
@@ -121,6 +236,55 @@ class ThirdPersonScene extends BGE.GameScene
     return at
   end function
 
+  ' Which place this is, for the dropped coins and bonfires: the scene's name (the crypt adds its
+  ' level or forest glade)
+  function placeKey() as string
+    return m.name
+  end function
+
+  ' The id of the enemy on this place's `cell`: Enemy.spawnId, so a killed one stays dead
+  protected function spawnId(cell as BGE.CharGridCell) as string
+    return `${m.placeKey()}:${cell.col},${cell.row}`
+  end function
+
+  ' The enemy on this place's `cell` was killed since the last rest or death: leave it out
+  protected function isSlain(cell as BGE.CharGridCell) as boolean
+    return RunData.current().isSlain(m.spawnId(cell))
+  end function
+
+  ' The bonfires in this place (Bonfires.all()), on `grid`'s cells, each with a small solid round
+  ' it. Call before placing the knight, so bonfireWake() can find them.
+  protected sub addBonfires(grid as BGE.CharGrid, solids as BGE.SolidWorld)
+    here = m.placeKey()
+    for each spot in Bonfires.all()
+      if Bonfires.placeKey(spot) = here
+        center = grid.cellCenter(spot.col, spot.row)
+        fire = new Bonfire(m.game)
+        m.game.addEntity(fire, {x: center.x, z: center.z, id: spot.id, lit: RunData.current().isLit(spot.id)})
+        m.bonfireFires[spot.id] = fire
+        item = m.bonfires.add(fire, "bonfire:" + spot.id, "rest at the bonfire", spot.id)
+        item.radius = World.metres(0.7)
+        half = World.metres(0.6)
+        solids.addSolid(center.x - half, center.z - half, half * 2, half * 2)
+        ' 2 m from the fire toward the wake cell (a crypt cell is 6 m), facing it
+        away = BGE.Math.flatDirection(center, grid.cellCenter(spot.wakeCol, spot.wakeRow))
+        m.bonfireWakes[spot.id] = {
+          x: center.x + away.x * World.metres(2),
+          z: center.z + away.z * World.metres(2),
+          heading: BGE.Math.headingOf(BGE.Math.VectorOps.scale(away, -1))
+        }
+      end if
+    end for
+  end sub
+
+  ' Where a scene change to Bonfires.sceneArgs() puts the knight (args.bonfire), or invalid
+  protected function bonfireWake(args as roAssociativeArray) as BonfireWake
+    if invalid = args.bonfire
+      return invalid
+    end if
+    return m.bonfireWakes[args.bonfire]
+  end function
+
   ' A scene's draw distance in world units: `draw=<metres>` (measuring) overrides `metres`
   protected function drawDistance(metres as float) as float
     draw = m.params.getFloat("draw")
@@ -133,14 +297,28 @@ class ThirdPersonScene extends BGE.GameScene
   ' Queues `paths` (name: path) for this visit (see GameScene.loadSceneBitmap()); `shared` ones,
   ' which other scenes use too, are kept after it
   protected sub loadSceneBitmaps(loader as BGE.AssetLoader, paths as roAssociativeArray, shared = false as boolean)
+    ' Smaller on an HD Roku (64 MB of texture memory, #685): the 2048x512 sky is drawn upscaled anyway
+    hdSizes = {nightSky: {width: 1024, height: 256}}
+    tier = BGE.getDeviceRenderTier()
+    hd = tier = BGE.DeviceRenderTier.hd or tier = BGE.DeviceRenderTier.sd
     for each name in paths
-      m.loadSceneBitmap(loader, name, paths[name], {}, shared)
+      options = {} as BGE.BitmapLoadOptions
+      if hd and invalid <> hdSizes[name]
+        options = hdSizes[name]
+      end if
+      m.loadSceneBitmap(loader, name, paths[name], options, shared)
     end for
   end sub
 
-  ' Queues pkg:/sprites/<name>.json for this visit, or for good if `shared`
+  ' Queues pkg:/sprites/<name>.json for this visit, or for good if `shared`. On an HD Roku the
+  ' sheets load at 75% (#683), except the knight's at 85%: he's drawn big, right in front of the
+  ' camera, but his sheet is the biggest.
   protected sub loadSceneAtlas(loader as BGE.AssetLoader, name as string, shared = false as boolean)
-    m.loadSceneSpriteAtlas(loader, name, `pkg:/sprites/${name}.json`, {}, shared)
+    options = {} as BGE.SpriteAtlasLoadOptions
+    if name = "knight"
+      options.scale = KnightSheets.scale()
+    end if
+    m.loadSceneSpriteAtlas(loader, name, `pkg:/sprites/${name}.json`, options, shared)
   end sub
 
   ' Queues `paths` (name: .obj path) for this visit
@@ -177,6 +355,10 @@ class ThirdPersonScene extends BGE.GameScene
     ' atlases unload
     m.talkers = new BGE.Interactables()
     m.talkTarget = invalid
+    m.bonfires = new BGE.Interactables()
+    m.bonfireWakes = {}
+    m.bonfireFires = {}
+    m.coinMarker = invalid
     m.walls = invalid
     m.director = new CombatDirector()
     m.knight = invalid
@@ -190,10 +372,22 @@ class ThirdPersonScene extends BGE.GameScene
     m.director.viewHeading = m.cameraRig.heading
     m.hud.update(dt, m.knight)
     m.director.update(dt)
+    ' leaving through an exit (DoorExits keeps him alive in the fade-out)
+    if m.exits.hasLeft()
+      return true
+    end if
+    if m.leaving or m.leaveSceneName <> ""
+      m.tryLeave()
+      return true
+    end if
     if not m.knight.isAlive()
       ' a conversation doesn't carry on past a death
       if invalid <> m.talkView
         m.talkView.close()
+      end if
+      if not m.deathHandled
+        m.deathHandled = true
+        m.onKnightDied()
       end if
       m.respawnTimer.start()
       if m.respawnTimer.update(dt)
@@ -201,30 +395,159 @@ class ThirdPersonScene extends BGE.GameScene
       end if
       return true
     end if
-    return m.updateTalk() or m.exits.hasLeft()
+    m.updateDebugDeath(dt)
+    m.updateDroppedCoins()
+    return m.updateTalk()
   end function
 
-  ' Once respawnTimer runs out: no enemies, the knight back where he started, then onRespawn()
+  ' The `die=<seconds>` debug deep link
+  private sub updateDebugDeath(dt as float)
+    if m.dieAfterSeconds <= 0
+      return
+    end if
+    m.dieAfterSeconds -= dt
+    if m.dieAfterSeconds <= 0
+      m.knight.kill()
+    end if
+  end sub
+
+  ' The moment he dies: every coin carried drops where he fell (losing any dropped before), every
+  ' slain enemy will be back, as after a rest, and the game is saved, so quitting can't undo it
+  private sub onKnightDied()
+    state = RunData.current()
+    state.dropCoins(m.placeKey(), m.knight.position.x, m.knight.position.z)
+    state.reviveEnemies()
+    m.placeCoinMarker()
+    SaveData.current().saveProgress(m.game)
+  end sub
+
+  ' The marker on the dropped coins, if they're in this place; the old one goes
+  private sub placeCoinMarker()
+    if invalid <> m.coinMarker
+      m.coinMarker.invalidate()
+      m.coinMarker = invalid
+    end if
+    dropped = RunData.current().droppedCoins
+    if invalid = dropped or dropped.scene <> m.placeKey()
+      return
+    end if
+    marker = new CoinMarker(m.game)
+    m.game.addEntity(marker, {x: dropped.x, z: dropped.z})
+    m.coinMarker = marker
+  end sub
+
+  ' Picks the dropped coins up when he walks onto their marker
+  private sub updateDroppedCoins()
+    if invalid = m.coinMarker
+      return
+    end if
+    dx = m.coinMarker.position.x - m.knight.position.x
+    dz = m.coinMarker.position.z - m.knight.position.z
+    if dx * dx + dz * dz > m.coinPickupReach * m.coinPickupReach
+      return
+    end if
+    amount = RunData.current().recoverCoins()
+    m.coinMarker.invalidate()
+    m.coinMarker = invalid
+    m.hud.showBanner(`RECOVERED ${amount} COINS`, 3)
+    Audio.current(m.game).play("coin")
+    SaveData.current().saveProgress(m.game)
+  end sub
+
+  ' Once respawnTimer runs out. With a bonfire rested at, he wakes beside it, in another scene if
+  ' it's elsewhere (enemies, but not bosses, come back: onKnightDied() revived them). Without one, he gets up
+  ' where he came into this place. Then onRespawn().
   private sub respawnKnight()
+    if m.respawnLeaving
+      return
+    end if
+    spot = invalid
+    state = RunData.current()
+    if state.bonfireId <> ""
+      spot = Bonfires.get(state.bonfireId)
+    end if
+    if not m.respawnsAtBonfire
+      spot = invalid
+    end if
+    if invalid <> spot and Bonfires.placeKey(spot) <> m.placeKey()
+      ' false while another fade runs: tried again next frame
+      m.respawnLeaving = m.game.changeSceneWithFade(spot.scene, Bonfires.sceneArgs(spot))
+      return
+    end if
+    wake = invalid
+    if invalid <> spot
+      wake = m.bonfireWakes[spot.id]
+    end if
+    if invalid <> wake
+      m.knight.respawn(wake.x, wake.z)
+      m.knight.rotation.y = wake.heading
+    else
+      m.knight.respawn(m.startX, m.startZ)
+    end if
+    m.deathHandled = false
+    m.resetEnemies()
+  end sub
+
+  ' Every enemy gone, then onRespawn() puts them back
+  private sub resetEnemies()
+    ' a rest can come the frame after the killing blow, before onUpdate() has seen it
+    m.noteBossDeath()
     m.director.clearEnemies()
     if invalid <> m.walls
       m.walls.untrackAll()
     end if
-    m.knight.respawn(m.startX, m.startZ)
     m.trackBody(m.knight)
     m.onRespawn()
   end sub
 
-  ' After a respawn, e.g. to put the enemies back
+  ' Before a respawn or a rest clears the enemies: a scene with a boss notices here one that died
+  ' since its last onUpdate(), so onRespawn() doesn't bring it back
+  protected sub noteBossDeath()
+  end sub
+
+  ' After a respawn or a rest, to put the enemies back: bosses only while they live,
+  ' the rest unless slain since the last rest or death (isSlain(), and give each its spawnId())
   protected sub onRespawn()
   end sub
 
-  ' The knight (heading in radians, 0 faces -z), and the particle bursts hits spray. Call before
+  ' Rests at a bonfire: full health, draughts refilled, the scene's enemies back in their places,
+  ' and the game saved with this bonfire to wake at. Refused with an enemy awake nearby.
+  private sub rest(bonfireId as string)
+    ' the press that rested doesn't swing or roll too (the knight updates after the scene): a
+    ' gamepad's A arrives as both "ok" (attack) and "0" (dodge)
+    m.game.controls.blockPressedActions()
+    if m.enemyNear()
+      m.hud.showBanner("YOU CANNOT REST WITH ENEMIES NEAR", 2.5)
+      return
+    end if
+    m.knight.respawn(m.knight.position.x, m.knight.position.z)
+    firstTime = RunData.current().rest(bonfireId)
+    Audio.current(m.game).play("bonfire")
+    m.resetEnemies()
+    SaveData.current().saveProgress(m.game)
+    if firstTime
+      fire = m.bonfireFires[bonfireId] as Bonfire
+      if invalid <> fire
+        fire.light()
+      end if
+      m.hud.showBanner("BONFIRE LIT", 3)
+    else
+      m.hud.showBanner("RESTED", 3)
+    end if
+  end sub
+
+  ' The knight (heading in radians, 0 faces -z), with the run's health (RunState.knightHealth),
+  ' and the particle bursts hits spray. Call before
   ' adding enemies and exits: it starts a fresh CombatDirector and clears the exits, since
   ' scenes are reused and the last visit's are gone.
   protected sub addKnight(x as float, z as float, heading as float)
     m.startX = x
     m.startZ = z
+    m.deathHandled = false
+    m.respawnLeaving = false
+    m.leaveSceneName = ""
+    m.leaveSceneArgs = invalid
+    m.leaving = false
     m.respawnTimer.cancel()
     m.exits.clear()
     m.director = new CombatDirector()
@@ -234,7 +557,19 @@ class ThirdPersonScene extends BGE.GameScene
 
     player = new Knight(m.game)
     m.game.addEntity(player, {x: x, z: z, heading: heading, director: m.director})
+    ' the run's health, so he arrives as wounded as he left; up at full after a death
+    health = RunData.current().knightHealth
+    if not health.isAlive()
+      health.refill()
+    end if
+    ' the last exit's fade-out guard
+    health.makeInvulnerable(0)
+    player.health = health
+    m.exits.health = health
     m.knight = player
+    ' no lag chunk for a wound brought from the last scene
+    m.hud.resetHealth(player)
+    m.placeCoinMarker()
   end sub
 
   ' Someone the knight can walk up to and talk to (OK), starting the story at `node`
@@ -247,15 +582,19 @@ class ThirdPersonScene extends BGE.GameScene
   private function updateTalk() as boolean
     m.talkTarget = m.talkerInReach()
     if invalid <> m.talkTarget and m.game.controls.isActionPressed("attack")
+      if invalid <> m.bonfires.get(m.talkTarget.id)
+        m.rest(m.talkTarget.data as string)
+        return false
+      end if
       return m.startTalk(m.talkTarget)
     end if
     return false
   end function
 
   ' Opens the dialogue box on the target's node. The box is modal, so the game is paused until the
-  ' conversation ends, and the OK that closed it can't swing: popModal() blocks held buttons until
-  ' they're released.
-  private function startTalk(target as BGE.Interactable) as boolean
+  ' conversation ends, and neither the OK that opened it nor the one that closed it can swing:
+  ' pushModal() and popModal() block the attack action until the button is released.
+  protected function startTalk(target as BGE.Interactable) as boolean
     view = new BGE.Story.DialogueView(m.game, TownStory.session(m.game))
     view.theme = m.talkTheme()
     view.speakerFontName = "default"
@@ -279,38 +618,122 @@ class ThirdPersonScene extends BGE.GameScene
     return true
   end function
 
-  ' The box's colours: a dark panel, gold speaker, cream text
+  ' The box's colours: the menus' look
   private function talkTheme() as BGE.UI.Theme
     theme = new BGE.UI.Theme()
-    theme.panelBackgroundColor = &h0A0806E0
-    theme.panelTitleColor = &hE0B050FF
-    theme.panelTextColor = &hE8E4DCFF
-    theme.backgroundColor = &h1A1410FF
-    theme.foregroundColor = &hD8D0C0FF
-    theme.borderColor = &hA08040FF
-    theme.focusedBorderColor = &hF0C860FF
-    theme.hoveredBackgroundColor = &h3A2A18FF
-    theme.disabledColor = &h707070FF
+    MenuTheme.apply(theme)
     return theme
   end function
 
-  ' The DialogueView's listener: the conversation has ended (or been left)
+  ' The DialogueView's listener: the conversation has ended (or been left). The merchant's
+  ' "openShop" post opens the shop once it has, and Aldric's "theEnd" rolls the credits.
   sub onDialogueEnded(view as BGE.Story.DialogueView, cancelled as boolean)
     m.talkView = invalid
+    if m.savePending
+      m.savePending = false
+      SaveData.current().saveProgress(m.game)
+    end if
+    if m.lightBannerPending
+      m.lightBannerPending = false
+      m.hud.showBanner("RECEIVED " + UCase(Items.get(Items.ETHEREAL_LIGHT).name), 3)
+    end if
+    if m.endingPending
+      ' even if left early: the story has already marked the ending seen
+      m.endingPending = false
+      m.rollCredits()
+      return
+    end if
+    if m.shopPending and not cancelled and m.knight.isAlive()
+      shop = new ShopPanel(m.game)
+      shop.open()
+    end if
+    m.shopPending = false
   end sub
 
-  ' The nearest talker in front of the knight and within talkReach, while he's free to talk
+  ' The merchant's story post: show the wares when the conversation ends. Aldric's theEnd: the
+  ' credits when it ends. The knight's draughtDrunk: the drinking sound. An altar's remember: the
+  ' bonfire's sound, and the coins spent are saved once it ends. Father Edmund's first blessing
+  ' (etherealLight): the Ethereal Light, lit over the knight at once and saved once it ends.
+  override sub onGameEvent(eventName as string, data as roAssociativeArray)
+    if eventName = "openShop"
+      m.shopPending = true
+    else if eventName = "theEnd"
+      m.endingPending = true
+    else if eventName = "draughtDrunk"
+      Audio.current(m.game).play("drink")
+    else if eventName = "remember"
+      Audio.current(m.game).play("bonfire")
+      m.savePending = true
+    else if eventName = "etherealLight"
+      if RunData.current().grantItem(Items.ETHEREAL_LIGHT)
+        Audio.current(m.game).play("bonfire")
+        m.lightBannerPending = true
+        if invalid <> m.knight
+          m.knight.refreshCarriedLight()
+        end if
+      end if
+      m.savePending = true
+    end if
+  end sub
+
+  ' The end of the game: saved (Continue wakes in the finished town), then the title screen rolls
+  ' the credits
+  private sub rollCredits()
+    SaveData.current().saveProgress(m.game)
+    m.leaveTo("TitleScene", {ending: true})
+  end sub
+
+  ' Changes scene with a fade, retrying while another fade runs; from then on beginUpdate()
+  ' skips the rest of the update
+  protected sub leaveTo(sceneName as string, args as roAssociativeArray)
+    m.leaveSceneName = sceneName
+    m.leaveSceneArgs = args
+    m.tryLeave()
+  end sub
+
+  private sub tryLeave()
+    if m.leaveSceneName = ""
+      return
+    end if
+    if m.game.changeSceneWithFade(m.leaveSceneName, m.leaveSceneArgs)
+      m.leaveSceneName = ""
+      m.leaveSceneArgs = invalid
+      m.leaving = true
+    end if
+  end sub
+
+  ' The nearest talker in front of the knight and within talkReach, else a bonfire, while he's
+  ' free to talk
   private function talkerInReach() as BGE.Interactable
     if not m.knight.isAlive() or (m.knight.clock.state <> KnightState.idle and m.knight.clock.state <> KnightState.run)
       return invalid
     end if
-    return m.talkers.nearestInArc(m.knight.position, m.knight.rotation.y, m.talkReach, BGE.Math.PI / 3)
+    target = m.talkers.nearestInArc(m.knight.position, m.knight.rotation.y, m.talkReach, BGE.Math.PI / 3)
+    ' OK swings in a fight: no altar (or anyone) to pause it and heal at
+    if invalid <> target and m.enemyNear()
+      target = invalid
+    end if
+    if invalid = target
+      target = m.bonfires.nearestInArc(m.knight.position, m.knight.rotation.y, m.talkReach, BGE.Math.PI / 3)
+    end if
+    return target
+  end function
+
+  ' An enemy is awake within restSafeDistance
+  private function enemyNear() as boolean
+    for each foe in m.director.enemies
+      if foe.isAwake() and m.knight.distanceTo(foe) < m.restSafeDistance
+        return true
+      end if
+    end for
+    return false
   end function
 
   ' The town's fog, which the graveyard shares: buildings fade into it rather than turning
   ' see-through, and casters stay on the skyline past the draw distance. Its backdrop uses the
   ' scene's "fog" bitmap, when loaded. Measuring: `hull=0` gives the buildings box silhouettes
-  ' instead of their outlines, `lead=<n>` sets Fog.silhouetteOpacityLead.
+  ' instead of their outlines, `lead=<n>` sets Fog.silhouetteOpacityLead, `groundfade=0` turns
+  ' off Fog.groundFade.
   ' `fog=0` leaves it off, in both.
   protected sub useTownFog(args as roAssociativeArray)
     ' kept for the whole run: walking through the gate doesn't carry launch args
@@ -342,6 +765,12 @@ class ThirdPersonScene extends BGE.GameScene
     end if
     if globals.fogLead <> invalid
       camera.fog.silhouetteOpacityLead = globals.fogLead
+    end if
+    if args.groundfade <> invalid
+      globals.fogGroundFade = args.groundfade <> "0"
+    end if
+    if globals.fogGroundFade <> invalid
+      camera.fog.groundFade = globals.fogGroundFade
     end if
   end sub
 
@@ -462,41 +891,27 @@ class ThirdPersonScene extends BGE.GameScene
     end if
   end sub
 
-  ' The control hints, top right: the bound actions from the control map, two to a line, then the
-  ' stick axes and the remote-only debug key, which aren't actions
-  protected function hintLines() as string[]
-    lines = ["Move: L stick / D-pad    Camera: R stick"]
-    texts = [] as string[]
-    for each binding in m.game.controls.describeBindings()
-      texts.push(binding.text)
-    end for
-    texts.push("Debug (cycle): *")
-    for i = 0 to texts.count() - 1 step 2
-      hintLine = texts[i]
-      if i + 1 < texts.count()
-        hintLine += "    " + texts[i + 1]
-      end if
-      lines.push(hintLine)
-    end for
-    return lines
+  ' A line for the debug panels' last level (entity details), top right
+  protected function debugStatus() as string
+    return `State: ${m.knight.clock.state}`
   end function
 
   override sub onDrawEnd(renderObj as BGE.Renderer, uiRenderObj as BGE.Renderer)
     font = m.game.getFont("default")
-    ' The UI canvas is screen-sized; the hints sit top right (the HUD bars are top left), inside
-    ' the title-safe area
     center = uiRenderObj.getCanvasCenter()
-    lineHeight = font.GetOneLineHeight()
-    hintsRight = center.x * 2 * 0.9
-    y = center.y * 2 * 0.1
-    for each textLine in m.hintLines()
-      uiRenderObj.DrawText(textLine, hintsRight, y, BGE.Colors.White, font, "right")
-      y += lineHeight
-    end for
+    if m.game.isDebugDrawingEntityDetails()
+      ' inside the title-safe area, clear of the HUD bars top left
+      uiRenderObj.DrawText(m.debugStatus(), center.x * 2 * 0.9, center.y * 2 * 0.1, BGE.Colors.White, font, "right")
+    end if
 
     m.hud.draw(uiRenderObj)
-    ' the dialogue box draws itself while it's open
-    if invalid = m.talkView and invalid <> m.talkTarget
+    ' a banner doesn't outlive the knight
+    if not m.knight.isAlive()
+      m.hud.hideBanner()
+    end if
+    m.hud.drawBanner(uiRenderObj)
+    ' the dialogue box draws itself while it's open; no prompt under a menu or the shop
+    if invalid = m.talkView and invalid <> m.talkTarget and not m.game.isModalOpen()
       uiRenderObj.DrawText(m.talkers.promptFor(m.talkTarget, "OK / X"), center.x, center.y * 2 * 0.82, &hF0E0B0FF, font, "center")
     end if
     if not m.knight.isAlive()

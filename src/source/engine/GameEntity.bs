@@ -21,6 +21,7 @@ import "drawables/DrawableRectangle.bs"
 import "drawables/DrawableSphere.bs"
 import "drawables/Image.bs"
 import "drawables/Sprite.bs"
+import "drawables/SpriteLayer.bs"
 import "Game.bs"
 import "GameInput.bs"
 import "GameTimer.bs"
@@ -71,6 +72,22 @@ namespace BGE
     ' update when it moves (a frame late if moved by a tween or in onPostUpdate()) - after
     ' changing one in place, call Collider.markChanged().
     isStatic as boolean = false
+
+    ' An idle entity has no per-frame logic, so the game loop never visits it: no onUpdate(),
+    ' onInput()/onControls()/onECPInput()/onECPKeyboard()/onAudioEvent()/onUrlEvent(), no
+    ' onDrawBegin()/onDrawEnd(), and velocity isn't applied. Its drawables still update and draw,
+    ' flashes and invalidateAfter() still tick, it still gets onPause()/onResume()/onChangeScene()/
+    ' onGameEvent()/onQualityChanged(), and if it has colliders, it still collides (onCollision()
+    ' and the rest, unless isStatic).
+    ' Nothing checks whether it moved: after changing position/rotation/scale, call markMoved().
+    ' Pass `idle: true` in the constructor args or set it before Game.addEntity() returns (e.g. in
+    ' onCreate()); after that, use setIdle(), which takes effect at the start of the next frame.
+    ' Meant for scenery: trees, rocks, torches.
+    idle as boolean = false
+    ' Used internally by Game: is this entity in Game.idleEntities?
+    inIdleList as boolean = false
+    ' Used internally by Game: is this idle entity queued for Game's idle tick?
+    inIdleTickList as boolean = false
 
     ' Set by Drawable.flash() so the game only ticks flashes for entities that have one.
     hasActiveFlash as boolean = false
@@ -232,6 +249,14 @@ namespace BGE
     ' Marks this entity as invalid, so it will be cleared/destroyed at the end of the frame.
     ' Its drawables and the lights added with `addLight()` are removed at once.
     sub invalidate()
+      if m.inIdleList
+        ' so the game destroys it, colliders and all, before the next collision checks
+        m.queueIdleTick()
+      end if
+      if invalid <> m.id and invalid <> m.name and invalid <> m.game
+        ' destroyEntity() can't find the entry once the id is cleared (#810); UI widgets have no name
+        m.game.unregisterEntityId(m.name, m.id)
+      end if
       m.id = invalid
       m.removeLights()
       for each zdrawable in m.drawables
@@ -264,6 +289,19 @@ namespace BGE
       m.dyingDelayMs = delayMs
       m.dyingTimer = new GameTimer()
       m.dyingTimer.mark()
+      if m.inIdleList
+        m.queueIdleTick()
+      end if
+    end sub
+
+
+    ' Used internally (Drawable.flash(), invalidateAfter(), invalidate()): an idle entity has
+    ' something for the game to tick, which it otherwise skips
+    sub queueIdleTick()
+      if m.inIdleList and not m.inIdleTickList
+        m.inIdleTickList = true
+        m.game.addTickingIdleEntity(m)
+      end if
     end sub
 
 
@@ -564,6 +602,9 @@ namespace BGE
         colliderToAdd.owningGame = m.game
         colliderToAdd.ownerEntityId = m.id
         m.game.markColliderUnsynced(m.id)
+        if m.inIdleList
+          m.game.markIdleCollidersChanged()
+        end if
       else
         m.game.log("GameEntity.addCollider() - Collider Name Already Exists: " + colliderName, BGE.Debug.LogLevel.warning)
         return invalid
@@ -604,7 +645,9 @@ namespace BGE
     '
     sub clearAllColliders()
       if invalid <> m.colliders
-        for each colliderKey in m.colliders
+        ' Keys() snapshot - removeCollider() deletes from the map, and deleting during a
+        ' for-each over it skips entries (#811).
+        for each colliderKey in m.colliders.Keys()
           m.removeCollider(colliderKey)
         end for
       end if
@@ -671,6 +714,20 @@ namespace BGE
     function addOrientedSprite(imageName as string, spriteSheet as roBitmap or roBitmap[] or BGE.SpriteFrames, cellWidth as integer, cellHeight as integer, numAngles = 8 as integer, numElevationBands = 1 as integer, args = {} as roAssociativeArray, insertPosition = -1 as integer) as DrawableOrientedSprite
       imageObject = new DrawableOrientedSprite(m, spriteSheet, cellWidth, cellHeight, numAngles, numElevationBands, args)
       return m.addDrawable(imageName, imageObject, insertPosition) as DrawableOrientedSprite
+    end function
+
+    ' Adds a SpriteLayer: frames drawn over `leader` (one of this entity's sprites) in the same
+    ' place, showing whichever cell it shows, e.g. a character's sword over its body. Added after
+    ' the leader, it draws over it.
+    '
+    ' @param {string} imageName - Name of the layer
+    ' @param {BGE.SpriteFrames} frames - frames numbered like the leader's, with the same cell size
+    ' @param {BGE.Sprite} leader - the sprite to follow
+    ' @param [args={}] - any extra properties to set (the leader's draw mode, shading, scale and anchor otherwise)
+    ' @return {SpriteLayer}
+    function addSpriteLayer(imageName as string, frames as BGE.SpriteFrames, leader as BGE.Sprite, args = {} as roAssociativeArray) as SpriteLayer
+      layer = new SpriteLayer(m, frames, leader, args)
+      return m.addDrawable(imageName, layer) as SpriteLayer
     end function
 
     ' Adds a rectangle to be drawn for this entity. The rectangle's top left corner sits at
@@ -814,6 +871,33 @@ namespace BGE
     function movedLastFrame() as boolean
       return m.motionChecker.movedLastFrame
     end function
+
+    ' Turns idle on or off (see `idle`). Takes effect at the start of the next frame, so an
+    ' entity turned idle mid-frame still runs the rest of this one.
+    '
+    ' @param {boolean} isIdle
+    sub setIdle(isIdle as boolean)
+      m.idle = isIdle
+      ' compared with where it's filed, not `idle`, which may have been set directly
+      if isIdle <> m.inIdleList
+        m.game.queueIdleChange(m)
+      end if
+    end sub
+
+    ' Tells the game an idle entity's position, rotation or scale changed: updates its
+    ' transformation matrix and flags it as moved for this frame, so the renderer redraws it
+    ' (and warns if it's isStatic) and its colliders follow. Does nothing for an entity that isn't
+    ' idle: the game loop checks those every frame.
+    sub markMoved()
+      if not m.inIdleList
+        return
+      end if
+      if m.motionChecker.check(m.position, m.rotation, m.scale)
+        m.motionChecker.setTransform(m.position, m.rotation, m.scale)
+        BGE.Math.Matrix44.setFrom(m.transformationMatrix, BGE.Math.getTransformationMatrix(m.position, m.rotation, m.scale))
+      end if
+      m.game.markIdleEntityMoved(m)
+    end sub
 
     ' TODO: work on statics
     '

@@ -136,4 +136,9 @@ async function main() {
   }
 }
 
-main();
+// Run as a script, or require it for listExampleDirs (scripts/check-example-zip-size.js)
+if (require.main === module) {
+  main();
+}
+
+module.exports = { listExampleDirs, EXAMPLES_DIR };

@@ -26,7 +26,7 @@ Real 2D and 3D games on a Roku: chase cameras, voxel terrain, textured 3D models
 - Cameras for third-person games: `OrbitCamera`, `ChaseCamera` and `FollowCamera`, with a camera boom that won't clip through walls, and lock-on. [Third-person cameras](https://markwpearce.github.io/brighterscript-game-engine/third-person-cameras)
 - Voxel terrain you can fly over, from a `.bvox` heightmap or a generated one. [Voxel terrain](https://markwpearce.github.io/brighterscript-game-engine/voxel-terrain)
 - Built to stay smooth on low-end Rokus like the Express: model impostors, fog, occlusion, and render-quality levels that adjust as the frame rate changes. [Render quality](https://markwpearce.github.io/brighterscript-game-engine/render-quality)
-- 3D colliders and raycasts, plus particles with line, rectangle, image and animated shapes.
+- 3D colliders and raycasts, plus particles with line, rectangle, image and animated shapes. [3D colliders](https://markwpearce.github.io/brighterscript-game-engine/colliders-3d)
 
 **2D and worlds**
 - Sprites, animations, shapes, text, parallax layers and tweens.
@@ -43,7 +43,7 @@ Real 2D and 3D games on a Roku: chase cameras, voxel terrain, textured 3D models
 - Asset loading in the background, with loading screens, and an engine splash screen. [Loading assets](https://markwpearce.github.io/brighterscript-game-engine/loading-assets) · [Splash screen](https://markwpearce.github.io/brighterscript-game-engine/splash-screen)
 
 **Roku integration**
-- Use a phone as a gamepad: scan a QR code on the TV, and every player gets their own controller. Real gamepads work too. [Controller input](https://markwpearce.github.io/brighterscript-game-engine/controller-input) · [QR codes](https://markwpearce.github.io/brighterscript-game-engine/qr-codes)
+- Use a phone as a gamepad: scan a QR code on the TV, and every player gets their own controller. A gamepad connected to the phone or computer showing that page works too. [Controller input](https://markwpearce.github.io/brighterscript-game-engine/controller-input) · [QR codes](https://markwpearce.github.io/brighterscript-game-engine/qr-codes)
 - Draw the engine on top of a SceneGraph app, or use its SceneGraph shape components without the game loop. [SceneGraph shapes](https://markwpearce.github.io/brighterscript-game-engine/scenegraph-shapes)
 - Deep links into any scene for testing. [Launch params](https://markwpearce.github.io/brighterscript-game-engine/launch-params)
 
@@ -270,3 +270,21 @@ Thanks also to:
 
 - [RokuCommunity](https://github.com/rokucommunity) for [BrighterScript](https://github.com/rokucommunity/brighterscript), [bslint](https://github.com/rokucommunity/bslint), [roku-deploy](https://github.com/rokucommunity/roku-deploy), and the rest of the tooling that makes this project possible.
 - [Marcelo Lv Cabral](https://github.com/lvcabral) for his work on the Roku/BrightScript community and tooling, including the [BrightScript Simulator](https://github.com/lvcabral/brs-desktop) this engine supports developing against.
+
+## Licensing
+
+### Engine
+
+The engine (`src/`, the published npm/ropm package and the repo's tooling) is under the [MIT License](LICENSE). Third-party code it includes is credited in [`LICENSE-THIRD-PARTY.md`](LICENSE-THIRD-PARTY.md).
+
+### Giving credit
+
+If you make a game with BrighterScript Game Engine, please give it credit. The MIT License doesn't require it, but it helps other Roku developers find the engine. You could:
+
+- keep the engine splash screen on at launch,
+- mention BrighterScript Game Engine on your credits or about screen, or
+- add a credit line to your Roku Channel Store or itch.io listing.
+
+### Examples
+
+The example projects in [`examples/`](examples/) are **not** MIT-licensed. They're under [`examples/LICENSE`](examples/LICENSE): you can build, modify, fork and learn from them, and reuse snippets and boilerplate in your own original games, but you can't publish an example, or a lightly reskinned copy of one, to the Roku Channel Store, itch.io or any other game store. [`examples/quickstart`](examples/quickstart) is the exception: it's MIT, so start your game from it freely. New examples made with `npm run create-example` are under `examples/LICENSE` too, even though the template they're generated from lives in `scripts/`. Third-party assets in the examples keep their own licenses, listed in each example's `CREDITS.md` or README. New assets must be credited there too; CI checks this on pull requests (`npm run check:credits`).

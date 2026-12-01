@@ -204,6 +204,8 @@ has nothing to amortize. Verified fixed: 25 and 30 concurrent `RoundedRectangle`
 completed with zero bitmap-creation failures post-fix (construction time 2213ms/2498ms, max
 heartbeat gap 848ms/627ms - both above the 4-shape demo's ~287ms worst case, but no failures).
 
+> Note: the ~44MB figure describes the eager pool as it was then. `ScratchBitmapPool` now allocates lazily (`defaultInitialCount = 0`, `maxPoolCount = 2`, #454), and shape draws no longer reach it (only mirrored+rotated billboards do). `useBitmapPooling: false` stays because the render is one-shot and has nothing to reuse, and any future scratch use would get an exact-size one-off rather than a full scratch-tier bitmap per shape (#800).
+
 **Found, not fixed**: mixing all four shape types at count 30 still measured 4-6 shapes (of 30)
 silently never completing - no error anywhere, including after adding a diagnostic print to
 `ShapeRenderTask.doRender()`'s one known silent-failure path (a failed primary bitmap create).
@@ -224,6 +226,8 @@ Fixed by defaulting `spec` to empty in XML and only building when it's actually 
 now always sets it exactly once, so exactly one build ever happens per launch.
 
 ### Follow-up investigation (PR #164 review pass): ruled out the Renderer/bitmap-pooling path
+
+> Historical: `drawPinnedCorners()`/`makeIntoTriangle()` below were removed in #454; shape draws no longer use scratch bitmaps.
 
 A later review pass on this PR raised a real concern: `useBitmapPooling: false` (the fix above)
 only skips the `ScratchBitmapPool`'s eager preallocation - `Renderer`'s internal scratch-bitmap
