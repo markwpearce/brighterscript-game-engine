@@ -659,7 +659,7 @@ class PlayScene extends BGE.GameScene
 
   override sub onUpdate(deltaTime as float)
     m.timeLeft.tick(deltaTime)
-    secondsLeft = Int(m.timeLeft.remaining())
+    secondsLeft = -Int(-m.timeLeft.remaining()) ' rounded up, so it starts at 30 and shows 0 only when time is up
     m.timeLabel.setText("Time: " + secondsLeft.toStr())
 
     if not m.timeLeft.isActive()
@@ -760,7 +760,7 @@ class GameOverScene extends BGE.GameScene
 end class
 ```
 
-`onUpdate()` on the scene ticks the timer and updates the time label. When the timer runs out, `changeScene()` switches to the game-over scene and passes the score in its `args`. `onCreate()` on the game-over scene reads it back.
+`onUpdate()` on the scene ticks the timer and updates the time label. `-Int(-x)` rounds up (`Int()` rounds down), so the label starts at 30 and reads 0 only once time is up. When the timer runs out, `changeScene()` switches to the game-over scene and passes the score in its `args`. `onCreate()` on the game-over scene reads it back.
 
 `changeScene()` is deferred until the end of the frame, so it's safe to call from `onUpdate()` or `onInput()`. Each time a scene is entered, its `onCreate()` runs again, which is why `PlayScene` resets the score and the timer there. Anything the old visit added, such as labels and entities, is removed when you leave.
 
