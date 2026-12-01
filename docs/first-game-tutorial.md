@@ -14,7 +14,7 @@ For a topic-by-topic reference once you know what you're looking for, see [Build
 
 ## Before you start
 
-You need a clone of the engine repository with its dependencies installed (`npm install` at the root), and a Roku on your network. Put the Roku's address and developer password in a `.env` file at the root of the repo, as described in [Cloning and Running Examples](https://github.com/markwpearce/brighterscript-game-engine#cloning-and-running-examples) in the README. The tutorial's commands run from the repo root.
+You need a clone of the engine repository with its dependencies installed (`npm install` then `npx ropm install` at the root), and a Roku on your network. Put the Roku's address and developer password in a `.env` file at the root of the repo, as described in [Cloning and Running Examples](https://github.com/markwpearce/brighterscript-game-engine#cloning-and-running-examples) in the README. The tutorial's commands run from the repo root.
 
 Each step ends with a screenshot and a **Try it** line that says what to press and what you should see.
 
@@ -24,9 +24,10 @@ We start from the project template. `npm run create-example` copies it into `exa
 
 ```
 npm run create-example -- coinCollector "Coin Collector"
+cd examples/coinCollector && npm install && cd ../..
 ```
 
-Delete `src/source/Scenes/MainScene.bs` (we use our own scene), then replace `src/source/main.bs` with:
+The files below are in `examples/coinCollector`. Delete `src/source/Scenes/MainScene.bs` (we use our own scene), then replace `src/source/main.bs` with:
 
 **`src/source/main.bs`**
 
@@ -83,7 +84,7 @@ end class
 
 `Main()` is the entry point. `Game` owns the game loop, and `defineScene`/`changeScene` tell it which `GameScene` to show. `play()` runs until the game ends. The engine shows its splash screen first. Deep link with `splash=0` to skip it while testing (`npm run run-example -- coinCollector splash=0`).
 
-A scene is one state of your game, such as a title screen, a level or a game-over screen. You subclass `BGE.GameScene` and fill in its hooks.
+A scene is one state of your game, such as a title screen, a level or a game-over screen. You subclass `BGE.GameScene` and fill in its hooks. A scene is itself a `GameEntity`, so it gets the same hooks as the player will in step 2 (`onCreate()`, `onUpdate()`, `onInput()`). That's how it can quit on Back.
 
 The title is a `BGE.UI.Label` added to the scene with `addUi()`. It is placed 10% in from the top, centred. Keep anything on screen at least 10% in from each edge, so it stays visible on every TV.
 
@@ -376,7 +377,7 @@ Like the player, the coin's position is its centre. The circle's drawable is off
 
 ## Step 6: Collect the coin
 
-The coin needs a collider so the engine knows when the player touches it. A collider is an invisible shape used for collision detection. It is separate from the drawable, which is only what you see. The player gets a circle collider of the same size as its square, and the coin gets one that matches its circle.
+The coin needs a collider so the engine knows when the player touches it. A collider is an invisible shape used for collision detection. It is separate from the drawable, which is only what you see. The player gets a circle collider that fits inside its square, and the coin gets one that matches its circle.
 
 Update `src/source/Entities/Player.bs`:
 

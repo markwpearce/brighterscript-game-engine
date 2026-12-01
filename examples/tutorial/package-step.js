@@ -12,9 +12,9 @@ const { spawnSync } = require('child_process');
 const EXAMPLE_DIR = __dirname;
 const STEPS_DIR = path.join(EXAMPLE_DIR, 'steps');
 
-// shell: true so npx resolves on Windows too
+// One command string with shell: true, so npx resolves on Windows too (args are fixed, nothing to escape)
 function run(args) {
-  const result = spawnSync('npx', args, { cwd: EXAMPLE_DIR, stdio: 'inherit', shell: true });
+  const result = spawnSync(['npx', ...args].join(' '), { cwd: EXAMPLE_DIR, stdio: 'inherit', shell: true });
   if (result.status !== 0) {
     process.exit(result.status || 1);
   }
