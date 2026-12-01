@@ -213,9 +213,12 @@ class Player extends BGE.GameEntity
   end sub
 
   override sub onInput(input as BGE.GameInput)
-    ' input.x and input.y are -1, 0 or 1 while a d-pad direction is held, and 0 on release
-    m.velocity.x = input.x * m.speed
-    m.velocity.y = input.y * m.speed
+    ' Only the d-pad steers, so pressing OK or another button doesn't stop the player.
+    ' input.x and input.y are -1, 0 or 1 while a direction is held, and 0 when it's released.
+    if input.isButton("up") or input.isButton("down") or input.isButton("left") or input.isButton("right")
+      m.velocity.x = input.x * m.speed
+      m.velocity.y = input.y * m.speed
+    end if
   end sub
 
 end class
@@ -225,7 +228,7 @@ end class
 
 > **Why is `input.y` +1 for up?** The game uses world space, where +y points up the screen. Screen coordinates, as used by most drawing code, point the other way.
 
-> **Why check `input.press` for one-shot actions?** A button fires when it's pressed, and again when it's released, with `x` and `y` set to 0. A rule such as "fire a bullet" needs `input.press and input.isButton("ok")`, or it'll run twice per press. Movement, like this step, is fine to handle on every event.
+> **Why check `input.press` for one-shot actions?** A button fires when it's pressed, and again when it's released, with `x` and `y` set to 0. A rule such as "fire a bullet" needs `input.press and input.isButton("ok")`, or it'll run twice per press. Movement is handled on every d-pad event, press, held and release, but only on d-pad events: every other button also arrives with `x` and `y` at 0, and would stop the player.
 
 ![Step 3: the player moves after a d-pad press](images/tutorial-step3.jpg)
 
@@ -271,9 +274,12 @@ class Player extends BGE.GameEntity
   end sub
 
   override sub onInput(input as BGE.GameInput)
-    ' input.x and input.y are -1, 0 or 1 while a d-pad direction is held, and 0 on release
-    m.velocity.x = input.x * m.speed
-    m.velocity.y = input.y * m.speed
+    ' Only the d-pad steers, so pressing OK or another button doesn't stop the player.
+    ' input.x and input.y are -1, 0 or 1 while a direction is held, and 0 when it's released.
+    if input.isButton("up") or input.isButton("down") or input.isButton("left") or input.isButton("right")
+      m.velocity.x = input.x * m.speed
+      m.velocity.y = input.y * m.speed
+    end if
   end sub
 
   override sub onUpdate(deltaTime as float)
@@ -417,9 +423,12 @@ class Player extends BGE.GameEntity
   end sub
 
   override sub onInput(input as BGE.GameInput)
-    ' input.x and input.y are -1, 0 or 1 while a d-pad direction is held, and 0 on release
-    m.velocity.x = input.x * m.speed
-    m.velocity.y = input.y * m.speed
+    ' Only the d-pad steers, so pressing OK or another button doesn't stop the player.
+    ' input.x and input.y are -1, 0 or 1 while a direction is held, and 0 when it's released.
+    if input.isButton("up") or input.isButton("down") or input.isButton("left") or input.isButton("right")
+      m.velocity.x = input.x * m.speed
+      m.velocity.y = input.y * m.speed
+    end if
   end sub
 
   override sub onUpdate(deltaTime as float)
