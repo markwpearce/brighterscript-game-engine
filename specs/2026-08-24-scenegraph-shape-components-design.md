@@ -204,6 +204,8 @@ has nothing to amortize. Verified fixed: 25 and 30 concurrent `RoundedRectangle`
 completed with zero bitmap-creation failures post-fix (construction time 2213ms/2498ms, max
 heartbeat gap 848ms/627ms - both above the 4-shape demo's ~287ms worst case, but no failures).
 
+> Note: the ~44MB figure describes the eager pool as it was then. `ScratchBitmapPool` now allocates lazily (`defaultInitialCount = 0`, `maxPoolCount = 2`, #454), so pooling is no longer costly up front; `useBitmapPooling: false` stays because the render is one-shot and has nothing to reuse (#800).
+
 **Found, not fixed**: mixing all four shape types at count 30 still measured 4-6 shapes (of 30)
 silently never completing - no error anywhere, including after adding a diagnostic print to
 `ShapeRenderTask.doRender()`'s one known silent-failure path (a failed primary bitmap create).
