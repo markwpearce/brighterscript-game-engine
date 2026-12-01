@@ -260,9 +260,10 @@ Each shape component instance owns its own persistent `ShapeRenderTask`, not a s
 scene with many shape instances means that many near-simultaneous `Task` spin-ups. A dedicated
 stress test (`examples/scenegraph`'s `StressScene`, reachable via `scene=stress`/`spec=<variant>:
 <count>` launch params, not the app's default view) exercises this. A real memory issue turned up
-and was fixed: each shape's private `Renderer` no longer preallocates a scratch-bitmap pool it
-would never use (`useBitmapPooling: false` in `BGE.ShapeComponentHelpers.createShapeRenderState()`),
-since a shape's `Renderer` does one disposable render and pooling has nothing to amortize there.
+and was fixed: each shape's private `Renderer` preallocated a scratch-bitmap pool it never used.
+The pool has since become lazy (#454), and shape draws don't use it, but shapes still pass
+`useBitmapPooling: false` (in `BGE.ShapeComponentHelpers.createShapeRenderState()`) since a shape's
+`Renderer` does one disposable render and pooling has nothing to reuse there.
 20-30 same-type shapes at once are measured-safe after that fix. Mixing all four shape types at
 count 30 can still non-deterministically leave a handful of shapes never completing, with no error
 printed; this is a known, unresolved limitation at that specific scale - see
