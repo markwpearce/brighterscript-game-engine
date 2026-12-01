@@ -471,14 +471,26 @@ class Coin extends BGE.GameEntity
   ' Moves the coin to a random spot inside the title-safe area
   sub respawn()
     margin = 150.0 ' 10% of the width, plus the coin's radius, rounded up
-    m.position.x = BGE.Math.randomFloat(margin, m.game.canvas.getWidth() - margin)
-    m.position.y = BGE.Math.randomFloat(margin, m.game.canvas.getHeight() - margin)
+    playerEntity = m.game.getEntityByName("Player")
+    while true
+      m.position.x = BGE.Math.randomFloat(margin, m.game.canvas.getWidth() - margin)
+      m.position.y = BGE.Math.randomFloat(margin, m.game.canvas.getHeight() - margin)
+      ' A coin that appears already touching the player gets no onCollisionEnter(), so it
+      ' couldn't be collected. Keep it at least 100 units from the player's centre.
+      dx = m.position.x - playerEntity.position.x
+      dy = m.position.y - playerEntity.position.y
+      if dx * dx + dy * dy > 100 * 100
+        exit while
+      end if
+    end while
   end sub
 
 end class
 ```
 
 `onCollisionEnter()` runs once, on the first frame two colliders overlap. The coin checks that the other entity is the player, and if so moves to a new random spot. `onCollision()` would run every frame the two overlap, which is wrong for a pickup. A one-shot reaction like this belongs in `onCollisionEnter()`.
+
+The catch is that a coin which reappears already touching the player never gets a new `onCollisionEnter()`, because the two never stopped overlapping. So `respawn()` keeps picking spots until it finds one at least 100 units from the player.
 
 > **Why are colliders separate from drawables?** A drawable only decides what's on the screen. A collider decides what gets hit. Keeping them separate means you can draw a big image and still use a small, forgiving hitbox.
 
@@ -524,8 +536,18 @@ class Coin extends BGE.GameEntity
   ' Moves the coin to a random spot inside the title-safe area
   sub respawn()
     margin = 150.0 ' 10% of the width, plus the coin's radius, rounded up
-    m.position.x = BGE.Math.randomFloat(margin, m.game.canvas.getWidth() - margin)
-    m.position.y = BGE.Math.randomFloat(margin, m.game.canvas.getHeight() - margin)
+    playerEntity = m.game.getEntityByName("Player")
+    while true
+      m.position.x = BGE.Math.randomFloat(margin, m.game.canvas.getWidth() - margin)
+      m.position.y = BGE.Math.randomFloat(margin, m.game.canvas.getHeight() - margin)
+      ' A coin that appears already touching the player gets no onCollisionEnter(), so it
+      ' couldn't be collected. Keep it at least 100 units from the player's centre.
+      dx = m.position.x - playerEntity.position.x
+      dy = m.position.y - playerEntity.position.y
+      if dx * dx + dy * dy > 100 * 100
+        exit while
+      end if
+    end while
   end sub
 
 end class
@@ -808,8 +830,18 @@ class Coin extends BGE.GameEntity
   ' Moves the coin to a random spot inside the title-safe area, and pops it in from small
   sub respawn()
     margin = 150.0 ' keeps the coin 10% in from the edges, plus its radius
-    m.position.x = BGE.Math.randomFloat(margin, m.game.canvas.getWidth() - margin)
-    m.position.y = BGE.Math.randomFloat(margin, m.game.canvas.getHeight() - margin)
+    playerEntity = m.game.getEntityByName("Player")
+    while true
+      m.position.x = BGE.Math.randomFloat(margin, m.game.canvas.getWidth() - margin)
+      m.position.y = BGE.Math.randomFloat(margin, m.game.canvas.getHeight() - margin)
+      ' A coin that appears already touching the player gets no onCollisionEnter(), so it
+      ' couldn't be collected. Keep it at least 100 units from the player's centre.
+      dx = m.position.x - playerEntity.position.x
+      dy = m.position.y - playerEntity.position.y
+      if dx * dx + dy * dy > 100 * 100
+        exit while
+      end if
+    end while
 
     m.scale.x = 0.1
     m.scale.y = 0.1
