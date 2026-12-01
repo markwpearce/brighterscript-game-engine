@@ -3,7 +3,7 @@
 //
 // Usage:
 //   npm run package:step -- 3   -> out/bge-tutorial-step3.zip (the code at the end of step 3)
-//   npm run validate            -> checks every step's bsconfig.stepN.json
+//   npm run validate            -> checks the guide's code matches steps/, then every step's bsconfig.stepN.json
 
 const fs = require('fs');
 const path = require('path');
@@ -30,7 +30,41 @@ function stepNumbers() {
 
 const arg = process.argv[2];
 
+// Each brighterscript block in the guide must match its step's file exactly. A block's file is the
+// **`src/...`** line above it, and its step the "## Step N" heading it sits under.
+function checkGuideMatchesSteps() {
+  const guidePath = path.join(EXAMPLE_DIR, '..', '..', 'docs', 'first-game-tutorial.md');
+  const lines = fs.readFileSync(guidePath, 'utf8').split(/\r?\n/);
+  const mismatches = [];
+  let step = 0;
+  let file = null;
+  for (let i = 0; i < lines.length; i++) {
+    const stepMatch = /^## Step (\d+)/.exec(lines[i]);
+    const fileMatch = /^\*\*`src\/([^`]+)`\*\*/.exec(lines[i]);
+    if (stepMatch) {
+      step = Number(stepMatch[1]);
+    } else if (fileMatch) {
+      file = fileMatch[1];
+    } else if (lines[i].startsWith('```brighterscript')) {
+      const end = lines.indexOf('```', i + 1);
+      const block = lines.slice(i + 1, end).join('\n');
+      const stepFile = path.join(STEPS_DIR, `step${step}`, file || '(no file named)');
+      const actual = fs.existsSync(stepFile) ? fs.readFileSync(stepFile, 'utf8').replace(/\r\n/g, '\n').trimEnd() : null;
+      if (actual !== block) {
+        mismatches.push(`step ${step}: ${file} (guide line ${i + 1})`);
+      }
+      file = null;
+      i = end;
+    }
+  }
+  if (mismatches.length > 0) {
+    console.error(`docs/first-game-tutorial.md doesn't match steps/:\n  ${mismatches.join('\n  ')}`);
+    process.exit(1);
+  }
+}
+
 if (arg === 'validate') {
+  checkGuideMatchesSteps();
   for (const step of stepNumbers()) {
     console.log(`Validating step ${step}`);
     run(['bsc', '--project', `bsconfig.step${step}.json`, '--validate', '--create-package=false']);
