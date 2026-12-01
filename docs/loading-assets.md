@@ -287,6 +287,8 @@ A failed download's message says why, e.g. "HTTP 404 downloading https://...".
 
 The default screen is a black background with a progress bar and the label "Loading". To change its colours or label, set `game.loadingScreen`:
 
+![The default loading screen in examples/loading, 7% of the way through: "Loading" over a progress bar, with the example's own frame-time readout below](images/loading-screen-default.jpg)
+
 ```brightscript
 screen = new BGE.DefaultLoadingScreen(game.getFont("hud"))
 screen.backgroundColor = BGE.Colors.Blue
@@ -316,6 +318,10 @@ end class
 The first scene's loading is shown by the [splash screen](/splash-screen) instead, if it's still loading when the splash starts.
 
 `onShow()` and `onHide()` are also available. A single scene can use its own screen by overriding `getLoadingScreen()` to return one. Otherwise `game.loadingScreen` is used, then `DefaultLoadingScreen`. Because the scene's `getLoadingScreen()` is called while it's loading, build the screen there rather than relying on anything `onCreate()` sets up. `game.isLoading()` and `game.getLoadingProgress()` are there if you want to draw progress yourself, and `game.isLoadingScreenShown()` says whether the screen is up yet (it waits `showAfterSeconds` before showing).
+
+A screen doesn't have to cover everything. `examples/loading`'s custom scene returns a `DotsLoadingScreen` from `getLoadingScreen()`: a strip along the bottom, so you can watch the level build a row per frame above it:
+
+![examples/loading's custom loading screen: five rows of coloured tiles built so far at the top, and a "Building level" strip with a thin yellow bar at the bottom](images/loading-screen-custom.jpg)
 
 ## Background loading
 
