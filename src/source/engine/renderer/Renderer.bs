@@ -271,9 +271,11 @@ namespace BGE
     renderCount as integer = 0
     ' A room level's objects this frame, by room (sorted as m.sceneObjects), the rooms with any,
     ' and per room the frame its objects were drawn
-    private roomObjects = [] as object
+    private roomObjects = [] as BGE.SceneObject[][]
     private roomsWithObjects = [] as integer[]
     private roomDrawnFrame = [] as integer[]
+    ' The walls object whose rooms the objects' roomFoundVersion refer to
+    private roomLevelId as string = ""
     ' Scratch for the span each sorted object is tested by.
     private wallSpan = {valid: false, firstRay: 0, lastRay: 0, nearestDistance: 0.0} as BGE.WallsSpan
     ' The voxel terrain this renderer draws (one at most), and the one drawn this frame.
@@ -2055,53 +2057,66 @@ namespace BGE
 
     ' Sorts this frame's drawables into the room level's rooms (see Drawable.room), for
     ' drawRoomObjects(). Those it places are left out of the sorted pass.
-    private sub prepareRoomObjects(level as BGE.RoomLevel, levelVersion as integer)
+    private sub prepareRoomObjects(level as BGE.RoomLevel, levelId as string, levelVersion as integer)
       lists = m.roomObjects
-      for each r in m.roomsWithObjects
-        (lists[r] as object).Clear()
-      end for
-      m.roomsWithObjects.Clear()
       roomCount = level.rooms.count()
       while lists.count() < roomCount
         lists.push([])
         m.roomDrawnFrame.push(-1)
       end while
+      if levelId <> m.roomLevelId
+        ' another level: rooms found in the last one mean nothing here, whatever its version
+        m.roomLevelId = levelId
+        for each sceneObj in m.sceneObjects
+          sceneObj.roomFoundVersion = -1
+        end for
+      end if
       frame = m.renderCount
       for each sceneObj in m.sceneObjects
-        ' clustered objects interleave their faces with other objects', in the sorted pass
-        if not sceneObj.isParked and sceneObj.clusterMemberCount <= 1 and not sceneObj.drawsInFixedStage() and sceneObj.isEnabled()
-          room = sceneObj.drawable.room
-          if room = BGE.ROOM_FROM_POSITION
-            p = sceneObj.getDepthPosition()
-            pz = p.z
-            if invalid = pz
-              pz = 0
-            end if
-            if p.x <> sceneObj.roomFoundX or p.y <> sceneObj.roomFoundY or pz <> sceneObj.roomFoundZ or levelVersion <> sceneObj.roomFoundVersion
-              sceneObj.roomFoundX = p.x
-              sceneObj.roomFoundY = p.y
-              sceneObj.roomFoundZ = pz
-              sceneObj.roomFoundVersion = levelVersion
-              hint = sceneObj.currentRoom
-              if hint >= roomCount
-                hint = -1
+        drawable = sceneObj.drawable
+        room = drawable.room
+        if room = BGE.NO_ROOM
+          sceneObj.currentRoom = -1
+          sceneObj.roomFoundVersion = -1
+        else if not sceneObj.isParked and sceneObj.clusterMemberCount <= 1 and drawable.enabled
+          ' Drawable.isEnabled(), inlined: this runs for every object every frame. Clustered
+          ' objects interleave their faces with other objects', in the sorted pass.
+          owner = drawable.owner
+          if (invalid = owner or owner.enabled) and not sceneObj.drawsInFixedStage()
+            if room = BGE.ROOM_FROM_POSITION
+              p = sceneObj.getDepthPosition()
+              pz = p.z
+              if invalid = pz
+                pz = 0
               end if
-              sceneObj.currentRoom = level.findRoom(p.x, p.y, pz, hint)
+              if p.x <> sceneObj.roomFoundX or p.y <> sceneObj.roomFoundY or pz <> sceneObj.roomFoundZ or levelVersion <> sceneObj.roomFoundVersion
+                sceneObj.roomFoundX = p.x
+                sceneObj.roomFoundY = p.y
+                sceneObj.roomFoundZ = pz
+                sceneObj.roomFoundVersion = levelVersion
+                hint = sceneObj.currentRoom
+                if hint >= roomCount
+                  hint = -1
+                end if
+                sceneObj.currentRoom = level.findRoom(p.x, p.y, pz, hint)
+              end if
+              room = sceneObj.currentRoom
+            else
+              if room >= roomCount
+                room = -1
+              end if
+              sceneObj.currentRoom = room
+              ' found again if set back to ROOM_FROM_POSITION, even where it stands still
+              sceneObj.roomFoundVersion = -1
             end if
-            room = sceneObj.currentRoom
-          else
-            if room >= roomCount
-              room = -1
+            if room >= 0
+              sceneObj.roomStageFrame = frame
+              list = lists[room]
+              if list.count() = 0
+                m.roomsWithObjects.push(room)
+              end if
+              list.push(sceneObj)
             end if
-            sceneObj.currentRoom = room
-          end if
-          if room >= 0
-            sceneObj.roomStageFrame = frame
-            list = lists[room]
-            if list.count() = 0
-              m.roomsWithObjects.push(room)
-            end if
-            list.push(sceneObj)
           end if
         end if
       end for
@@ -2142,6 +2157,9 @@ namespace BGE
           for each sceneObj in m.roomObjects[r]
             if sceneObj.negDistanceFromCamera >= 0
               sceneObj.markSkippedBehindCamera(m.camera)
+            else if not sceneObj.mayBeOnScreenThisFrame(m.camera)
+              ' off screen or faded out: draw() culls it, so it latches and can park
+              sceneObj.draw(m)
             else
               sceneObj.hiddenByWallsThisFrame = true
               sceneObj.markSkippedOccluded(m.camera)
@@ -2150,6 +2168,12 @@ namespace BGE
           end for
         end if
       end for
+      ' emptied now, so the lists hold nothing past the walls stage
+      lists = m.roomObjects
+      for each r in m.roomsWithObjects
+        (lists[r] as BGE.SceneObject[]).Clear()
+      end for
+      m.roomsWithObjects.Clear()
     end sub
 
     ' Redraws the wall strips that hide part of the span (nearer than its nearest point by
@@ -2432,7 +2456,7 @@ namespace BGE
       if invalid <> walls and walls.isEnabled()
         roomLevel = walls.getRoomLevel()
         if invalid <> roomLevel
-          m.prepareRoomObjects(roomLevel, walls.drawable.geometryVersion)
+          m.prepareRoomObjects(roomLevel, walls.id, walls.drawable.geometryVersion)
         end if
         walls.draw(m)
         if walls.didDrawLastFrame()
