@@ -9,6 +9,8 @@ order: 15
 Saves live in the device registry. The engine gives you a few layers; what goes in a save
 stays your game's business.
 
+![examples/visualnovel's title screen: Continue shows because its SaveSlot has a save, and "Endings found: 1 of 3" comes from a SaveProfile that outlasts any one playthrough](images/saving-visualnovel-title.jpg)
+
 ## Registry helpers
 
 `BGE.registryWrite(section, key, value)` writes any JSON-friendly value,

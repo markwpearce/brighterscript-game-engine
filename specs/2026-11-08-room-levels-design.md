@@ -211,6 +211,35 @@ For phase 2, the row step belongs in `BGE.RenderQualitySettings` (e.g. 6/4/4/3/2
 at the measured 4), as may the top-down bitmap's texel budget, which the demo takes from the
 device tier like a ground plane.
 
+#### Phase 2 (#475): what was built
+
+- `BGE.RoomLevel` (data and joining), `BGE.RoomsView extends WallsView` (the room walk, reusing
+  its strip loop via `walkParts()`), `BGE.RoomSurfaces`/`RoomSurfaceTexture` (phase 1's row
+  spans, now in the engine), `BGE.DrawableRoomLevel extends DrawableWalls` (takes the walls
+  slot, so hiding objects and `isBehindWalls()` work unchanged), `roomSurfaceRowStep`
+  (6/4/4/3/2). rendererTest `room-level`: a two-storey building, a nine-step staircase whose
+  steps open onto both floors, and a sky courtyard.
+- Drawing is already room by room, farthest first (floors and ceilings, then walls): walls
+  behind an opening are drawn whole and spill past their window toward the horizon, into
+  nearer rooms that then cover them. Objects still draw after, in the sorted pass (#476).
+- Openings stacked on one stretch of edge (the stairwell case) can't share one window per ray:
+  each visits its room with the windows clipped to the opening, nearest eye height first.
+- Two `WallsView` fixes the rooms needed, which `DrawableWalls` gets too: a wall ending inside
+  a strip no longer closes that ray (corners showed slivers), and strips reaching far off the
+  canvas are cut back (a tall wall close by drew nothing). Cost: ~1 ms a frame (~4%) in
+  `segment-walls` on the Ultra and the simulator.
+- Roku Ultra, Medium: the demo's tour averages 30 fps (13-49); stairs are the worst case. The
+  simulator averages 33.
+
+#### Phase 3 (#476): what was built
+
+- `Drawable.room`: `BGE.ROOM_FROM_POSITION` (default, looked up when it moves), `BGE.NO_ROOM`
+  (particles' default) or a room index. The renderer sorts objects into rooms before the walls
+  stage; the level draws each room's objects after the room's nearest visit, so nearer rooms'
+  floors and frames cover them, and skips those in rooms it never reached. `NO_ROOM` objects
+  take the old sorted pass with wall hiding.
+- Clustered objects (`computeOverlapClusters`) stay in the sorted pass.
+
 ## Phases (one issue and PR each)
 
 1. **Floor benchmark** (#474) (`rendererTest`): a throwaway demo drawing textured floor/ceiling slices

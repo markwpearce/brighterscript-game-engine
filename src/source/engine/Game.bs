@@ -1524,7 +1524,7 @@ namespace BGE
           contact = previousContacts[contactKey]
           otherEntity = m.findCollisionEntity(contact.objectName, contact.entityId)
           otherColliderObj = invalid
-          ' an invalidated entity stays in Entities, colliders and all, until it's destroyed
+          ' an invalidated entity has left Entities, but its colliders stay in the compositor until it's destroyed
           if invalid <> otherEntity and invalid <> otherEntity.id
             otherColliderObj = otherEntity.colliders[contact.colliderName]
           end if
@@ -2183,6 +2183,9 @@ namespace BGE
     ' nothing per frame, and a remote-only game that uses game.controls still
     ' works without calling this.
     '
+    ' The page draws two sticks plus A/B/Back unless the game picks its own with
+    ' game.controls.setControllerLayout().
+    '
     ' @param {integer} [port=8888] - TCP port to listen on
     ' @param {boolean} [shareFirstControllerWithRemote=true] - share playerIndex 0
     '   between the first browser and first remote/gamepad (whichever connects
@@ -2192,6 +2195,8 @@ namespace BGE
     sub enableControllerInput(port = 8888 as integer, shareFirstControllerWithRemote = true as boolean)
       m.controllerRegistry.shareFirstControllerWithRemote = shareFirstControllerWithRemote
       server = new BGE.Controller.ControllerServer(port)
+      ' the page's /layout.json - see ControlMap.setControllerLayout()
+      server.layoutSource = m.controls
       if server.listen(m.controllerPort)
         m.controllerServer = server
       else
@@ -2227,6 +2232,15 @@ namespace BGE
         exit for
       end for
       return `http://${ip}:${m.controllerServer.port}`
+    end function
+
+    ' How many phone/browser controllers are connected right now (0 if
+    ' enableControllerInput() hasn't been called). Cheap enough to poll every
+    ' frame, e.g. to react when one connects or disconnects.
+    '
+    ' @return {integer}
+    function getConnectedControllerCount() as integer
+      return m.controllerConnectionPlayers.Count()
     end function
 
     ' Adds the standard set of debug panels (fps, input, memory, garbageCollector, log) to the
@@ -2997,8 +3011,10 @@ namespace BGE
         if invalid <> entity.onDestroy and callOnDestroy
           entity.onDestroy()
         end if
-        if invalid <> entity.name and invalid <> entityId and invalid <> m.Entities[entityName][entityId] ' This redundancy is here because if somebody would try to change scenes within the onDestroy() method the game would break.
-          m.Entities[entityName].Delete(entityId)
+        ' After onDestroy(), which may have changed scenes. Tolerates a name with no map at all,
+        ' e.g. an entity never passed to addEntity() (#837)
+        if invalid <> entityName and invalid <> entityId
+          m.unregisterEntityId(entityName, entityId)
         end if
         if invalid <> entity.invalidate
           entity.invalidate()
@@ -3007,6 +3023,21 @@ namespace BGE
       end if
     end sub
 
+
+
+    ' Used internally: takes an entity out of the name/id lookups (`getEntityByName()`,
+    ' `entityCount()`, ...). Call `GameEntity.invalidate()` to remove an entity instead.
+    '
+    ' @param {string} entityName
+    ' @param {string} entityId
+    sub unregisterEntityId(entityName as string, entityId as string)
+      ' invalidate() calls this before clearing the id, which destroyEntity() would need (#810)
+      entities = m.Entities[entityName]
+      if invalid <> entities
+        entities.Delete(entityId)
+      end if
+      m.unsyncedColliderEntityIds.Delete(entityId)
+    end sub
 
 
     ' Destroys all entities with a given name
@@ -3544,9 +3575,21 @@ namespace BGE
       else if type(source) = "roAssociativeArray"
         options = source as BGE.EmptyBitmapOptions
         if options.width <> invalid and options.height <> invalid and options.alphaEnable <> invalid
+          sizeText = options.width.toStr() + "x" + options.height.toStr()
+          ' a device returns invalid for a 0 size, brs-cli makes one anyway
+          if options.width < 1 or options.height < 1
+            m.log("Game.loadBitmap() - can't create a " + sizeText + " bitmap for " + bitmapName, BGE.Debug.LogLevel.error)
+            return false
+          end if
+          bitmap = CreateObject("roBitmap", options)
+          if invalid = bitmap
+            m.log("Game.loadBitmap() - couldn't create a " + sizeText + " bitmap for " + bitmapName + " (out of texture memory?)", BGE.Debug.LogLevel.error)
+            return false
+          end if
+          ' only now, so a failed load keeps the old bitmap
           m.releaseTexture(bitmapName)
           m.forgetSpriteFrames(bitmapName)
-          m.Bitmaps[bitmapName] = CreateObject("roBitmap", options)
+          m.Bitmaps[bitmapName] = bitmap
           return true
         else
           m.log("Game.loadBitmap() - Width as Integer, Height as Integer, and AlphaEnabled as Boolean must be provided in order to create an empty bitmap", BGE.Debug.LogLevel.error)

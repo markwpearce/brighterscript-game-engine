@@ -22,10 +22,10 @@ PX = 16  # texels per cell (so 4 world units per texel); ForestScene.groundTexel
 
 SURFACE = {
     "#": "undergrowth", ".": "floor", ",": "leaves", "-": "road", "E": "road", **{d: "road" for d in "123456"},
-    "~": "mud", ":": "earth", "p": "earth", "T": "earth", "F": "ash", "B": "ash",
+    "~": "mud", ":": "earth", "p": "earth", "T": "earth", "A": "earth", "F": "ash", "B": "ash",
 }
 # Trees, enemies and props take the surface round them (the most common neighbouring one)
-TAKES_NEIGHBOURS = "YghwtcloOC"
+TAKES_NEIGHBOURS = "YghwtcloOCn"
 # Baked glows: (radius in cells, strength)
 GLOWS = {"F": (3.2, 0.75), "l": (2.0, 0.5), "B": (2.6, 0.6)}
 

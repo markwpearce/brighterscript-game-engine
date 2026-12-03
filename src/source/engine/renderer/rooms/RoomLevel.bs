@@ -1,0 +1,511 @@
+import "../../../math/math.bs"
+import "../../../math/vector.bs"
+import "../walls/WallsBsp.bs"
+import "../walls/WallSegment.bs"
+
+namespace BGE
+
+  ' Options for one edge of a BGE.Room's outline (edge i runs from outline[i] to outline[i + 1]).
+  interface RoomEdge
+    ' A wall even where another room's edge touches this one
+    optional solid as boolean
+    ' Narrows an opening to heights from openingBottom to openingTop (a window's sill and
+    ' head); the rest of the edge is wall on both sides
+    optional openingBottom as float
+    optional openingTop as float
+  end interface
+
+  ' One room of a BGE.RoomLevel: plain data, so it could come from an editor or a file.
+  interface Room
+    ' The floor outline seen from above: {x, z} points of a convex polygon, clockwise (the
+    ' winding BGE.createWallSegment() uses for walls facing inwards; listed the other way, it
+    ' is reversed)
+    outline as BGE.Math.Vector[]
+    floor as float
+    ceiling as float
+    ' Outdoors: no ceiling is drawn, so a skybox shows; `ceiling` is then the height of the
+    ' walls around it
+    optional sky as boolean
+    ' Texture names (keys of the level drawable's textures)
+    optional wallTexture as string
+    optional floorTexture as string
+    optional ceilingTexture as string
+    ' World units one wall texture copy covers along and up a wall (0 stretches it)
+    optional wallTileWidth as float
+    optional wallTileHeight as float
+    ' World units one floor or ceiling texture copy covers each way (default 64)
+    optional floorTileSize as float
+    optional ceilingTileSize as float
+    ' Per edge options, by edge index (entries may be invalid)
+    optional edges as dynamic[]
+    optional name as string
+  end interface
+
+  ' A level of convex rooms joined where their edges touch (BGE.DrawableRoomLevel draws one).
+  '
+  ' Edges of different rooms on the same line, running opposite ways, join where their height
+  ' ranges overlap: that span is an opening into the other room, and the rest of the edge is
+  ' wall: a step below the opening and a lintel above it. Connections come from shared edges
+  ' and heights, never from plan position, so rooms may overlap in plan (rooms over rooms); a
+  ' stairwell is a tall room whose edges meet each floor at that floor's height.
+  '
+  ' Built once (new()); the room queries are for game code: findRoom(), getFloor(),
+  ' getCeiling().
+  class RoomLevel
+
+    rooms as BGE.Room[]
+
+    ' The walls to draw, as segments, listed room by room (roomFirstSegment..+roomSegmentCount).
+    ' An opening is a segment with no height (bottom = top = its room's floor) that leads to
+    ' segmentPortal; the walls around it are segments of their own.
+    segments as BGE.WallSegment[]
+    ' The segments as BGE.WallsView walks them: one part each, unsplit (no tree)
+    parts as BGE.WallsBsp
+    segmentRoom = [] as integer[]
+    ' The room an opening leads to, or -1 for a wall
+    segmentPortal = [] as integer[]
+    ' An opening's height range
+    segmentOpenBottom = [] as float[]
+    segmentOpenTop = [] as float[]
+    ' Openings stacked on one stretch of edge (a stairwell wall opening to two floors) share a
+    ' group number; -1 for an opening alone there
+    segmentStack = [] as integer[]
+    roomFirstSegment = [] as integer[]
+    roomSegmentCount = [] as integer[]
+    roomFloor = [] as float[]
+    roomCeiling = [] as float[]
+    roomSky = [] as boolean[]
+    ' Plan bounds and centre per room
+    roomMinX = [] as float[]
+    roomMinZ = [] as float[]
+    roomMaxX = [] as float[]
+    roomMaxZ = [] as float[]
+    roomCentreX = [] as float[]
+    roomCentreZ = [] as float[]
+
+    ' World units within which edges count as touching
+    joinTolerance as float = 0.5
+
+    ' Per room, its outline edges (start point and inward normal), for findRoom()
+    private edgeFirst = [] as integer[]
+    private edgeCount = [] as integer[]
+    private edgeAx = [] as float[]
+    private edgeAz = [] as float[]
+    private edgeNx = [] as float[]
+    private edgeNz = [] as float[]
+    private stackCount as integer = 0
+
+    ' @param {BGE.Room[]} rooms
+    sub new(rooms as BGE.Room[])
+      m.rooms = rooms
+      m.segments = [] as BGE.WallSegment[]
+      m.build()
+    end sub
+
+    ' The room holding a point: of the rooms whose outline holds (x, z), the one with the
+    ' highest floor at or below y (within joinTolerance), else the lowest. -1 if none holds it.
+    '
+    ' @param {float} x
+    ' @param {float} y
+    ' @param {float} z
+    ' @param {integer} [hint=-1] a room to try first (e.g. the one it was in last frame)
+    ' @return {integer} room index or -1
+    function findRoom(x as float, y as float, z as float, hint = -1 as integer) as integer
+      tolerance = m.joinTolerance
+      if hint >= 0 and hint < m.rooms.count()
+        if y >= m.roomFloor[hint] - tolerance and y < m.roomCeiling[hint] and m.containsPoint(hint, x, z)
+          return hint
+        end if
+      end if
+      best = -1
+      bestFloor = -1.0e30
+      lowest = -1
+      lowestFloor = 1.0e30
+      for r = 0 to m.rooms.count() - 1
+        if x >= m.roomMinX[r] and x <= m.roomMaxX[r] and z >= m.roomMinZ[r] and z <= m.roomMaxZ[r]
+          if m.containsPoint(r, x, z)
+            f = m.roomFloor[r]
+            if f <= y + tolerance and f > bestFloor
+              best = r
+              bestFloor = f
+            end if
+            if f < lowestFloor
+              lowest = r
+              lowestFloor = f
+            end if
+          end if
+        end if
+      end for
+      if best >= 0
+        return best
+      end if
+      return lowest
+    end function
+
+    ' Whether room r's outline holds (x, z), within joinTolerance.
+    '
+    ' @param {integer} r
+    ' @param {float} x
+    ' @param {float} z
+    ' @return {boolean}
+    function containsPoint(r as integer, x as float, z as float) as boolean
+      first = m.edgeFirst[r]
+      tolerance = m.joinTolerance
+      for e = first to first + m.edgeCount[r] - 1
+        if (x - m.edgeAx[e]) * m.edgeNx[e] + (z - m.edgeAz[e]) * m.edgeNz[e] < -tolerance
+          return false
+        end if
+      end for
+      return true
+    end function
+
+    ' @param {integer} r room index
+    ' @return {float} its floor height
+    function getFloor(r as integer) as float
+      return m.roomFloor[r]
+    end function
+
+    ' @param {integer} r room index
+    ' @return {float} its ceiling height (for an outdoor room, the height of its walls)
+    function getCeiling(r as integer) as float
+      return m.roomCeiling[r]
+    end function
+
+    private sub build()
+      rooms = m.rooms
+      roomCount = rooms.count()
+      ' each room's outline, clockwise, with its edge options lined up
+      outlines = [] as dynamic[]
+      edgeOptions = [] as dynamic[]
+      for r = 0 to roomCount - 1
+        room = rooms[r]
+        points = [] as BGE.Math.Vector[]
+        for each p in room.outline
+          points.push(BGE.Math.VectorOps.create(p.x, 0, p.z ?? 0))
+        end for
+        n = points.count()
+        options = [] as dynamic[]
+        given = room.edges ?? []
+        for e = 0 to n - 1
+          options.push(given[e])
+        end for
+        ' signed area: positive when the edges' left-hand normals point inwards
+        area = 0.0
+        for e = 0 to n - 1
+          a = points[e]
+          b = points[(e + 1) mod n]
+          area += a.z * b.x - a.x * b.z
+        end for
+        if area < 0
+          reversed = [] as BGE.Math.Vector[]
+          reversedOptions = [] as dynamic[]
+          for j = 0 to n - 1
+            reversed.push(points[n - 1 - j])
+            reversedOptions.push(options[(2 * n - 2 - j) mod n])
+          end for
+          points = reversed
+          options = reversedOptions
+        end if
+        outlines.push(points)
+        edgeOptions.push(options)
+        m.roomFloor.push(room.floor)
+        m.roomCeiling.push(room.ceiling)
+        m.roomSky.push(room.sky ?? false)
+        minX = 1.0e30
+        minZ = 1.0e30
+        maxX = -1.0e30
+        maxZ = -1.0e30
+        sumX = 0.0
+        sumZ = 0.0
+        m.edgeFirst.push(m.edgeAx.count())
+        m.edgeCount.push(n)
+        for e = 0 to n - 1
+          a = points[e]
+          b = points[(e + 1) mod n]
+          minX = BGE.Math.Min(minX, a.x)
+          maxX = BGE.Math.Max(maxX, a.x)
+          minZ = BGE.Math.Min(minZ, a.z)
+          maxZ = BGE.Math.Max(maxZ, a.z)
+          sumX += a.x
+          sumZ += a.z
+          dx = b.x - a.x
+          dz = b.z - a.z
+          length = sqr(dx * dx + dz * dz)
+          m.edgeAx.push(a.x)
+          m.edgeAz.push(a.z)
+          if length > 0
+            m.edgeNx.push(dz / length)
+            m.edgeNz.push(-dx / length)
+          else
+            m.edgeNx.push(0.0)
+            m.edgeNz.push(0.0)
+          end if
+        end for
+        m.roomMinX.push(minX)
+        m.roomMinZ.push(minZ)
+        m.roomMaxX.push(maxX)
+        m.roomMaxZ.push(maxZ)
+        if n > 0
+          m.roomCentreX.push(sumX / n)
+          m.roomCentreZ.push(sumZ / n)
+        else
+          m.roomCentreX.push(0.0)
+          m.roomCentreZ.push(0.0)
+        end if
+      end for
+
+      ' edges by the line they lie on, so joining doesn't compare every pair
+      buckets = {}
+      for r = 0 to roomCount - 1
+        first = m.edgeFirst[r]
+        for e = first to first + m.edgeCount[r] - 1
+          key = m.lineKey(e)
+          list = buckets[key]
+          if invalid = list
+            list = [] as integer[]
+            buckets[key] = list
+          end if
+          list.push(e)
+        end for
+      end for
+
+      edgeRoom = [] as integer[]
+      for r = 0 to roomCount - 1
+        for e = 0 to m.edgeCount[r] - 1
+          edgeRoom.push(r)
+        end for
+      end for
+
+      for r = 0 to roomCount - 1
+        m.roomFirstSegment.push(m.segments.count())
+        points = outlines[r]
+        n = points.count()
+        first = m.edgeFirst[r]
+        for e = 0 to n - 1
+          m.buildEdge(r, first + e, points[e], points[(e + 1) mod n], edgeOptions[r], e, buckets, edgeRoom, outlines, edgeOptions)
+        end for
+        m.roomSegmentCount.push(m.segments.count() - m.roomFirstSegment[r])
+      end for
+
+      m.parts = new BGE.WallsBsp([] as BGE.WallSegment[])
+      parts = m.parts
+      i = 0
+      for each seg in m.segments
+        parts.partSegment.push(i)
+        parts.partStart.push(0.0)
+        parts.partEnd.push(1.0)
+        parts.partAx.push(seg.ax)
+        parts.partAz.push(seg.az)
+        parts.partBx.push(seg.bx)
+        parts.partBz.push(seg.bz)
+        i++
+      end for
+      parts.segmentCount = m.segments.count()
+    end sub
+
+    ' A key shared by edges on one line whichever way they run (offsets quantised by
+    ' joinTolerance; buildEdge() checks neighbouring offsets too).
+    private function lineKey(e as integer) as string
+      return m.lineKeyAt(e, 0)
+    end function
+
+    private function lineKeyAt(e as integer, offsetShift as integer) as string
+      nx = m.edgeNx[e]
+      nz = m.edgeNz[e]
+      qx = Int(nx * 1000 + 0.5)
+      qz = Int(nz * 1000 + 0.5)
+      ' which way round is picked from the quantised normal: one a hair either side of an
+      ' axis must still land in the same bucket as its opposite
+      if qx < 0 or (qx = 0 and qz < 0)
+        nx = -nx
+        nz = -nz
+        qx = Int(nx * 1000 + 0.5)
+        qz = Int(nz * 1000 + 0.5)
+      end if
+      d = m.edgeAx[e] * nx + m.edgeAz[e] * nz
+      quantum = m.joinTolerance * 4
+      return qx.toStr() + "," + qz.toStr() + "," + (Int(d / quantum + 0.5) + offsetShift).toStr()
+    end function
+
+    ' Adds edge e of room r (from a to b) as segments: walls and openings along it.
+    private sub buildEdge(r as integer, e as integer, a as BGE.Math.Vector, b as BGE.Math.Vector, options as dynamic[], localEdge as integer, buckets as roAssociativeArray, edgeRoom as integer[], outlines as dynamic[], allOptions as dynamic[])
+      dx = b.x - a.x
+      dz = b.z - a.z
+      length = sqr(dx * dx + dz * dz)
+      if length < 1.0e-6
+        return
+      end if
+      ux = dx / length
+      uz = dz / length
+      nx = m.edgeNx[e]
+      nz = m.edgeNz[e]
+      floor = m.roomFloor[r]
+      ceiling = m.roomCeiling[r]
+      tolerance = m.joinTolerance
+      mine = options[localEdge]
+      mineSolid = false
+      mineBottom = -1.0e30
+      mineTop = 1.0e30
+      if invalid <> mine
+        mineSolid = mine.solid ?? false
+        mineBottom = mine.openingBottom ?? -1.0e30
+        mineTop = mine.openingTop ?? 1.0e30
+      end if
+
+      ' the other rooms' edges along this one: their span (0..length along it) and opening
+      cutU = [0.0, length] as float[]
+      joinU0 = [] as float[]
+      joinU1 = [] as float[]
+      joinRoom = [] as integer[]
+      joinBottom = [] as float[]
+      joinTop = [] as float[]
+      seen = {}
+      for shift = -1 to 1
+        list = buckets[m.lineKeyAt(e, shift)]
+        if invalid <> list
+          for each f in list
+            q = edgeRoom[f]
+            fKey = f.toStr()
+            if q <> r and invalid = seen[fKey] and m.edgeNx[f] * nx + m.edgeNz[f] * nz < -0.999
+              seen[fKey] = true
+              ' on this line?
+              if Abs((m.edgeAx[f] - a.x) * nx + (m.edgeAz[f] - a.z) * nz) <= tolerance
+                qPoints = outlines[q]
+                qn = qPoints.count()
+                fLocal = f - m.edgeFirst[q]
+                c = qPoints[fLocal]
+                d = qPoints[(fLocal + 1) mod qn]
+                uc = (c.x - a.x) * ux + (c.z - a.z) * uz
+                ud = (d.x - a.x) * ux + (d.z - a.z) * uz
+                u0 = BGE.Math.Max(0, BGE.Math.Min(uc, ud))
+                u1 = BGE.Math.Min(length, BGE.Math.Max(uc, ud))
+                if u1 - u0 > tolerance
+                  bottom = BGE.Math.Max(floor, m.roomFloor[q])
+                  top = BGE.Math.Min(ceiling, m.roomCeiling[q])
+                  theirs = allOptions[q][fLocal]
+                  solid = mineSolid
+                  bottom = BGE.Math.Max(bottom, mineBottom)
+                  top = BGE.Math.Min(top, mineTop)
+                  if invalid <> theirs
+                    if theirs.solid ?? false
+                      solid = true
+                    end if
+                    bottom = BGE.Math.Max(bottom, theirs.openingBottom ?? -1.0e30)
+                    top = BGE.Math.Min(top, theirs.openingTop ?? 1.0e30)
+                  end if
+                  if not solid and top > bottom
+                    joinU0.push(u0)
+                    joinU1.push(u1)
+                    joinRoom.push(q)
+                    joinBottom.push(bottom)
+                    joinTop.push(top)
+                    cutU.push(u0)
+                    cutU.push(u1)
+                  end if
+                end if
+              end if
+            end if
+          end for
+        end if
+      end for
+
+      ' cut the edge where any join starts or ends; each stretch is walls round its openings
+      for i = 1 to cutU.count() - 1
+        j = i
+        while j > 0 and cutU[j - 1] > cutU[j]
+          tmp = cutU[j]
+          cutU[j] = cutU[j - 1]
+          cutU[j - 1] = tmp
+          j--
+        end while
+      end for
+      ' cuts closer together than half the tolerance are one: a stretch that short goes to its
+      ' neighbour, so nothing is left uncovered
+      minStretch = tolerance * 0.5
+      cuts = [0.0] as float[]
+      for each cut in cutU
+        if cut - cuts[cuts.count() - 1] > minStretch
+          cuts.push(cut)
+        end if
+      end for
+      if cuts.count() = 1
+        cuts.push(length)
+      else
+        cuts[cuts.count() - 1] = length
+      end if
+      room = m.rooms[r]
+      texture = room.wallTexture ?? ""
+      segOptions = {tileWidth: room.wallTileWidth ?? 0.0, tileHeight: room.wallTileHeight ?? 0.0} as BGE.WallSegmentOptions
+      prev = 0.0
+      for i = 1 to cuts.count() - 1
+        cut = cuts[i]
+        ' openings covering this stretch, lowest first
+        mid = (prev + cut) * 0.5
+        openRoom = [] as integer[]
+        openBottom = [] as float[]
+        openTop = [] as float[]
+        for j = 0 to joinRoom.count() - 1
+          if joinU0[j] <= mid and joinU1[j] >= mid
+            p = openRoom.count()
+            openRoom.push(joinRoom[j])
+            openBottom.push(joinBottom[j])
+            openTop.push(joinTop[j])
+            while p > 0 and openBottom[p - 1] > openBottom[p]
+              tmpRoom = openRoom[p]
+              openRoom[p] = openRoom[p - 1]
+              openRoom[p - 1] = tmpRoom
+              tmpBottom = openBottom[p]
+              openBottom[p] = openBottom[p - 1]
+              openBottom[p - 1] = tmpBottom
+              tmpTop = openTop[p]
+              openTop[p] = openTop[p - 1]
+              openTop[p - 1] = tmpTop
+              p--
+            end while
+          end if
+        end for
+        pa = BGE.Math.VectorOps.create(a.x + ux * prev, 0, a.z + uz * prev)
+        pb = BGE.Math.VectorOps.create(a.x + ux * cut, 0, a.z + uz * cut)
+        stack = -1
+        if openRoom.count() > 1
+          stack = m.stackCount
+          m.stackCount++
+        end if
+        ' walls between the openings, floor to ceiling
+        wallFrom = floor
+        for j = 0 to openRoom.count() - 1
+          if openBottom[j] > wallFrom
+            m.addSegment(r, pa, pb, wallFrom, openBottom[j], texture, segOptions)
+          end if
+          if openTop[j] > wallFrom
+            wallFrom = openTop[j]
+          end if
+        end for
+        if ceiling > wallFrom
+          m.addSegment(r, pa, pb, wallFrom, ceiling, texture, segOptions)
+        end if
+        for j = 0 to openRoom.count() - 1
+          k = m.addSegment(r, pa, pb, floor, floor, texture, segOptions)
+          m.segmentPortal[k] = openRoom[j]
+          m.segmentOpenBottom[k] = openBottom[j]
+          m.segmentOpenTop[k] = openTop[j]
+          m.segmentStack[k] = stack
+        end for
+        prev = cut
+      end for
+    end sub
+
+    private function addSegment(r as integer, pa as BGE.Math.Vector, pb as BGE.Math.Vector, bottom as float, top as float, texture as string, options as BGE.WallSegmentOptions) as integer
+      k = m.segments.count()
+      m.segments.push(BGE.createWallSegment(pa, pb, bottom, top, texture, options))
+      m.segmentRoom.push(r)
+      m.segmentPortal.push(-1)
+      m.segmentOpenBottom.push(0.0)
+      m.segmentOpenTop.push(0.0)
+      m.segmentStack.push(-1)
+      return k
+    end function
+
+  end class
+
+end namespace

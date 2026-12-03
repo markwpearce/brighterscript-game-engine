@@ -7,7 +7,7 @@ paths:
 
 - Retained-mode widget tree on its own canvas: `Game.gameUi` and `Game.debugUi` (`enableStandardDebugUi()` adds the standard debug windows).
 - `UiContainer.onInput()` broadcasts to children. Focus is global via `Game.focusManager`, driven once per input event; the focused widget gets first refusal through `handleInput() as boolean`.
-- `FocusNavigationMode.list` (default) steps in `addChild()` order; `pointer` uses a virtual cursor, optionally analog (`analogAxisName`).
+- `FocusNavigationMode.list` (default) steps in `addChild()` order; `pointer` uses a virtual cursor, optionally analog (`analogAxisName`), and hits the top-most drawn widget (tree order, sibling `zIndex`; registration order between unrelated trees).
 - `debugUi` never captures input and is never blocked by another capture.
 - Widgets register for focus when added to any focus-enabled container: build modal panels fresh on show, tear down on hide (`BGE.UI.MenuList`/`MessagePanel` do).
 - Buttons report clicks via `actionId` + `listener.onUiAction(actionId, button)`; `scene.addUi()` widgets are removed on scene change (guide: `docs/ui-menus.md`).

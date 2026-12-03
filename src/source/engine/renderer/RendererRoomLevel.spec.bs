@@ -1,0 +1,383 @@
+import "pkg:/source/testing/PixelReadback.spec.bs"
+import "../../math/vector.bs"
+import "../drawables/DrawableRoomLevel.bs"
+import "../drawables/DrawableWalls.bs"
+import "../drawables/Image.bs"
+import "../Game.bs"
+import "../GameEntity.bs"
+import "cameras/Camera3d.bs"
+import "Renderer.bs"
+import "rooms/RoomLevel.bs"
+import "sceneObjects/SceneObject.bs"
+import "sceneObjects/SceneObjectRoomLevel.bs"
+import "walls/WallSegment.bs"
+
+namespace tests
+
+  ' The eye 100 up in an 800-wide room (floor 0, ceiling 200), looking down -z at its far wall;
+  ' floors red, ceilings blue, walls green.
+  @suite("BGE.Renderer - room levels")
+  class RendererRoomLevelTests extends rooibos.BaseTestSuite
+
+    private game as BGE.Game
+    private renderer as BGE.Renderer
+    private camera as BGE.Camera3d
+    private rooms as BGE.SceneObjectRoomLevel
+    private target as roBitmap
+
+    protected override sub beforeEach()
+      m.game = new BGE.Game(1280, 720)
+      m.camera = new BGE.Camera3d()
+      m.camera.fieldOfViewDegrees = 90
+      m.camera.maxDrawDistance = 2000
+      m.camera.position = BGE.Math.VectorOps.create(400, 100, -50)
+      m.camera.orientation = BGE.Math.VectorOps.create(0, 0, -1)
+      m.camera.drawDistanceFadeFraction = 0
+      m.camera.drawDistanceTransitionSeconds = 0
+      m.target = CreateObject("roBitmap", {width: 1280, height: 720, alphaEnable: true})
+      m.renderer = new BGE.Renderer(m.target, m.game, m.camera)
+    end sub
+
+    private function solid(rgba as integer) as roRegion
+      bitmap = CreateObject("roBitmap", {width: 16, height: 16, alphaEnable: false})
+      bitmap.Clear(rgba)
+      return CreateObject("roRegion", bitmap, 0, 0, 16, 16)
+    end function
+
+    private function room(x as float, z as float, width as float, depth as float, floor as float, ceiling as float) as BGE.Room
+      return {
+        outline: [
+          BGE.Math.VectorOps.create(x, 0, z)
+          BGE.Math.VectorOps.create(x + width, 0, z)
+          BGE.Math.VectorOps.create(x + width, 0, z - depth)
+          BGE.Math.VectorOps.create(x, 0, z - depth)
+        ],
+        floor: floor,
+        ceiling: ceiling,
+        wallTexture: "wall",
+        floorTexture: "floor",
+        ceilingTexture: "ceiling"
+      }
+    end function
+
+    private function addLevel(rooms as BGE.Room[]) as BGE.DrawableRoomLevel
+      textures = {wall: m.solid(&h00FF00FF), floor: m.solid(&hFF0000FF), ceiling: m.solid(&h0000FFFF)}
+      drawable = new BGE.DrawableRoomLevel(invalid, rooms, textures)
+      m.rooms = drawable.addToRenderer(m.renderer) as BGE.SceneObjectRoomLevel
+      return drawable
+    end function
+
+    private sub renderFrames(count = 2 as integer)
+      for i = 1 to count
+        m.renderer.setupCameraForFrame()
+        m.renderer.render()
+      end for
+    end sub
+
+    private function pixel(x as integer, y as integer) as integer
+      bytes = tests.readPixels(m.target, x, y, 1, 1)
+      return (bytes[0] << 24) + (bytes[1] << 16) + (bytes[2] << 8) + bytes[3]
+    end function
+
+    @describe("drawing room levels")
+
+    @it("draws the floor below, the ceiling above and the far wall between")
+    function _()
+      m.addLevel([m.room(0, 0, 800, 800, 0, 200)])
+      m.renderFrames()
+      m.assertEqual(&hFF0000FF, m.pixel(640, 700))
+      m.assertEqual(&h0000FFFF, m.pixel(640, 20))
+      m.assertEqual(&h00FF00FF, m.pixel(640, 360))
+      m.assertTrue(m.rooms.stripsDrawnLastFrame > 0)
+      m.assertTrue(m.rooms.surfaceDrawsLastFrame > 0)
+      m.assertEqual(1, m.rooms.roomsVisitedLastFrame)
+    end function
+
+    @it("becomes the renderer's walls, hiding what's behind them")
+    function _()
+      m.addLevel([m.room(0, 0, 800, 800, 0, 200)])
+      m.renderFrames()
+      active = m.renderer.getWalls()
+      m.assertNotInvalid(active)
+      m.assertEqual(m.rooms.id, active.id)
+      m.assertTrue(m.renderer.isBehindWalls(BGE.Math.VectorOps.create(400, 100, -900)))
+      m.assertFalse(m.renderer.isBehindWalls(BGE.Math.VectorOps.create(400, 100, -400)))
+    end function
+
+    @it("draws no ceiling over an outdoor room")
+    function _()
+      outdoors = m.room(0, 0, 800, 800, 0, 200)
+      outdoors.sky = true
+      m.addLevel([outdoors])
+      m.renderFrames()
+      m.assertEqual(&hFF0000FF, m.pixel(640, 700))
+      m.assertEqual(0, m.pixel(640, 20))
+    end function
+
+    @it("shows the room behind an opening, and not one behind a solid edge")
+    function _()
+      front = m.room(0, 0, 800, 400, 0, 200)
+      back = m.room(0, -400, 800, 400, 0, 200)
+      level = m.addLevel([front, back])
+      m.renderFrames()
+      m.assertEqual(2, m.rooms.roomsVisitedLastFrame)
+      front.edges = [invalid, invalid, {solid: true}]
+      level.setRooms([front, back])
+      m.renderFrames()
+      m.assertEqual(1, m.rooms.roomsVisitedLastFrame)
+    end function
+
+    @it("answers room queries for game code")
+    function _()
+      level = m.addLevel([m.room(0, 0, 800, 400, 0, 200), m.room(0, -400, 800, 400, 24, 180)])
+      m.assertEqual(2, level.getRoomCount())
+      m.assertEqual(1, level.findRoom(BGE.Math.VectorOps.create(400, 50, -600)))
+      m.assertEqual(24.0, level.getRoomFloor(1))
+      m.assertEqual(180.0, level.getRoomCeiling(1))
+      m.assertEqual(-1, level.findRoom(BGE.Math.VectorOps.create(1400, 50, -600)))
+    end function
+
+    ' A hall with a staircase of nine step rooms up its east side, the upstairs landing over
+    ' it (in metres of 32 units)
+    private function staircase() as BGE.Room[]
+      rooms = [m.room(0, 0, 512, 320, 0, 112), m.room(0, 0, 512, 320, 128, 240)] as BGE.Room[]
+      depth = 320.0 / 9
+      for i = 0 to 8
+        rooms.push(m.room(512, -i * depth, 128, depth, i * 16, 256))
+      end for
+      return rooms
+    end function
+
+    ' The widest gap of unpainted pixels across rows 100, 250, 360, 450 and 600.
+    private function widestHole() as integer
+      widest = 0
+      for each y in [100, 250, 360, 450, 600]
+        bytes = tests.readPixels(m.target, 0, y, 1280, 1)
+        gap = 0
+        for x = 0 to 1279
+          if bytes[x * 4 + 3] = 0
+            gap++
+            if gap > widest
+              widest = gap
+            end if
+          else
+            gap = 0
+          end if
+        end for
+      end for
+      return widest
+    end function
+
+    ' Looks from (x, y, z) at heading degrees (0 faces -z, 90 faces -x), up by `up` per unit.
+    private sub lookFrom(x as float, y as float, z as float, degrees as float, up as float)
+      h = degrees * 3.14159265 / 180
+      m.camera.position = BGE.Math.VectorOps.create(x, y, z)
+      m.camera.setTarget(BGE.Math.VectorOps.create(x - sin(h), y + up, z - cos(h)))
+    end sub
+
+    @it("leaves no gaps where a room's walls, floor slices or openings meet inside a strip")
+    function _()
+      m.addLevel(m.staircase())
+      ' from the hall towards the steps
+      m.lookFrom(96, 51, -192, -75, -0.05)
+      m.renderFrames(1)
+      m.assertTrue(m.widestHole() <= 3, `hole of ${m.widestHole()} px`)
+      ' from the foot of the stairs, up them: risers meeting the steps' stacked openings
+      m.lookFrom(576, 51, -32, 0, 0.2)
+      m.renderFrames(1)
+      m.assertTrue(m.widestHole() <= 3, `hole of ${m.widestHole()} px`)
+      ' and back into the hall: the near end wall, cut at the near distance, meeting the step's
+      ' stacked openings
+      m.lookFrom(576, 51, -32, 85, -0.05)
+      m.renderFrames(1)
+      m.assertTrue(m.widestHole() <= 3, `hole of ${m.widestHole()} px`)
+    end function
+
+    @it("draws a tall wall close by, looking down at it")
+    function _()
+      m.addLevel(m.staircase())
+      ' a metre from the 8 m stairwell's end wall, pitched well down
+      m.lookFrom(576, 51, -32, 180, -0.4)
+      m.renderFrames(1)
+      m.assertTrue(m.widestHole() <= 3, `hole of ${m.widestHole()} px`)
+      m.assertEqual(&h00FF00FF, m.pixel(640, 250))
+    end function
+
+    @describe("drawables in rooms")
+
+    ' A magenta billboard 100 wide and 80 tall standing at (x, y, z)
+    private function newFigure(x as float, y as float, z as float, args = {} as roAssociativeArray) as BGE.SceneObject
+      entity = new BGE.GameEntity(m.game, {name: "figure"})
+      entity.position = BGE.Math.VectorOps.create(x, y, z)
+      entity.updateTransformationMatrix()
+      bitmap = CreateObject("roBitmap", {width: 100, height: 80, alphaEnable: true})
+      bitmap.Clear(&hFF00FFFF)
+      args.drawMode = BGE.SceneObjectDrawMode.axisAligned
+      image = new BGE.Image(entity, CreateObject("roRegion", bitmap, 0, 0, 100, 80), args)
+      image.setAnchor(0.5, 1)
+      return image.addToRenderer(m.renderer)
+    end function
+
+    ' The rows of column x showing the figure's magenta, as [first, last], or [-1, -1]
+    private function figureRows(x as integer) as integer[]
+      first = -1
+      last = -1
+      for y = 0 to 719
+        if m.pixel(x, y) = &hFF00FFFF
+          if first < 0
+            first = y
+          end if
+          last = y
+        end if
+      end for
+      return [first, last]
+    end function
+
+    @it("draws a drawable in a lower room before the ledge in front of it, which cuts its feet off")
+    function _()
+      ' the eye 100 over a floor at 60 that ends 350 ahead, dropping to 0 in the room beyond
+      m.camera.position = BGE.Math.VectorOps.create(400, 160, -50)
+      m.addLevel([m.room(0, 0, 800, 400, 60, 300), m.room(0, -400, 800, 400, 0, 300)])
+      m.newFigure(400, 0, -500)
+      m.renderFrames()
+      ' its top (80 high, 450 ahead) at row ~474, its feet at ~588; the ledge's edge at ~543
+      rows = m.figureRows(640)
+      m.assertTrue(rows[0] > 465 and rows[0] < 485, `top at ${rows[0]}`)
+      m.assertTrue(rows[1] > 535 and rows[1] < 550, `bottom at ${rows[1]}`)
+      m.assertEqual(&hFF0000FF, m.pixel(640, 570))
+    end function
+
+    @it("skips a drawable whose room is out of sight")
+    function _()
+      front = m.room(0, 0, 800, 400, 0, 200)
+      front.edges = [invalid, invalid, {solid: true}]
+      m.addLevel([front, m.room(0, -400, 800, 400, 0, 200)])
+      figure = m.newFigure(400, 0, -600)
+      m.renderFrames()
+      m.assertEqual(1, figure.currentRoom)
+      m.assertEqual(m.renderer.renderCount, figure.roomStageFrame)
+      m.assertTrue(figure.hiddenByWallsThisFrame)
+      m.assertFalse(figure.didDrawLastFrame())
+      m.assertEqual(-1, m.figureRows(640)[0])
+    end function
+
+    @it("finds a drawable's room from where it is, and again when it moves")
+    function _()
+      m.addLevel([m.room(0, 0, 800, 400, 0, 200), m.room(0, -400, 800, 400, 0, 200)])
+      figure = m.newFigure(400, 0, -200)
+      m.renderFrames()
+      m.assertEqual(0, figure.currentRoom)
+      m.assertTrue(figure.didDrawLastFrame())
+      entity = figure.drawable.owner
+      entity.position = BGE.Math.VectorOps.create(400, 0, -600)
+      entity.updateTransformationMatrix()
+      m.renderFrames()
+      m.assertEqual(1, figure.currentRoom)
+      m.assertTrue(figure.didDrawLastFrame())
+    end function
+
+    @it("draws a drawable with no room after the rooms, hidden behind walls as with plain walls")
+    function _()
+      front = m.room(0, 0, 800, 400, 0, 200)
+      front.edges = [invalid, invalid, {solid: true}]
+      m.addLevel([front, m.room(0, -400, 800, 400, 0, 200)])
+      figure = m.newFigure(400, 0, -600, {room: BGE.NO_ROOM})
+      m.renderFrames()
+      m.assertEqual(-1, figure.currentRoom)
+      m.assertTrue(figure.roomStageFrame <> m.renderer.renderCount)
+      m.assertTrue(figure.hiddenByWallsThisFrame)
+      ' in front of the wall it draws
+      entity = figure.drawable.owner
+      entity.position = BGE.Math.VectorOps.create(400, 0, -200)
+      entity.updateTransformationMatrix()
+      m.renderFrames()
+      m.assertTrue(figure.didDrawLastFrame())
+      m.assertTrue(m.figureRows(640)[0] >= 0)
+    end function
+
+    @it("puts a drawable in the room game code says")
+    function _()
+      m.addLevel([m.room(0, 0, 800, 400, 0, 200), m.room(0, -400, 800, 400, 0, 200)])
+      ' standing in the front room, but said to be in the back one: drawn with it, so the
+      ' front room's floor, drawn after, covers its feet
+      figure = m.newFigure(400, 0, -200, {room: 1})
+      m.renderFrames()
+      m.assertEqual(1, figure.currentRoom)
+      m.assertTrue(figure.didDrawLastFrame())
+    end function
+
+    @it("leaves a drawable behind the camera to its room, not the sorted pass too")
+    function _()
+      ' the room reaches 1250 behind the eye; the figure stands 1050 behind it (past the
+      ' focal length the camera measures front distance from)
+      m.addLevel([m.room(0, 1200, 800, 2000, 0, 200)])
+      figure = m.newFigure(400, 0, 1000)
+      figureAA = figure as dynamic
+      figureAA.behindCount = 0
+      figureAA.markSkippedBehindCamera = sub(cameraObj as object)
+        m.behindCount++
+      end sub
+      m.renderFrames(1)
+      m.assertEqual(0, figure.currentRoom)
+      m.assertEqual(1, figureAA.behindCount)
+    end function
+
+    @it("culls a drawable off screen in a room out of sight, rather than hiding it")
+    function _()
+      front = m.room(0, 0, 800, 400, 0, 200)
+      front.edges = [invalid, invalid, {solid: true}]
+      ' the back room reaches far off to the left, out of view
+      m.addLevel([front, m.room(-4000, -400, 4800, 400, 0, 200)])
+      figure = m.newFigure(-1500, 0, -500)
+      m.renderFrames()
+      m.assertEqual(1, figure.currentRoom)
+      m.assertFalse(figure.hiddenByWallsThisFrame)
+      m.assertEqual(BGE.VisibilityState.offCamera, figure.getVisibility())
+      m.assertTrue(figure.isCulled())
+    end function
+
+    @it("finds a drawable's room again when set back to finding it, though it hasn't moved")
+    function _()
+      m.addLevel([m.room(0, 0, 800, 400, 0, 200), m.room(0, -400, 800, 400, 0, 200)])
+      figure = m.newFigure(400, 0, -200)
+      m.renderFrames(1)
+      m.assertEqual(0, figure.currentRoom)
+      figure.drawable.room = BGE.NO_ROOM
+      m.renderFrames(1)
+      m.assertEqual(-1, figure.currentRoom)
+      figure.drawable.room = BGE.ROOM_FROM_POSITION
+      m.renderFrames(1)
+      m.assertEqual(0, figure.currentRoom)
+      figure.drawable.room = 1
+      m.renderFrames(1)
+      m.assertEqual(1, figure.currentRoom)
+      figure.drawable.room = BGE.ROOM_FROM_POSITION
+      m.renderFrames(1)
+      m.assertEqual(0, figure.currentRoom)
+    end function
+
+    @it("finds a still drawable's room again in a level that replaces another")
+    function _()
+      first = m.addLevel([m.room(0, 0, 800, 400, 0, 200), m.room(0, -400, 800, 400, 0, 200)])
+      figure = m.newFigure(400, 0, -600)
+      m.renderFrames(1)
+      m.assertEqual(1, figure.currentRoom)
+      first.removeFromRenderer(m.renderer)
+      m.addLevel([m.room(0, 0, 800, 800, 0, 200)])
+      m.renderFrames(1)
+      m.assertEqual(0, figure.currentRoom)
+      m.assertTrue(figure.didDrawLastFrame())
+    end function
+
+    @it("redraws after the rooms are replaced")
+    function _()
+      level = m.addLevel([m.room(0, 0, 800, 800, 0, 200)])
+      m.renderFrames()
+      level.setRooms([m.room(0, 0, 800, 400, 0, 200), m.room(0, -400, 800, 400, 0, 200)])
+      m.renderFrames()
+      m.assertEqual(2, m.rooms.roomsVisitedLastFrame)
+    end function
+
+  end class
+
+end namespace

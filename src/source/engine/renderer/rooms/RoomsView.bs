@@ -1,0 +1,509 @@
+import "../../../math/math.bs"
+import "../cameras/Camera3d.bs"
+import "../walls/WallSegment.bs"
+import "../walls/WallsBsp.bs"
+import "../walls/WallsView.bs"
+import "RoomLevel.bs"
+
+namespace BGE
+
+  ' Works out what a BGE.DrawableRoomLevel shows each frame, without a BSP: it starts in the
+  ' camera's room with every ray open and walks the room's edges facing the camera (rooms are
+  ' convex, so they never hide each other). A wall narrows or closes the rays it covers, as
+  ' in BGE.WallsView; an opening sends the rays still open through it on into the room
+  ' behind. What's left of each ray's window in front of a room's edges is that room's floor
+  ' (below) and ceiling (above), recorded as surfaces. Rooms that no open ray reaches cost
+  ' nothing.
+  '
+  ' Each visit to a room records its pieces and surfaces apart (visitPieceFirst etc.), and
+  ' visits are drawn last to first: farther rooms first, so a nearer room's floor and walls
+  ' cover anything farther that was drawn whole past its window. Openings stacked on one
+  ' stretch of edge (a stairwell wall opening onto two floors) each get their own window,
+  ' clipped to the opening, nearest the eye's height visited first.
+  class RoomsView extends BGE.WallsView
+
+    level as BGE.RoomLevel
+
+    ' The room the camera is in, or was last in while it's in none (-1 before any)
+    cameraRoom as integer = -1
+    ' World units from an opening's line within which the eye counts as standing in it: the
+    ' room behind is walked over every ray
+    thresholdDistance as float = 4.0
+    maxVisits as integer = 256
+    maxDepth as integer = 48
+
+    ' This walk's room visits, in the order walked (nearest first along every ray)
+    visitCount as integer = 0
+    visitRoom = [] as integer[]
+    ' Pieces visitPieceFirst[v] up to visitPieceEnd[v], floor runs visitFloorRunFirst[v] up
+    ' to visitFloorRunEnd[v], ceiling runs likewise
+    visitPieceFirst = [] as integer[]
+    visitPieceEnd = [] as integer[]
+    visitFloorRunFirst = [] as integer[]
+    visitFloorRunEnd = [] as integer[]
+    visitCeilingRunFirst = [] as integer[]
+    visitCeilingRunEnd = [] as integer[]
+
+    ' Per depth of the walk, reused: the parts to walk, openings (part, first ray, last ray),
+    ' and stacked openings' saved windows
+    private orderPool = [] as integer[][]
+    private portalPool = [] as integer[][]
+    private savePool = [] as float[][]
+    ' Whether each room is being visited further up the walk
+    private roomOnPath = [] as boolean[]
+    private trimFirst as integer = 0
+    private trimLast as integer = 0
+
+    ' @param {BGE.RoomLevel} level
+    sub new(level as BGE.RoomLevel)
+      super(level.segments, level.parts)
+      m.recordSurfaces = true
+      m.setLevel(level)
+    end sub
+
+    ' Switches to another level.
+    '
+    ' @param {BGE.RoomLevel} level
+    sub setLevel(level as BGE.RoomLevel)
+      m.level = level
+      m.cameraRoom = -1
+      m.setSegments(level.segments, level.parts)
+    end sub
+
+    override sub setSegments(segments as BGE.WallSegment[], bsp as BGE.WallsBsp)
+      super.setSegments(segments, bsp)
+      ' every room records its own floor, so nothing stands on a common one
+      m.floorY = -1.0e30
+      level = m.level
+      if invalid = level or level.segments.count() <> segments.count()
+        return
+      end if
+      floors = m.segSurfaceFloor
+      ceilings = m.segSurfaceCeiling
+      rooms = level.segmentRoom
+      for k = 0 to segments.count() - 1
+        r = rooms[k]
+        floors[k] = level.roomFloor[r]
+        ceilings[k] = level.roomCeiling[r]
+      end for
+      m.roomOnPath.Clear()
+      for r = 0 to level.rooms.count() - 1
+        m.roomOnPath.push(false)
+      end for
+    end sub
+
+    ' Walks the rooms in view for this frame (see BGE.WallsView.update()).
+    '
+    ' @param {BGE.Camera3d} camera
+    ' @param {integer} stripWidth
+    ' @param {float} [farDistance=0]
+    ' @return {boolean}
+    override function update(camera as BGE.Camera3d, stripWidth as integer, farDistance = 0.0 as float) as boolean
+      m.visitCount = 0
+      ' last walk's unsorted rays
+      flags = m.rayUnsorted
+      for each i in m.unsortedRays
+        flags[i] = false
+      end for
+      m.unsortedRays.Clear()
+      m.anyRayUnsorted = false
+      if not m.beginWalk(camera, stripWidth, farDistance)
+        return false
+      end if
+      room = m.level.findRoom(m.originX, m.originY, m.originZ, m.cameraRoom)
+      if room >= 0
+        m.cameraRoom = room
+      else
+        room = m.cameraRoom
+      end if
+      if room < 0 or room >= m.level.rooms.count()
+        return true
+      end if
+      while flags.count() < m.rayCount
+        flags.push(false)
+      end while
+      m.visit(room, 0, m.rayCount - 1, 0)
+      return true
+    end function
+
+    ' Notes that rays a..b may have pieces out of depth order (openings visited side by side or
+    ' stacked add theirs in visit order); they're sorted when first asked about.
+    private sub markUnsorted(a as integer, b as integer)
+      m.anyRayUnsorted = true
+      flags = m.rayUnsorted
+      rays = m.unsortedRays
+      for i = a to b
+        if not flags[i]
+          flags[i] = true
+          rays.push(i)
+        end if
+      end for
+    end sub
+
+    private sub visit(r as integer, first as integer, last as integer, depth as integer)
+      if depth >= m.maxDepth or m.visitCount >= m.maxVisits or m.roomOnPath[r]
+        return
+      end if
+      m.roomOnPath[r] = true
+      v = m.visitCount
+      m.visitCount = v + 1
+      if m.visitRoom.count() <= v
+        m.visitRoom.push(0)
+        m.visitPieceFirst.push(0)
+        m.visitPieceEnd.push(0)
+        m.visitFloorRunFirst.push(0)
+        m.visitFloorRunEnd.push(0)
+        m.visitCeilingRunFirst.push(0)
+        m.visitCeilingRunEnd.push(0)
+      end if
+      m.visitRoom[v] = r
+      m.visitPieceFirst[v] = m.pieceCount
+      m.visitFloorRunFirst[v] = m.floorRunCount
+      m.visitCeilingRunFirst[v] = m.ceilingRunCount
+      while m.orderPool.count() <= depth
+        m.orderPool.push([] as integer[])
+        m.portalPool.push([] as integer[])
+        m.savePool.push([] as float[])
+      end while
+      order = m.orderPool[depth] as integer[]
+      portals = m.portalPool[depth] as integer[]
+      order.Clear()
+      portals.Clear()
+      m.cullRoom(r, first, last, order, portals)
+      m.partsInView += order.count()
+      ' rays closed in one stacked opening's window open again in the next, so the count is
+      ' meaningless here
+      m.walkOpenRays = 1000000
+      m.walkParts(order)
+      m.visitPieceEnd[v] = m.pieceCount
+      m.visitFloorRunEnd[v] = m.floorRunCount
+      m.visitCeilingRunEnd[v] = m.ceilingRunCount
+
+      level = m.level
+      stacks = level.segmentStack
+      targets = level.segmentPortal
+      count = portals.count()
+      j = 0
+      while j < count
+        k = portals[j]
+        stack = stacks[k]
+        if stack < 0
+          if m.trimOpen(portals[j + 1], portals[j + 2])
+            m.visitKeepingEnds(targets[k], m.trimFirst, m.trimLast, depth + 1)
+          end if
+          j += 3
+        else
+          j1 = j + 3
+          while j1 < count and stacks[portals[j1]] = stack
+            j1 += 3
+          end while
+          m.visitStack(portals, j, j1, depth)
+          j = j1
+        end if
+      end while
+      m.roomOnPath[r] = false
+    end sub
+
+    ' Visits room r over rays a..b, then opens the end rays' windows again: another opening of
+    ' the room may cover the rest of an end ray's strip (where the edges meet inside it).
+    private sub visitKeepingEnds(r as integer, a as integer, b as integer, depth as integer)
+      low = m.rayLow
+      high = m.rayHigh
+      closeDepth = m.rayCloseDepth
+      lowA = low[a]
+      highA = high[a]
+      closeA = closeDepth[a]
+      lowB = low[b]
+      highB = high[b]
+      closeB = closeDepth[b]
+      m.visit(r, a, b, depth)
+      ' a sibling opening sharing an end ray adds its pieces there after these
+      m.anyRayUnsorted = true
+      flags = m.rayUnsorted
+      if not flags[a]
+        flags[a] = true
+        m.unsortedRays.push(a)
+      end if
+      if not flags[b]
+        flags[b] = true
+        m.unsortedRays.push(b)
+      end if
+      low[a] = lowA
+      high[a] = highA
+      closeDepth[a] = closeA
+      low[b] = lowB
+      high[b] = highB
+      closeDepth[b] = closeB
+    end sub
+
+    ' Visits each room behind openings stacked on one stretch of edge (portals[j0..j1),
+    ' sharing rays), each with the rays' windows clipped to its opening.
+    private sub visitStack(portals as integer[], j0 as integer, j1 as integer, depth as integer)
+      if not m.trimOpen(portals[j0 + 1], portals[j0 + 2])
+        return
+      end if
+      a = m.trimFirst
+      b = m.trimLast
+      n = b - a + 1
+      ' the openings are visited by eye height, not depth
+      m.markUnsorted(a, b)
+      saved = m.savePool[depth] as float[]
+      saved.Clear()
+      low = m.rayLow
+      high = m.rayHigh
+      closeDepth = m.rayCloseDepth
+      ' each ray's window, the farthest depth it closes at in any opening it sees through (-1
+      ' for none yet) and its close depth before
+      for i = a to b
+        saved.push(low[i])
+      end for
+      for i = a to b
+        saved.push(high[i])
+      end for
+      for i = a to b
+        saved.push(-1.0)
+      end for
+      for i = a to b
+        saved.push(closeDepth[i])
+      end for
+      ' nearest the eye's height first: walls behind an opening spill toward the horizon,
+      ' into the windows of openings nearer it, which are drawn after
+      level = m.level
+      oy = m.originY
+      ks = [] as integer[]
+      dists = [] as float[]
+      for j = j0 to j1 - 1 step 3
+        k = portals[j]
+        bottom = level.segmentOpenBottom[k]
+        top = level.segmentOpenTop[k]
+        dist = 0.0
+        if oy < bottom
+          dist = bottom - oy
+        else if oy > top
+          dist = oy - top
+        end if
+        p = ks.count()
+        ks.push(k)
+        dists.push(dist)
+        while p > 0 and dists[p - 1] > dist
+          ks[p] = ks[p - 1]
+          dists[p] = dists[p - 1]
+          ks[p - 1] = k
+          dists[p - 1] = dist
+          p--
+        end while
+      end for
+      firstTan = m.firstTan
+      tanStep = m.tanStep
+      near = m.walkNear
+      for each k in ks
+        af = m.segAf[k]
+        aS = m.segAs[k]
+        dF = m.segBf[k] - af
+        dS = m.segBs[k] - aS
+        dyB = level.segmentOpenBottom[k] - oy
+        dyT = level.segmentOpenTop[k] - oy
+        for i = a to b
+          t = firstTan + i * tanStep
+          d = dS - t * dF
+          s = 0.0
+          if d > 1.0e-9 or d < -1.0e-9
+            s = (t * af - aS) / d
+            if s < 0
+              s = 0.0
+            else if s > 1
+              s = 1.0
+            end if
+          end if
+          fwd = af + s * dF
+          if fwd < near
+            fwd = near
+          end if
+          lo = dyB / fwd
+          hi = dyT / fwd
+          w = saved[i - a]
+          if lo > w
+            w = lo
+          end if
+          low[i] = w
+          w = saved[n + i - a]
+          if hi < w
+            w = hi
+          end if
+          high[i] = w
+          ' a ray that doesn't see through this opening mustn't count towards its close depth
+          if w > low[i]
+            closeDepth[i] = 1.0e30
+          else
+            closeDepth[i] = -1.0
+          end if
+        end for
+        if m.trimOpen(a, b)
+          m.visit(level.segmentPortal[k], m.trimFirst, m.trimLast, depth + 1)
+        end if
+        for i = a to b
+          if closeDepth[i] > saved[2 * n + i - a]
+            saved[2 * n + i - a] = closeDepth[i]
+          end if
+        end for
+      end for
+      ' the windows as they were (another opening of the room may share an end ray), but
+      ' closed where every opening's window closed; a ray seeing through none keeps its own
+      for i = a to b
+        low[i] = saved[i - a]
+        high[i] = saved[n + i - a]
+        if i > a and i < b
+          farthest = saved[2 * n + i - a]
+          if farthest < 0
+            farthest = saved[3 * n + i - a]
+          end if
+          closeDepth[i] = farthest
+        else
+          closeDepth[i] = 1.0e30
+        end if
+      end for
+    end sub
+
+    ' Narrows rays a..b to the first and last still open (trimFirst, trimLast); false if none is.
+    private function trimOpen(a as integer, b as integer) as boolean
+      low = m.rayLow
+      high = m.rayHigh
+      if a < 0
+        a = 0
+      end if
+      if b > m.rayCount - 1
+        b = m.rayCount - 1
+      end if
+      while a <= b and low[a] >= high[a]
+        a++
+      end while
+      while b >= a and low[b] >= high[b]
+        b--
+      end while
+      m.trimFirst = a
+      m.trimLast = b
+      return a <= b
+    end function
+
+    ' Lists room r's parts facing the eye within rays first..last into `order` (as
+    ' WallsView.cullParts() does), and its openings into `portals` as (part, first ray, last
+    ' ray). An opening the eye stands in leads on over first..last.
+    private sub cullRoom(r as integer, first as integer, last as integer, order as integer[], portals as integer[])
+      level = m.level
+      s0 = level.roomFirstSegment[r]
+      s1 = s0 + level.roomSegmentCount[r] - 1
+      segs = m.segments
+      targets = level.segmentPortal
+      ox = m.originX
+      oz = m.originZ
+      lf = m.levelForward
+      lr = m.levelRight
+      lfx = lf.x
+      lfz = lf.z
+      rx = lr.x
+      rz = lr.z
+      near = m.walkNear
+      drawDistance = m.walkDrawDistance
+      firstTan = m.firstTan
+      tanStep = m.tanStep
+      threshold = m.thresholdDistance
+      m.growSegments(s1 + 1)
+      segFirst = m.segFirst
+      segLast = m.segLast
+      segAf = m.segAf
+      segAs = m.segAs
+      segBf = m.segBf
+      segBs = m.segBs
+      segFullFirst = m.segFullFirst
+      segFullLast = m.segFullLast
+      for n = s0 to s1
+        seg = segs[n]
+        dax = seg.ax - ox
+        daz = seg.az - oz
+        dbx = seg.bx - ox
+        dbz = seg.bz - oz
+        ' the eye's distance inside the edge's line
+        inside = -(dax * seg.normalX + daz * seg.normalZ)
+        isPortal = targets[n] >= 0
+        if isPortal and inside < threshold and inside > -threshold
+          ' standing in the opening: past it is everything on the other side
+          ' how far along the edge the eye is (the edge runs along (-normalZ, normalX))
+          along = dax * seg.normalZ - daz * seg.normalX
+          if along >= -threshold and along <= seg.length + threshold
+            segAf[n] = dax * lfx + daz * lfz
+            segAs[n] = dax * rx + daz * rz
+            segBf[n] = dbx * lfx + dbz * lfz
+            segBs[n] = dbx * rx + dbz * rz
+            portals.push(n)
+            portals.push(first)
+            portals.push(last)
+            isPortal = false
+          end if
+        end if
+        if inside > 0
+          af = dax * lfx + daz * lfz
+          aS = dax * rx + daz * rz
+          bf = dbx * lfx + dbz * lfz
+          bS = dbx * rx + dbz * rz
+          if not ((af < near and bf < near) or (af >= drawDistance and bf >= drawDistance))
+            segAf[n] = af
+            segAs[n] = aS
+            segBf[n] = bf
+            segBs[n] = bS
+            ' which end the near distance cut: 0 neither, 1 the start, 2 the end
+            cutNear = 0
+            if af < near
+              u = (near - af) / (bf - af)
+              aS = aS + (bS - aS) * u
+              af = near
+              cutNear = 1
+            else if bf < near
+              u = (near - af) / (bf - af)
+              bS = aS + (bS - aS) * u
+              bf = near
+              cutNear = 2
+            end if
+            ta = aS / af
+            tb = bS / bf
+            if ta > tb
+              tmp = ta
+              ta = tb
+              tb = tmp
+            end if
+            a = int((ta - firstTan) / tanStep)
+            b = int((tb - firstTan) / tanStep)
+            ' rays whose whole strip the part spans (see WallsView.cullParts())
+            segFullFirst[n] = a + 1
+            segFullLast[n] = b - 1
+            if cutNear > 0
+              ' the cut end carries on behind the eye, so its strip is whole
+              if (cutNear = 1) = (aS / af <= bS / bf)
+                segFullFirst[n] = a
+              else
+                segFullLast[n] = b
+              end if
+            end if
+            if a < first
+              a = first
+            end if
+            if b > last
+              b = last
+            end if
+            if a <= b
+              segFirst[n] = a
+              segLast[n] = b
+              order.push(n)
+              if isPortal
+                portals.push(n)
+                portals.push(a)
+                portals.push(b)
+              end if
+            end if
+          end if
+        end if
+      end for
+    end sub
+
+  end class
+
+end namespace
