@@ -25,8 +25,9 @@ Ultra plugged into a 720p TV still starts at Ultra. The engine looks the model u
 2. **Trusted families**: model number prefixes whose models are all one class, e.g. every
    `48xx` is a Roku Ultra, so a new Ultra starts at Ultra before the table lists it.
 3. **A guess** from the nearest known model number at or below it, falling back to Medium.
-   A guess from a model with the same first three digits (`3943` from `3942`) is trusted like
-   the table. A looser guess (`4700` from `4670`) starts no higher than Low on a 720p or SD UI.
+   A streaming player guessed from one with the same first three digits (`3943` from `3942`)
+   is trusted like the table, unless the known models in that group differ in level. Any other
+   guess (`4700` from `4670`, or a Roku TV) starts no higher than Low on a 720p or SD UI.
 
 Texture memory budgets (scratch bitmaps, ground plane bitmaps, the draw distance cap) follow
 the UI resolution instead: an HD UI gets less texture memory.
