@@ -64,6 +64,8 @@ namespace BGE
     private columnsByKey as roAssociativeArray
     ' "name x tileCount" to each mip level's columns, level 0 first, built on first use.
     private mipsByKey as roAssociativeArray
+    ' "name x copies" to a stacked copy of the texture, shared by the row ranges cut from it.
+    private stacksByKey as roAssociativeArray
 
     ' @param {BGE.GameEntity} owner
     ' @param {BGE.WallSegment[]} segments
@@ -78,6 +80,7 @@ namespace BGE
       m.textures = textures
       m.columnsByKey = {}
       m.mipsByKey = {}
+      m.stacksByKey = {}
     end sub
 
     ' Replaces the walls and builds their BSP now. That takes a while for thousands of walls,
@@ -108,6 +111,7 @@ namespace BGE
       m.textures = textures
       m.columnsByKey = {}
       m.mipsByKey = {}
+      m.stacksByKey = {}
       m.invalidateGeometry()
     end sub
 
@@ -153,6 +157,150 @@ namespace BGE
         m.mipsByKey[key] = levels
       end if
       return levels
+    end function
+
+    ' A segment's columns at each mip level (see getMipColumns()): its texel row range when
+    ' its texture repeats up the wall, else its stretched copies. Invalid if there's no such
+    ' texture.
+    '
+    ' @param {BGE.WallSegment} segment
+    ' @return {dynamic} roRegion[][] or invalid
+    function getSegmentMipColumns(segment as BGE.WallSegment) as dynamic
+      tileTo = segment.tileTo
+      if invalid <> tileTo and tileTo > 0
+        return m.getMipColumnRange(segment.texture, segment.tileFrom, segment.tileTo)
+      end if
+      return m.getMipColumns(segment.texture, segment.tileCount)
+    end function
+
+    ' A texture's 1px-wide column regions over a range of texel rows of copies stacked up from
+    ' the foot: from `tileFrom` copies up to `tileTo` (e.g. 0.5 to 2 is the top half of one copy
+    ' then a whole one), pre-translated so the range's foot is at the draw point. Ranges are cut
+    ' from one stacked copy of the texture, and cached by their whole texel rows. A range needing
+    ' a stack taller than `maxColumnHeight` stretches whole copies instead (see getColumns()).
+    ' Invalid if there's no such texture.
+    '
+    ' @param {string} name texture name
+    ' @param {float} tileFrom copies up at the foot
+    ' @param {float} tileTo copies up at the top
+    ' @return {dynamic} roRegion[] or invalid
+    function getColumnRange(name as string, tileFrom as float, tileTo as float) as dynamic
+      key = m.rangeKey(name, tileFrom, tileTo)
+      if key = ""
+        return m.getColumns(name, m.stretchedCount(tileFrom, tileTo))
+      end if
+      columns = m.columnsByKey[key]
+      if invalid = columns
+        columns = m.buildColumnRange(name, m.rangeRows(name, tileFrom, tileTo))
+        m.columnsByKey[key] = columns
+      end if
+      if columns.count() = 0
+        return invalid
+      end if
+      return columns
+    end function
+
+    ' getColumnRange() at each mip level (see getMipColumns()). Invalid if there's no such
+    ' texture.
+    '
+    ' @param {string} name texture name
+    ' @param {float} tileFrom copies up at the foot
+    ' @param {float} tileTo copies up at the top
+    ' @return {dynamic} roRegion[][] or invalid
+    function getMipColumnRange(name as string, tileFrom as float, tileTo as float) as dynamic
+      key = m.rangeKey(name, tileFrom, tileTo)
+      if key = ""
+        return m.getMipColumns(name, m.stretchedCount(tileFrom, tileTo))
+      end if
+      columns = m.getColumnRange(name, tileFrom, tileTo)
+      if invalid = columns
+        return invalid
+      end if
+      if not m.mipmapped
+        return [columns]
+      end if
+      levels = m.mipsByKey[key]
+      if invalid = levels
+        levels = m.buildMipLevels(columns)
+        m.mipsByKey[key] = levels
+      end if
+      return levels
+    end function
+
+    ' "name@low-high" in whole texel rows up the stack (see rangeRows()), or "" for none.
+    private function rangeKey(name as string, tileFrom as float, tileTo as float) as string
+      rows = m.rangeRows(name, tileFrom, tileTo)
+      if rows.count() = 0
+        return ""
+      end if
+      return name + "@" + rows[0].toStr() + "-" + rows[1].toStr()
+    end function
+
+    ' [low, high] texel rows up the stack, or none when the copies needed won't fit in
+    ' maxColumnHeight (or there's no texture, which getColumns() caches as a miss).
+    private function rangeRows(name as string, tileFrom as float, tileTo as float) as integer[]
+      region = m.textures[name]
+      if invalid = region
+        return [] as integer[]
+      end if
+      tileHeight = (region as roRegion).GetHeight()
+      low = cint(tileFrom * tileHeight)
+      high = cint(tileTo * tileHeight)
+      if high <= low
+        high = low + 1
+      end if
+      copies = (high + tileHeight - 1) \ tileHeight
+      if copies > 1 and copies * tileHeight > m.maxColumnHeight
+        return [] as integer[]
+      end if
+      return [low, high] as integer[]
+    end function
+
+    private function stretchedCount(tileFrom as float, tileTo as float) as integer
+      count = cint(tileTo - tileFrom)
+      if count < 1
+        count = 1
+      end if
+      return count
+    end function
+
+    private function buildColumnRange(name as string, rows as integer[]) as roRegion[]
+      columns = [] as roRegion[]
+      texture = m.textures[name] as roRegion
+      low = rows[0]
+      high = rows[1]
+      tileHeight = texture.GetHeight()
+      copies = (high + tileHeight - 1) \ tileHeight
+      bitmap = texture.GetBitmap()
+      x = texture.GetX()
+      y = texture.GetY()
+      if copies > 1
+        stackKey = name + "x" + copies.toStr()
+        stacked = m.stacksByKey[stackKey]
+        if invalid = stacked
+          stacked = CreateObject("roBitmap", {width: texture.GetWidth(), height: tileHeight * copies, alphaEnable: false})
+          if invalid = stacked
+            return columns
+          end if
+          for t = 0 to copies - 1
+            stacked.DrawObject(0, t * tileHeight, texture)
+          end for
+          stacked.Finish()
+          m.stacksByKey[stackKey] = stacked
+        end if
+        bitmap = stacked
+        x = 0
+        y = 0
+      end if
+      ' rows count up from the stack's foot
+      top = y + tileHeight * copies - high
+      height = high - low
+      for c = 0 to texture.GetWidth() - 1
+        column = CreateObject("roRegion", bitmap, x + c, top, 1, height)
+        column.SetPreTranslation(0, -height)
+        columns.push(column)
+      end for
+      return columns
     end function
 
     override function addToRenderer(rendererObj as Renderer) as BGE.SceneObject
