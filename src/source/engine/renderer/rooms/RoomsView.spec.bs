@@ -1,0 +1,188 @@
+import "RoomLevel.bs"
+import "RoomsView.bs"
+import "../cameras/Camera3d.bs"
+import "../../../math/vector.bs"
+
+namespace tests
+
+  ' Rooms are squares in plan, x to the right and -z forward; the eye looks along +x unless a
+  ' test turns it, 90 degrees across a 1280 x 720 frame.
+  @suite("BGE.RoomsView")
+  class RoomsViewTests extends rooibos.BaseTestSuite
+
+    private camera as BGE.Camera3d
+
+    protected override sub beforeEach()
+      m.camera = new BGE.Camera3d()
+      m.camera.setFrameSize(1280, 720)
+      m.camera.fieldOfViewDegrees = 90
+      m.camera.maxDrawDistance = 2000
+      m.camera.drawDistanceTransitionSeconds = 0
+      m.camera.drawDistanceFadeFraction = 0
+      m.look(20, 50, -50, 1, 0)
+    end sub
+
+    private sub look(x as float, y as float, z as float, dx as float, dz as float)
+      m.camera.position = BGE.Math.VectorOps.create(x, y, z)
+      m.camera.orientation = BGE.Math.VectorOps.create(dx, 0, dz)
+      m.camera.computeWorldToCameraMatrix()
+    end sub
+
+    private function square(x as float, z as float, size as float, floor as float, ceiling as float) as BGE.Room
+      return {
+        outline: [
+          BGE.Math.VectorOps.create(x, 0, z)
+          BGE.Math.VectorOps.create(x + size, 0, z)
+          BGE.Math.VectorOps.create(x + size, 0, z - size)
+          BGE.Math.VectorOps.create(x, 0, z - size)
+        ],
+        floor: floor,
+        ceiling: ceiling,
+        wallTexture: "stone"
+      }
+    end function
+
+    private function walk(rooms as BGE.Room[]) as BGE.RoomsView
+      ' assigned first: an inline `new` as a call argument silently fails
+      level = new BGE.RoomLevel(rooms)
+      view = new BGE.RoomsView(level)
+      m.assertTrue(view.update(m.camera, 8))
+      return view
+    end function
+
+    private function visited(view as BGE.RoomsView) as integer[]
+      out = [] as integer[]
+      for v = 0 to view.visitCount - 1
+        out.push(view.visitRoom[v])
+      end for
+      return out
+    end function
+
+    private sub assertNear(expected as float, actual as float, tolerance = 0.01 as float)
+      m.assertTrue(abs(expected - actual) <= tolerance, `expected ${expected} but got ${actual}`)
+    end sub
+
+    @describe("RoomsView.update")
+
+    @it("walks the camera's room alone, closing every ray at its walls")
+    function _()
+      view = m.walk([m.square(0, 0, 100, 0, 100)])
+      m.assertEqual([0], m.visited(view))
+      mid = int(view.rayCount / 2)
+      ' the far wall at x = 100, 80 ahead
+      m.assertNear(80, view.getDepth(mid))
+      m.assertTrue(view.pieceCount > 0)
+      m.assertEqual(0, view.visitPieceFirst[0])
+      m.assertEqual(view.pieceCount, view.visitPieceEnd[0])
+    end function
+
+    @it("records the room's floor and ceiling in front of its walls")
+    function _()
+      ' big enough that the floor and ceiling at the far wall are on screen
+      m.look(20, 50, -200, 1, 0)
+      view = m.walk([m.square(0, 0, 400, 0, 100)])
+      m.assertTrue(view.visitFloorRunEnd[0] > view.visitFloorRunFirst[0])
+      m.assertTrue(view.visitCeilingRunEnd[0] > view.visitCeilingRunFirst[0])
+      m.assertEqual(0.0, view.floorRunY[0])
+      m.assertEqual(100.0, view.ceilingRunY[0])
+    end function
+
+    @it("walks on through an opening into the room behind")
+    function _()
+      view = m.walk([m.square(0, 0, 100, 0, 100), m.square(100, 0, 100, 0, 100)])
+      m.assertEqual([0, 1], m.visited(view))
+      mid = int(view.rayCount / 2)
+      m.assertNear(180, view.getDepth(mid))
+    end function
+
+    @it("stops at an edge marked solid")
+    function _()
+      a = m.square(0, 0, 100, 0, 100)
+      a.edges = [invalid, {solid: true}]
+      view = m.walk([a, m.square(100, 0, 100, 0, 100)])
+      m.assertEqual([0], m.visited(view))
+    end function
+
+    @it("skips rooms behind the camera")
+    function _()
+      m.look(20, 50, -50, -1, 0)
+      view = m.walk([m.square(0, 0, 100, 0, 100), m.square(100, 0, 100, 0, 100)])
+      m.assertEqual([0], m.visited(view))
+    end function
+
+    @it("draws a step up into the next room and records the floor beyond at its height")
+    function _()
+      view = m.walk([m.square(0, 0, 100, 0, 100), m.square(100, 0, 100, 20, 100)])
+      m.assertEqual([0, 1], m.visited(view))
+      ' a piece of the first room's pieces is the 0-20 step
+      foundStep = false
+      for k = view.visitPieceFirst[0] to view.visitPieceEnd[0] - 1
+        seg = view.level.segments[view.pieceSegment[k]]
+        if seg.bottom = 0 and seg.top = 20
+          foundStep = true
+        end if
+      end for
+      m.assertTrue(foundStep)
+      m.assertTrue(view.visitFloorRunEnd[1] > view.visitFloorRunFirst[1])
+      m.assertEqual(20.0, view.floorRunY[view.visitFloorRunFirst[1]])
+    end function
+
+    @it("keeps the last room while the camera is in none")
+    function _()
+      level = new BGE.RoomLevel([m.square(0, 0, 100, 0, 100)])
+      view = new BGE.RoomsView(level)
+      m.assertTrue(view.update(m.camera, 8))
+      m.assertEqual(0, view.cameraRoom)
+      m.look(-30, 50, -50, 1, 0)
+      m.assertTrue(view.update(m.camera, 8))
+      m.assertEqual([0], m.visited(view))
+    end function
+
+    @it("walks through an opening the eye stands in")
+    function _()
+      ' on the shared edge, looking along it: the opening is edge on
+      m.look(100, 50, -5, 0, -1)
+      view = m.walk([m.square(0, 0, 100, 0, 100), m.square(100, 0, 100, 0, 100)])
+      v = m.visited(view)
+      m.assertEqual(2, v.count())
+    end function
+
+    @it("walks each of a stairwell's stacked openings, the one at eye height first")
+    function _()
+      hall = m.square(0, 0, 100, 0, 100)
+      landing = m.square(0, 0, 100, 120, 220)
+      stairwell = m.square(100, 0, 100, 0, 240)
+      ' in the stairwell at upstairs eye height, looking back at the floors
+      m.look(180, 170, -50, -1, 0)
+      view = m.walk([hall, landing, stairwell])
+      m.assertEqual([2, 1, 0], m.visited(view))
+      ' from hall height, the hall first (low enough to see the landing too)
+      m.look(190, 90, -50, -1, 0)
+      view = m.walk([hall, landing, stairwell])
+      m.assertEqual([2, 0, 1], m.visited(view))
+    end function
+
+    @it("closes a ray at the farther of a stack's openings")
+    function _()
+      hall = m.square(0, 0, 100, 0, 100)
+      ' the landing reaches 300 back, the hall 100
+      landing = {
+        outline: [
+          BGE.Math.VectorOps.create(-200, 0, 0)
+          BGE.Math.VectorOps.create(100, 0, 0)
+          BGE.Math.VectorOps.create(100, 0, -100)
+          BGE.Math.VectorOps.create(-200, 0, -100)
+        ],
+        floor: 120,
+        ceiling: 220
+      } as BGE.Room
+      stairwell = m.square(100, 0, 100, 0, 240)
+      m.look(180, 110, -50, -1, 0)
+      view = m.walk([hall, landing, stairwell])
+      mid = int(view.rayCount / 2)
+      m.assertNear(380, view.getDepth(mid))
+    end function
+
+  end class
+
+end namespace

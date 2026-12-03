@@ -1,0 +1,479 @@
+import "../../../math/math.bs"
+import "../cameras/Camera3d.bs"
+import "../RendererHelpers.bs"
+import "../walls/WallsView.bs"
+import "RoomSurfaceTexture.bs"
+
+namespace BGE
+
+  ' Draws the floor and ceiling slices a BGE.RoomsView recorded, DOOM style: a screen row of a
+  ' level floor is all one depth, so each run of rays sharing a row (every rowStep pixels) is
+  ' one scaled row of a camera-aligned top-down texture (BGE.RoomSurfaceTexture). Measured
+  ' cheapest of the ways tried in rendererTest's floors-benchmark (#474).
+  class RoomSurfaces
+
+    ' Screen rows per span row (RenderQualitySettings.roomSurfaceRowStep)
+    rowStep as integer = 4
+    ' Span draws, and top-down texture draws, since beginFrame()
+    spanDraws as integer = 0
+    textureDraws as integer = 0
+
+    ' "name@tileSize" to its RoomSurfaceTexture (invalid when the name has no texture)
+    private textures = {} as roAssociativeArray
+    private missing = {} as roAssociativeArray
+    ' this frame's projection: canvas centre, focal length, the view y and z of level forward
+    ' (pFy, pFz) and up (pUy, pUz), and view x of forward, tangent and up
+    private hw as float = 640
+    private hh as float = 360
+    private focal as float = 640
+    private pFy as float = 0
+    private pFz as float = -1
+    private pUy as float = 1
+    private pUz as float = 0
+    private pXf as float = 0
+    private pXt as float = 1
+    private pXu as float = 0
+    private oy as float = 0
+    private ox as float = 0
+    private oz as float = 0
+    private lfx as float = 0
+    private lfz as float = -1
+    private farDepth as float = 1000
+    private halfWidth as float = 1000
+    ' per span row: the slope at its centre, focal / view depth there, and up's share of view x
+    private rowCount as integer = 0
+    private rowE = [] as float[]
+    private rowInvZ = [] as float[]
+    private rowXu = [] as float[]
+    ' per ray edge: its tangent, and the tangent's share of view x
+    private rayT = [] as float[]
+    private rayX = [] as float[]
+    ' one surface's slices left to right
+    private sliceRay = [] as integer[]
+    private sliceTop = [] as float[]
+    private sliceBottom = [] as float[]
+    ' runs by leftmost ray: start ray, first and last slice
+    private runStart = [] as integer[]
+    private runFirst = [] as integer[]
+    private runLast = [] as integer[]
+    ' span start ray per row, and the spans listed (row, first ray, ray after the last)
+    private starts = [] as integer[]
+    private spanRow = [] as integer[]
+    private spanA = [] as integer[]
+    private spanB = [] as integer[]
+
+    ' The top-down texture for a texture name and tile size, made on first use; invalid if
+    ' there's no such texture.
+    '
+    ' @param {string} name
+    ' @param {dynamic} region roRegion, or invalid
+    ' @param {float} tileSize world units one copy covers
+    ' @return {dynamic} BGE.RoomSurfaceTexture or invalid
+    function getTexture(name as string, region as dynamic, tileSize as float) as dynamic
+      key = name + "@" + tileSize.toStr()
+      tex = m.textures[key]
+      if invalid <> tex
+        return tex
+      end if
+      if invalid = region or m.missing[key] = true
+        m.missing[key] = true
+        return invalid
+      end if
+      tex = new BGE.RoomSurfaceTexture(region, tileSize)
+      m.textures[key] = tex
+      return tex
+    end function
+
+    ' Drops every top-down texture (after the textures change).
+    sub clearTextures()
+      m.textures = {}
+      m.missing = {}
+    end sub
+
+    ' Works out this frame's projection from the view's walk.
+    '
+    ' @param {BGE.WallsView} view walked this frame
+    ' @param {BGE.Camera3d} camera
+    ' @param {integer} rowStep
+    sub beginFrame(view as BGE.WallsView, camera as BGE.Camera3d, rowStep as integer)
+      if rowStep < 1
+        rowStep = 1
+      end if
+      m.rowStep = rowStep
+      m.spanDraws = 0
+      m.textureDraws = 0
+      mat = camera.worldToCamera
+      lf = view.levelForward
+      lr = view.levelRight
+      m.hw = camera.frameSize.x * 0.5
+      m.hh = camera.getPrincipalY()
+      m.focal = camera.getFocalLength()
+      m.pFy = lf.x * mat[0][1] + lf.z * mat[2][1]
+      m.pFz = lf.x * mat[0][2] + lf.z * mat[2][2]
+      m.pUy = mat[1][1]
+      m.pUz = mat[1][2]
+      m.pXf = lf.x * mat[0][0] + lf.z * mat[2][0]
+      m.pXt = lr.x * mat[0][0] + lr.z * mat[2][0]
+      m.pXu = mat[1][0]
+      m.ox = view.originX
+      m.oy = view.originY
+      m.oz = view.originZ
+      m.lfx = lf.x
+      m.lfz = lf.z
+      m.farDepth = camera.getCurrentDrawDistance()
+      ' wide enough for the fan at any pitch
+      lastTan = view.firstTan + view.rayCount * view.tanStep
+      halfWidth = m.farDepth * BGE.Math.Max(Abs(view.firstTan), Abs(lastTan))
+      m.halfWidth = Int(halfWidth / 64 + 1) * 64
+
+      rows = Int(camera.frameSize.y / rowStep) + 2
+      m.rowCount = rows
+      rowE = m.rowE
+      rowInvZ = m.rowInvZ
+      rowXu = m.rowXu
+      starts = m.starts
+      while rowE.count() < rows
+        rowE.push(0.0)
+        rowInvZ.push(0.0)
+        rowXu.push(0.0)
+        starts.push(0)
+      end while
+      hh = m.hh
+      focal = m.focal
+      fy = m.pFy
+      fz = m.pFz
+      uy = m.pUy
+      uz = m.pUz
+      xu = m.pXu
+      half = rowStep * 0.5
+      for r = 0 to rows - 1
+        a = hh - (r * rowStep + half)
+        den = a * uz + focal * uy
+        e = 0.0
+        if den > 1.0e-9 or den < -1.0e-9
+          e = (-a * fz - focal * fy) / den
+        end if
+        rowE[r] = e
+        z = -(fz + e * uz)
+        if z < 0.0001
+          rowInvZ[r] = 0.0
+        else
+          rowInvZ[r] = focal / z
+        end if
+        rowXu[r] = e * xu
+      end for
+      rayCount = view.rayCount
+      rayT = m.rayT
+      rayX = m.rayX
+      while rayT.count() <= rayCount
+        rayT.push(0.0)
+        rayX.push(0.0)
+      end while
+      firstTan = view.firstTan
+      tanStep = view.tanStep
+      xf = m.pXf
+      xt = m.pXt
+      for i = 0 to rayCount
+        t = firstTan + i * tanStep
+        rayT[i] = t
+        rayX[i] = xf + t * xt
+      end for
+    end sub
+
+    ' Brings a top-down texture up to date for this frame's eye; false if it has no bitmap.
+    '
+    ' @param {BGE.RoomSurfaceTexture} tex
+    ' @param {float} maxPixels its pixel budget
+    ' @param {boolean} finish see RoomSurfaceTexture.build()
+    ' @return {boolean}
+    function prepareTexture(tex as BGE.RoomSurfaceTexture, maxPixels as float, finish as boolean) as boolean
+      if not tex.allocate(m.farDepth, m.halfWidth, maxPixels)
+        return false
+      end if
+      tex.build(m.ox, m.oz, m.lfx, m.lfz, finish)
+      if tex.rebuilt
+        m.textureDraws += tex.drawsLastBuild
+      end if
+      return true
+    end function
+
+    ' Draws one surface: the view's floor (or ceiling) runs runFirst up to runEnd, all at one
+    ' height, as row spans from tex tinted rgba, faded past fadeStart (forward depth) to
+    ' nothing at the draw distance. Returns the draws.
+    '
+    ' @param {object} draw2d the canvas (ifDraw2D)
+    ' @param {BGE.WallsView} view
+    ' @param {boolean} ceiling the ceiling runs, not the floor's
+    ' @param {integer} runFirst
+    ' @param {integer} runEnd
+    ' @param {float} height
+    ' @param {BGE.RoomSurfaceTexture} tex prepared this frame
+    ' @param {integer} rgba
+    ' @param {float} fadeStart
+    ' @return {integer}
+    function drawRuns(draw2d as object, view as BGE.WallsView, ceiling as boolean, runFirst as integer, runEnd as integer, height as float, tex as BGE.RoomSurfaceTexture, rgba as integer, fadeStart as float) as integer
+      if runEnd <= runFirst
+        return 0
+      end if
+      if ceiling
+        runCount = view.ceilingRunCount
+        sliceTotal = view.ceilingCount
+        runFirsts = view.ceilingRunFirst
+        rays = view.ceilingRay
+        tops = view.ceilingTop
+        bottoms = view.ceilingBottom
+      else
+        runCount = view.floorRunCount
+        sliceTotal = view.floorCount
+        runFirsts = view.floorRunFirst
+        rays = view.floorRay
+        tops = view.floorTop
+        bottoms = view.floorBottom
+      end if
+      ' the runs by their leftmost ray (each lists its slices right to left)
+      runStart = m.runStart
+      runFirstSlice = m.runFirst
+      runLastSlice = m.runLast
+      runStart.Clear()
+      runFirstSlice.Clear()
+      runLastSlice.Clear()
+      for r = runFirst to runEnd - 1
+        a = runFirsts[r]
+        b = sliceTotal - 1
+        if r + 1 < runCount
+          b = runFirsts[r + 1] - 1
+        end if
+        if b >= a
+          start = rays[b]
+          p = runStart.count()
+          runStart.push(start)
+          runFirstSlice.push(a)
+          runLastSlice.push(b)
+          while p > 0 and runStart[p - 1] > start
+            runStart[p] = runStart[p - 1]
+            runFirstSlice[p] = runFirstSlice[p - 1]
+            runLastSlice[p] = runLastSlice[p - 1]
+            runStart[p - 1] = start
+            runFirstSlice[p - 1] = a
+            runLastSlice[p - 1] = b
+            p--
+          end while
+        end if
+      end for
+      sliceRay = m.sliceRay
+      sliceTop = m.sliceTop
+      sliceBottom = m.sliceBottom
+      sliceRay.Clear()
+      sliceTop.Clear()
+      sliceBottom.Clear()
+      prevRay = -1
+      for q = 0 to runStart.count() - 1
+        for j = runLastSlice[q] to runFirstSlice[q] step -1
+          i = rays[j]
+          if i > prevRay
+            prevRay = i
+            sliceRay.push(i)
+            sliceTop.push(tops[j])
+            sliceBottom.push(bottoms[j])
+          else if i = prevRay
+            ' a ray where two of the room's walls meet: each part recorded a slice up to its
+            ' own foot, so take both rows
+            last = sliceRay.count() - 1
+            if tops[j] < sliceTop[last]
+              sliceTop[last] = tops[j]
+            end if
+            if bottoms[j] > sliceBottom[last]
+              sliceBottom[last] = bottoms[j]
+            end if
+          end if
+          ' (a run overlapping one already listed by more than a ray is dropped)
+        end for
+      end for
+      sliceCount = sliceRay.count()
+      if sliceCount = 0
+        return 0
+      end if
+
+      ' the spans: rows of slices rowStep pixels tall; runs of rays sharing a row open and
+      ' close as the slices change (DOOM's R_MakeSpans)
+      rowStep = m.rowStep
+      starts = m.starts
+      maxRow = m.rowCount - 1
+      spanRow = m.spanRow
+      spanA = m.spanA
+      spanB = m.spanB
+      spanRow.Clear()
+      spanA.Clear()
+      spanB.Clear()
+      invStep = 1.0 / rowStep
+      pt = 0
+      pb = 0
+      prevRay = -2
+      s = 0
+      i = 0
+      ct = 0
+      cb = 0
+      while true
+        if s < sliceCount
+          i = sliceRay[s]
+          ct = Int(sliceTop[s] * invStep)
+          cb = -Int(-sliceBottom[s] * invStep)
+          if cb > maxRow
+            cb = maxRow
+          end if
+          ' the same rows as the ray before: nothing opens or closes
+          while ct = pt and cb = pb and i = prevRay + 1
+            prevRay = i
+            s++
+            if s >= sliceCount
+              exit while
+            end if
+            i = sliceRay[s]
+            ct = Int(sliceTop[s] * invStep)
+            cb = -Int(-sliceBottom[s] * invStep)
+            if cb > maxRow
+              cb = maxRow
+            end if
+          end while
+        end if
+        done = s >= sliceCount
+        if done
+          i = prevRay + 1
+          ct = 0
+          cb = 0
+        end if
+        if i > prevRay + 1 and pb > pt
+          ' a gap: everything open ends at the ray after the last one
+          for r = pt to pb - 1
+            spanRow.push(r)
+            spanA.push(starts[r])
+            spanB.push(prevRay + 1)
+          end for
+          pt = 0
+          pb = 0
+        end if
+        ' rows that ended at this ray
+        last = pb
+        if ct < last
+          last = ct
+        end if
+        for r = pt to last - 1
+          spanRow.push(r)
+          spanA.push(starts[r])
+          spanB.push(i)
+        end for
+        first = pt
+        if cb > first
+          first = cb
+        end if
+        for r = first to pb - 1
+          spanRow.push(r)
+          spanA.push(starts[r])
+          spanB.push(i)
+        end for
+        ' rows that start at it
+        last = cb
+        if pt < last
+          last = pt
+        end if
+        for r = ct to last - 1
+          starts[r] = i
+        end for
+        first = ct
+        if pb > first
+          first = pb
+        end if
+        for r = first to cb - 1
+          starts[r] = i
+        end for
+        pt = ct
+        pb = cb
+        prevRay = i
+        if done
+          exit while
+        end if
+        s++
+      end while
+
+      ' draw them, moving the region by hand
+      dh = height - m.oy
+      hw = m.hw
+      rowE = m.rowE
+      rowInvZ = m.rowInvZ
+      rowXu = m.rowXu
+      rayT = m.rayT
+      rayX = m.rayX
+      farDepth = m.farDepth
+      fades = fadeStart < farDepth
+      fadeSpan = farDepth - fadeStart
+      k = tex.pxPerUnit
+      halfW = tex.halfWidth
+      topDepth = tex.depth
+      region = tex.region
+      cx = tex.regionX
+      cy = tex.regionY
+      cw = tex.regionW
+      ch = tex.regionH
+      maxW = tex.maxW
+      maxH = tex.maxH
+      draws = 0
+      for j = 0 to spanRow.count() - 1
+        r = spanRow[j]
+        e = rowE[r]
+        invZ = rowInvZ[r]
+        if e * dh > 0 and invZ <> 0
+          f = dh / e
+          if f <= farDepth and f >= 1
+            a = spanA[j]
+            b = spanB[j]
+            pxa = k * (rayT[a] * f + halfW)
+            pxb = k * (rayT[b] * f + halfW)
+            if pxb - pxa >= 0.01
+              sx = Int(pxa)
+              sw = -Int(-pxb) - sx
+              sy = Int(k * (topDepth - f))
+              if sx < 0
+                sw += sx
+                sx = 0
+              end if
+              if sx + sw > maxW
+                sw = maxW - sx
+              end if
+              if sy < 0
+                sy = 0
+              else if sy >= maxH
+                sy = maxH - 1
+              end if
+              if sw >= 1
+                region.Offset(sx - cx, sy - cy, sw - cw, 1 - ch)
+                cx = sx
+                cy = sy
+                cw = sw
+                ch = 1
+                xu = rowXu[r]
+                xa = hw + (rayX[a] + xu) * invZ
+                xb = hw + (rayX[b] + xu) * invZ
+                ' a pixel wider, so neighbouring spans never leave a seam
+                scaleX = (xb - xa + 1) / (pxb - pxa)
+                color = rgba
+                if fades and f > fadeStart
+                  color = BGE.RendererHelpers.applyAlphaFade(rgba, (farDepth - f) / fadeSpan)
+                end if
+                draw2d.DrawScaledObject(xa + (sx - pxa) * scaleX, r * rowStep, scaleX, rowStep, region, color)
+                draws++
+              end if
+            end if
+          end if
+        end if
+      end for
+      tex.regionX = cx
+      tex.regionY = cy
+      tex.regionW = cw
+      tex.regionH = ch
+      m.spanDraws += draws
+      return draws
+    end function
+
+  end class
+
+end namespace

@@ -1,0 +1,205 @@
+import "../../../math/math.bs"
+import "../sceneObjects/PlaneBitmapSizing.bs"
+
+namespace BGE
+
+  ' A tiled floor or ceiling texture seen from above and turned with the camera, for
+  ' BGE.RoomSurfaces: x runs along the level right vector, y along level forward with the far
+  ' edge at the top, pxPerUnit pixels per world unit. It doesn't depend on height, so every
+  ' floor or ceiling with this texture reads from it, and a screen row of a level floor is a
+  ' row of it.
+  class RoomSurfaceTexture
+
+    bmp as object = invalid
+    ' One region moved about bmp with Offset() (creating a region per draw is too slow)
+    region as object = invalid
+    regionX as integer = 0
+    regionY as integer = 0
+    regionW as integer = 1
+    regionH as integer = 1
+    maxW as integer = 1
+    maxH as integer = 1
+    pxPerUnit as float = 1
+    ' world units either side of the eye, and ahead of it
+    halfWidth as float = 0
+    depth as float = 0
+    ' sheet draws in the last rebuild, and whether this frame's build() rebuilt
+    drawsLastBuild as integer = 0
+    rebuilt as boolean = false
+
+    private sheetRegion as object = invalid
+    ' world units one sheet covers (a whole number of tiles)
+    private sheetUnits as float = 1
+    private texelUnits as float = 1
+    ' sheet texels per texel across over texels down (a non-square tile is drawn square)
+    private sheetScaleY as float = 1.0
+    private lastOx as float = 1.0e30
+    private lastOz as float = 1.0e30
+    private lastLfx as float = 0
+    private lastLfz as float = 0
+    ' the view size whose allocation last failed
+    private failedDepth as float = -1
+    private failedHalfWidth as float = -1
+
+    ' @param {roRegion} tile one copy of the texture
+    ' @param {float} tileSize world units it covers each way
+    sub new(tile as roRegion, tileSize as float)
+      tileW = tile.GetWidth()
+      tileH = tile.GetHeight()
+      if tileW < 1
+        tileW = 1
+      end if
+      if tileH < 1
+        tileH = 1
+      end if
+      m.texelUnits = tileSize / tileW
+      tilesX = 512 \ tileW
+      if tilesX < 1
+        tilesX = 1
+      end if
+      tilesY = cint(tilesX * tileW / tileH)
+      if tilesY < 1
+        tilesY = 1
+      end if
+      sheet = CreateObject("roBitmap", {width: tilesX * tileW, height: tilesY * tileH, alphaEnable: false})
+      if invalid = sheet
+        return
+      end if
+      for row = 0 to tilesY - 1
+        for col = 0 to tilesX - 1
+          sheet.DrawObject(col * tileW, row * tileH, tile)
+        end for
+      end for
+      sheet.Finish()
+      m.sheetRegion = CreateObject("roRegion", sheet, 0, 0, tilesX * tileW, tilesY * tileH)
+      m.sheetUnits = tilesX * tileW * m.texelUnits
+      m.sheetScaleY = (tilesX * tileW) / (tilesY * tileH)
+    end sub
+
+    ' Makes sure the bitmap covers a view reaching depth ahead and halfWidth to each side,
+    ' within maxPixels. It keeps one that already covers it, unless that's over twice the area
+    ' needed, and grows with headroom, so pitch changes and draw-distance easing don't
+    ' reallocate it every few frames. False if it couldn't be allocated.
+    '
+    ' @param {float} depth
+    ' @param {float} halfWidth
+    ' @param {float} maxPixels
+    ' @return {boolean}
+    function allocate(depth as float, halfWidth as float, maxPixels as float) as boolean
+      if invalid = m.sheetRegion
+        return false
+      end if
+      if invalid <> m.bmp and depth <= m.depth and halfWidth <= m.halfWidth and 2 * depth * halfWidth >= m.depth * m.halfWidth
+        return true
+      end if
+      ' a failed size isn't retried until the view needs a different one
+      if invalid = m.bmp and depth = m.failedDepth and halfWidth = m.failedHalfWidth
+        return false
+      end if
+      m.bmp = invalid
+      m.region = invalid
+      m.failedDepth = -1
+      m.failedHalfWidth = -1
+      wantDepth = depth * 1.15
+      wantHalfWidth = halfWidth * 1.15
+      fovDegrees = BGE.Math.RadiansToDegrees(2 * BGE.Math.atan2(wantHalfWidth, wantDepth))
+      size = BGE.getPlanePrePerspectiveBmpSize(wantDepth, fovDegrees, maxPixels)
+      k = size.height / wantDepth
+      m.pxPerUnit = k
+      m.depth = wantDepth
+      m.halfWidth = wantHalfWidth
+      m.lastOx = 1.0e30
+      width = Int(2 * wantHalfWidth * k) + 1
+      height = Int(wantDepth * k) + 1
+      bmp = CreateObject("roBitmap", {width: width, height: height, alphaEnable: false})
+      if invalid = bmp
+        m.failedDepth = depth
+        m.failedHalfWidth = halfWidth
+        return false
+      end if
+      m.bmp = bmp
+      m.maxW = width
+      m.maxH = height
+      m.region = CreateObject("roRegion", bmp, 0, 0, 1, 1)
+      m.regionX = 0
+      m.regionY = 0
+      m.regionW = 1
+      m.regionH = 1
+      return true
+    end function
+
+    ' Redraws the bitmap for an eye at ox, oz facing level forward lfx, lfz, unless that's
+    ' what it already shows.
+    '
+    ' @param {float} ox
+    ' @param {float} oz
+    ' @param {float} lfx
+    ' @param {float} lfz
+    ' @param {boolean} finish whether to Finish() it (nothing swaps the frame: see Renderer.drawsOffScreen)
+    sub build(ox as float, oz as float, lfx as float, lfz as float, finish as boolean)
+      m.rebuilt = false
+      if ox = m.lastOx and oz = m.lastOz and lfx = m.lastLfx and lfz = m.lastLfz
+        return
+      end if
+      m.lastOx = ox
+      m.lastOz = oz
+      m.lastLfx = lfx
+      m.lastLfz = lfz
+      m.rebuilt = true
+      rx = -lfz
+      rz = lfx
+      k = m.pxPerUnit
+      halfW = m.halfWidth
+      farDepth = m.depth
+      size = m.sheetUnits
+      ' texel x (world +x) lands along (rx, -lfx) on the bitmap, texel y (world +z) along
+      ' (rz, -lfz): DrawTransformedObject's counter-clockwise turn by atan2(rz, rx)
+      thetaDeg = BGE.Math.RadiansToDegrees(BGE.Math.atan2(rz, rx))
+      scale = k * m.texelUnits
+
+      ' sheets over the plan bounds of the view's wedge
+      minX = ox
+      maxX = ox
+      minZ = oz
+      maxZ = oz
+      for each side in [-1, 1]
+        px = ox + lfx * farDepth + rx * halfW * side
+        pz = oz + lfz * farDepth + rz * halfW * side
+        minX = BGE.Math.Min(minX, px)
+        maxX = BGE.Math.Max(maxX, px)
+        minZ = BGE.Math.Min(minZ, pz)
+        maxZ = BGE.Math.Max(maxZ, pz)
+      end for
+      radius = size * 0.7072
+      bmp = m.bmp
+      bmp.Clear(&h000000FF)
+      draws = 0
+      gx0 = Int(minX / size)
+      gz0 = Int(minZ / size)
+      for gx = gx0 to Int(maxX / size)
+        for gz = gz0 to Int(maxZ / size)
+          cx = (gx + 0.5) * size - ox
+          cz = (gz + 0.5) * size - oz
+          f = cx * lfx + cz * lfz
+          u = cx * rx + cz * rz
+          inView = f >= -radius and f <= farDepth + radius and Abs(u) <= halfW * BGE.Math.Max(f, 0) / farDepth + radius * 1.5
+          if inView
+            ' where the sheet's top left corner lands
+            wx = gx * size - ox
+            wz = gz * size - oz
+            u0 = wx * rx + wz * rz
+            f0 = wx * lfx + wz * lfz
+            bmp.DrawTransformedObject(k * (u0 + halfW), k * (farDepth - f0), thetaDeg, scale, scale * m.sheetScaleY, m.sheetRegion)
+            draws++
+          end if
+        end for
+      end for
+      if finish
+        bmp.Finish()
+      end if
+      m.drawsLastBuild = draws
+    end sub
+
+  end class
+
+end namespace
