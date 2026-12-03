@@ -61,7 +61,8 @@ doesn't exist.
 ## Quality
 
 `game.applyLaunchQuality(params)` pins the [render quality](/render-quality) level from
-`quality=<0-4>` and returns true. With no param, or a bad one, it changes nothing and returns
+`quality=<0-4>`, sets the draw distance scale to 1 (so a level draws as far on every device),
+and returns true. With no param, or a bad one, it changes nothing and returns
 false, so the game chooses its own default (adaptive quality, a profiling level...).
 
 ## Splash screen
