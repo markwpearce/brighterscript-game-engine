@@ -265,12 +265,15 @@ level, level 0 first.
 To change a map, write to level 0 (`heightLevels[0]` and `colorLevels[0]`, cell (x, z) at index
 `(z << map.sizeShift) + x`), then call `BGE.VoxelMaps.rebuildMips(map)`. Editing level 0 doesn't
 update the other levels, so until you rebuild them the far terrain still draws the old map.
-`rebuildMips` remakes levels 1 and up from level 0 in place, by the mip rules above, and keeps the
-map's number of levels:
+`rebuildMips` remakes levels 1 and up from level 0, by the mip rules above, and keeps the map's
+number of levels. Each of those levels is a new byte array, so don't hold on to the old ones, and
+custom mips (like `BGE.VoxelMapGenerator`'s per-level shading) are replaced. Then call
+`setMap(map)` on the terrain drawing it, or it keeps drawing what it had:
 
 ```brighterscript
-' Raises a square of cells to the top of the scale, then rebuilds the mips.
-sub raiseSquare(map as BGE.VoxelMap, x0 as integer, z0 as integer, side as integer)
+' Raises a square of cells to the top of the scale, rebuilds the mips and redraws.
+sub raiseSquare(terrain as BGE.DrawableVoxelTerrain, x0 as integer, z0 as integer, side as integer)
+  map = terrain.map
   heights = map.heightLevels[0]
   for z = z0 to z0 + side - 1
     for x = x0 to x0 + side - 1
@@ -281,6 +284,7 @@ sub raiseSquare(map as BGE.VoxelMap, x0 as integer, z0 as integer, side as integ
     end for
   end for
   BGE.VoxelMaps.rebuildMips(map)
+  terrain.setMap(map)
 end sub
 ```
 
