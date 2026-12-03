@@ -37,11 +37,14 @@ namespace BGE
   ' Starting quality level and draw distance scale for a device. Pure -
   ' `seedDeviceQualityForDevice()` calls this with the real device's values.
   '
-  ' A model in the table (`getRenderQualityModelTable()`) starts where its CPU/GPU puts it,
-  ' whatever its UI resolution: a Roku Ultra on a 720p TV still starts at Ultra. A model that
-  ' isn't, and is guessed from its model number, is capped at Low on an HD or SD UI, since a
-  ' 720p UI is the likeliest sign of a slow device. Texture memory budgets don't come from
-  ' here: they follow the UI resolution (`BGE.getDeviceRenderTier()`).
+  ' Lookup order: the exact model table (`getRenderQualityModelTable()`), then trusted
+  ' families (`getRenderQualityModelFamilyTable()`, e.g. every "48xx" is an Ultra), then a
+  ' guess from the nearest known model number. A table or family match starts where its
+  ' CPU/GPU puts it, whatever its UI resolution: a Roku Ultra on a 720p TV still starts at
+  ' Ultra. So does a guess from a close neighbour (same first three digits, e.g. "3943" from
+  ' "3942"). A looser guess is capped at Low on an HD or SD UI, since a 720p UI is the
+  ' likeliest sign of a slow device. Texture memory budgets don't come from here: they follow
+  ' the UI resolution (`BGE.getDeviceRenderTier()`).
   '
   ' @param {string} model - `roDeviceInfo.GetModel()`, e.g. "4850X"
   ' @param {string} graphicsPlatform - `roDeviceInfo.GetGraphicsPlatform()`, "opengl" or "directfb"
@@ -57,14 +60,20 @@ namespace BGE
     else
       prefix = getRenderQualityModelPrefix(model)
       table = getRenderQualityModelTable()
+      familyLevel = lookUpRenderQualityModelFamily(prefix)
       if Len(prefix) > 0 and table.DoesExist(prefix)
         level = table[prefix]
+      else if familyLevel >= 0
+        level = familyLevel as RenderQualityLevel
       else
-        guessed = lookUpRenderQualityModel(prefix)
-        if guessed >= 0
-          level = guessed as RenderQualityLevel
+        nearest = findNearestRenderQualityModel(prefix)
+        isCloseGuess = false
+        if Len(nearest) > 0
+          level = table[nearest]
+          ' a guess from a model in the same three-digit group is trusted like the table
+          isCloseGuess = isRenderQualityNumericCode(prefix) and Left(nearest, 3) = Left(prefix, 3)
         end if
-        if ("HD" = uiResolutionName or "SD" = uiResolutionName) and level > RenderQualityLevel.low
+        if not isCloseGuess and ("HD" = uiResolutionName or "SD" = uiResolutionName) and level > RenderQualityLevel.low
           level = RenderQualityLevel.low
         end if
       end if
@@ -148,14 +157,63 @@ namespace BGE
     }
   end function
 
+  ' Model number prefixes whose models are all one class -> level. Checked after
+  ' `getRenderQualityModelTable()` and before guessing; a match starts at its level on any UI
+  ' resolution. Only add a prefix whose every model shares a class: most two-digit groups mix
+  ' them (38xx: 3800 Low, 3810 Medium, 3820 High; 39xx; 46xx: 4670 High).
+  '
+  ' @return {roAssociativeArray}
+  function getRenderQualityModelFamilyTable() as roAssociativeArray
+    return {
+      ' Roku Ultra 2020 on: Cortex A55, 2 GB
+      "48": RenderQualityLevel.ultra
+    }
+  end function
+
+  ' The level of the longest trusted family (`getRenderQualityModelFamilyTable()`) that a
+  ' numeric model prefix starts with; -1 when none does.
+  '
+  ' @param {string} prefix - a model prefix from `getRenderQualityModelPrefix()`
+  ' @return {integer}
+  function lookUpRenderQualityModelFamily(prefix as string) as integer
+    if not isRenderQualityNumericCode(prefix)
+      return -1
+    end if
+    families = getRenderQualityModelFamilyTable()
+    bestKey = ""
+    for each key in families
+      if Left(prefix, Len(key)) = key and Len(key) > Len(bestKey)
+        bestKey = key
+      end if
+    end for
+    if bestKey = ""
+      return -1
+    end if
+    return families[bestKey]
+  end function
+
   ' Table lookup with inference for unknown codes; -1 when nothing fits.
   function lookUpRenderQualityModel(prefix as string) as integer
-    if Len(prefix) = 0
+    nearest = findNearestRenderQualityModel(prefix)
+    if nearest = ""
       return -1
+    end if
+    return getRenderQualityModelTable()[nearest]
+  end function
+
+  ' The table key a model prefix takes its level from: itself if it's in the table, else the
+  ' nearest known code at or below it (same first digit for players, alphabetically for TV
+  ' codes); "" when nothing fits.
+  '
+  ' @param {string} prefix - a model prefix from `getRenderQualityModelPrefix()`
+  ' @return {string}
+  function findNearestRenderQualityModel(prefix as string) as string
+    if Len(prefix) = 0
+      return ""
     end if
     table = getRenderQualityModelTable()
     if table.DoesExist(prefix)
-      return table[prefix]
+      return prefix
     end if
 
     isNumericPlayer = isRenderQualityNumericCode(prefix)
@@ -180,10 +238,7 @@ namespace BGE
         end if
       end if
     end for
-    if bestKey = ""
-      return -1
-    end if
-    return table[bestKey]
+    return bestKey
   end function
 
   ' "4850", "3941": four digits
