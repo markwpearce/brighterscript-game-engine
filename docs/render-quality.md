@@ -126,9 +126,12 @@ m.qualityOptions = {fixedDrawDistance: true}
 On top of the level, the whole session draws at a scale picked once from the device: half
 the distance on one that starts at Basic or Low (a Roku Express, say), the full distance
 elsewhere. A pinned `quality=` launch param sets it back to 1. Adaptive quality never changes it, and it applies with fog or `fixedDrawDistance`
-on too, so a fog's edge moves in with it. Fog silhouettes (a `silhouetteReach` over 1) and
-lights (a `fadeDistanceScale` over 1) still reach as far as they would at the full distance,
-so the skyline and far torches stay put. On an Express, this takes a frame in thirdPerson's
+on too, so a fog's edge moves in with it. Fog silhouettes (a `silhouetteReach` of 2 or more, the default) and
+lights (a `fadeDistanceScale` of 2 or more) still reach as far as they would at the full distance,
+so the skyline and far torches stay put. Between 1 and 2 they ramp in smoothly from the shorter
+distance, so nudging either setting just past 1 nudges the reach rather than doubling it: at
+half scale, a reach of 1.5 goes 2.5x the halved draw distance (1.25x the full one).
+A reach of 1 or less stays within the shorter distance. On an Express, this takes a frame in thirdPerson's
 town from ~155 ms to ~130 ms.
 
 Change it with `game.setDrawDistanceScale()`, e.g. from a player's draw distance setting,
