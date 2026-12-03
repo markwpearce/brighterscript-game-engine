@@ -78,7 +78,8 @@ the terrain keeps drawing what it had.
 The terrain draws after the ground planes and before [level walls](/drawables-and-scene-objects)
 (walls always draw over it). Everything sorted by depth (sprites, models) is tested against the
 hills: one wholly behind a hill isn't drawn, and one partly behind it is drawn and then the
-nearer hillside is drawn back over it. This is exact to a screen column.
+nearer hillside is drawn back over it. This is exact to a screen column. Drawables in a
+[room level](/drawables-and-scene-objects)'s rooms are tested the same way as each room draws.
 
 Nothing is drawn above the terrain, so put a skybox or a backdrop behind it.
 
