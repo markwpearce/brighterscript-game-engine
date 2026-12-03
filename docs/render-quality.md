@@ -17,8 +17,12 @@ use a cheaper draw call.
 
 You don't need to do anything. When your `Game` is created, the engine picks a
 starting level from the Roku model it's running on - the newest Roku Ultra models
-start at Ultra (older Ultras at High or Medium), a Roku Express at Low, the simulator at Medium. A model the engine doesn't know is
-guessed from its model number, falling back to Medium.
+start at Ultra (older Ultras at High or Medium), a Roku Express at Low, the simulator at Medium.
+The level comes from how fast the model's CPU and GPU are, not the UI resolution, so a Roku
+Ultra plugged into a 720p TV still starts at Ultra. A model the engine doesn't know is guessed
+from its model number, falling back to Medium, and starts no higher than Low on a 720p or SD UI.
+Texture memory budgets (scratch bitmaps, ground plane bitmaps, the draw distance cap) follow
+the UI resolution instead: an HD UI gets less texture memory.
 
 ## Hold a frame rate automatically
 
@@ -89,7 +93,9 @@ game.setQualityLevel(BGE.RenderQualityLevel.high)
 
 This also turns adaptive tuning off - handy for testing, or for a settings menu.
 `game.applyLaunchQuality(params)` does it from a `quality=<0-4>` deep link (see
-[Launch Params](/launch-params)).
+[Launch Params](/launch-params)), and also sets the draw distance scale (see Per device below) back to 1,
+so a pinned level draws as far on every device and benchmarks compare. Call
+`game.setDrawDistanceScale()` after it to measure at another scale.
 
 ## Draw distance
 
@@ -112,7 +118,7 @@ m.qualityOptions = {fixedDrawDistance: true}
 
 On top of the level, the whole session draws at a scale picked once from the device: half
 the distance on one that starts at Basic or Low (a Roku Express, say), the full distance
-elsewhere. Adaptive quality never changes it, and it applies with fog or `fixedDrawDistance`
+elsewhere. A pinned `quality=` launch param sets it back to 1. Adaptive quality never changes it, and it applies with fog or `fixedDrawDistance`
 on too, so a fog's edge moves in with it. Fog silhouettes (a `silhouetteReach` over 1) and
 lights (a `fadeDistanceScale` over 1) still reach as far as they would at the full distance,
 so the skyline and far torches stay put. On an Express, this takes a frame in thirdPerson's
