@@ -31,6 +31,7 @@ import "sceneObjects/SceneObjectPlane.bs"
 import "sceneObjects/SceneObjectVoxelTerrain.bs"
 import "sceneObjects/SceneObjectWalls.bs"
 import "voxel/VoxelTerrainView.bs"
+import "rooms/RoomLevel.bs"
 import "walls/WallsView.bs"
 import "quadColumns/QuadColumnDrawer.bs"
 import "quadColumns/QuadColumnTexture.bs"
@@ -266,6 +267,13 @@ namespace BGE
     private activeWalls as dynamic = invalid
     ' Wall spans to redraw over partly hidden cluster members once the cluster pass has drawn.
     private pendingWallRedraws = [] as BGE.WallsSpan[]
+    ' Frames rendered (render() calls); room objects are stamped with it
+    renderCount as integer = 0
+    ' A room level's objects this frame, by room (sorted as m.sceneObjects), the rooms with any,
+    ' and per room the frame its objects were drawn
+    private roomObjects = [] as object
+    private roomsWithObjects = [] as integer[]
+    private roomDrawnFrame = [] as integer[]
     ' Scratch for the span each sorted object is tested by.
     private wallSpan = {valid: false, firstRay: 0, lastRay: 0, nearestDistance: 0.0} as BGE.WallsSpan
     ' The voxel terrain this renderer draws (one at most), and the one drawn this frame.
@@ -1892,6 +1900,10 @@ namespace BGE
     ' Draws one object of the sorted pass, unless the span map or the walls hide it. An
     ' object partly behind the walls draws, then the nearer wall strips are drawn over it.
     private sub drawSortedObject(sceneObj as SceneObject)
+      ' drawn (or skipped, its room out of sight) with its room
+      if sceneObj.roomStageFrame = m.renderCount
+        return
+      end if
       if sceneObj.occludedThisFrame
         sceneObj.markSkippedOccluded(m.camera)
         return
@@ -2041,6 +2053,105 @@ namespace BGE
       return hidden
     end function
 
+    ' Sorts this frame's drawables into the room level's rooms (see Drawable.room), for
+    ' drawRoomObjects(). Those it places are left out of the sorted pass.
+    private sub prepareRoomObjects(level as BGE.RoomLevel, levelVersion as integer)
+      lists = m.roomObjects
+      for each r in m.roomsWithObjects
+        (lists[r] as object).Clear()
+      end for
+      m.roomsWithObjects.Clear()
+      roomCount = level.rooms.count()
+      while lists.count() < roomCount
+        lists.push([])
+        m.roomDrawnFrame.push(-1)
+      end while
+      frame = m.renderCount
+      for each sceneObj in m.sceneObjects
+        ' clustered objects interleave their faces with other objects', in the sorted pass
+        if not sceneObj.isParked and sceneObj.clusterMemberCount <= 1 and not sceneObj.drawsInFixedStage() and sceneObj.isEnabled()
+          room = sceneObj.drawable.room
+          if room = BGE.ROOM_FROM_POSITION
+            p = sceneObj.getDepthPosition()
+            pz = p.z
+            if invalid = pz
+              pz = 0
+            end if
+            if p.x <> sceneObj.roomFoundX or p.y <> sceneObj.roomFoundY or pz <> sceneObj.roomFoundZ or levelVersion <> sceneObj.roomFoundVersion
+              sceneObj.roomFoundX = p.x
+              sceneObj.roomFoundY = p.y
+              sceneObj.roomFoundZ = pz
+              sceneObj.roomFoundVersion = levelVersion
+              hint = sceneObj.currentRoom
+              if hint >= roomCount
+                hint = -1
+              end if
+              sceneObj.currentRoom = level.findRoom(p.x, p.y, pz, hint)
+            end if
+            room = sceneObj.currentRoom
+          else
+            if room >= roomCount
+              room = -1
+            end if
+            sceneObj.currentRoom = room
+          end if
+          if room >= 0
+            sceneObj.roomStageFrame = frame
+            list = lists[room]
+            if list.count() = 0
+              m.roomsWithObjects.push(room)
+            end if
+            list.push(sceneObj)
+          end if
+        end if
+      end for
+    end sub
+
+    ' Draws the drawables in a room level's room, as sorted (SceneObjectRoomLevel calls it
+    ' after drawing the room). Not for use outside the walls stage.
+    '
+    ' @param {integer} room
+    sub drawRoomObjects(room as integer)
+      if room < 0 or room >= m.roomObjects.count()
+        return
+      end if
+      m.roomDrawnFrame[room] = m.renderCount
+      for each sceneObj in m.roomObjects[room]
+        if sceneObj.negDistanceFromCamera >= 0
+          sceneObj.markSkippedBehindCamera(m.camera)
+        else if sceneObj.occludedThisFrame
+          sceneObj.markSkippedOccluded(m.camera)
+        else if m.profileStages
+          m.drawAndTime(sceneObj)
+        else
+          sceneObj.draw(m)
+        end if
+      end for
+    end sub
+
+    ' After the walls stage: drawables in rooms that weren't drawn are skipped as hidden, or,
+    ' if the level didn't draw at all, handed back to the sorted pass.
+    private sub finishRoomObjects(levelDrew as boolean)
+      frame = m.renderCount
+      for each r in m.roomsWithObjects
+        if not levelDrew
+          for each sceneObj in m.roomObjects[r]
+            sceneObj.roomStageFrame = -1
+          end for
+        else if m.roomDrawnFrame[r] <> frame
+          for each sceneObj in m.roomObjects[r]
+            if sceneObj.negDistanceFromCamera >= 0
+              sceneObj.markSkippedBehindCamera(m.camera)
+            else
+              sceneObj.hiddenByWallsThisFrame = true
+              sceneObj.markSkippedOccluded(m.camera)
+              m.occludedCountLastFrame++
+            end if
+          end for
+        end if
+      end for
+    end sub
+
     ' Redraws the wall strips that hide part of the span (nearer than its nearest point by
     ' more than hideTolerance), one ray wider each side.
     private sub redrawWallsOver(span as BGE.WallsSpan)
@@ -2185,6 +2296,7 @@ namespace BGE
       lap = m.occlusionTimer.TotalMilliseconds()
       m.activeWalls = invalid
       m.activeTerrain = invalid
+      m.renderCount++
       m.quadColumns.beginFrame(m.qualitySettings)
       m.updateLighting()
       m.applyOccluderDrawPolicy()
@@ -2318,9 +2430,16 @@ namespace BGE
 
       walls = m.wallsObject
       if invalid <> walls and walls.isEnabled()
+        roomLevel = walls.getRoomLevel()
+        if invalid <> roomLevel
+          m.prepareRoomObjects(roomLevel, walls.drawable.geometryVersion)
+        end if
         walls.draw(m)
         if walls.didDrawLastFrame()
           m.activeWalls = walls
+        end if
+        if invalid <> roomLevel
+          m.finishRoomObjects(walls.didDrawLastFrame())
         end if
       end if
       lap = m.lapStage("walls", lap)

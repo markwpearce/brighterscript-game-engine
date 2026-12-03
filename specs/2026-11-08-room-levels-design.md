@@ -231,6 +231,15 @@ device tier like a ground plane.
 - Roku Ultra, Medium: the demo's tour averages 30 fps (13-49); stairs are the worst case. The
   simulator averages 33.
 
+#### Phase 3 (#476): what was built
+
+- `Drawable.room`: `BGE.ROOM_FROM_POSITION` (default, looked up when it moves), `BGE.NO_ROOM`
+  (particles' default) or a room index. The renderer sorts objects into rooms before the walls
+  stage; the level draws each room's objects after the room's nearest visit, so nearer rooms'
+  floors and frames cover them, and skips those in rooms it never reached. `NO_ROOM` objects
+  take the old sorted pass with wall hiding.
+- Clustered objects (`computeOverlapClusters`) stay in the sorted pass.
+
 ## Phases (one issue and PR each)
 
 1. **Floor benchmark** (#474) (`rendererTest`): a throwaway demo drawing textured floor/ceiling slices
