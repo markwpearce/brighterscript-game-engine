@@ -23,6 +23,7 @@
 | `src/sprites/tree_1.webp`, `tree_2.webp`, `tree_3.webp`, `tree_4.webp`, `tree_5.webp` (shadow cleared, trimmed and scaled by `tools/trees.js` from `Sprite_01.png`... in the `_04.zip` pack) | [Bleed](http://remusprites.carbonmade.com/) | CC-BY 3.0 | [Tree Collection - Bleed's Game Art](https://opengameart.org/content/tree-collection-bleeds-game-art) |
 | `src/models/props/*` (drawn by `tools/make-props.py`; among them `canvas_tent.obj`, the woodsman's tent, made for this repo) | - | CC0 | this repo |
 | `src/models/chapel/*` (shared with `examples/terrain`) | - | CC0 | this repo |
+| `src/models/chest/*` (`chest_closed.obj`, `chest_open.obj`, `chest.mtl`, `chest.png`; the crypt's treasure chests) | Mark Pearce | MIT (the repo's `LICENSE`) | made for this repo |
 | `src/models/chapel/textures/*` (`cross.png`, `naveWall.png`, `slate.png`, `stone.png`, `towerFace.png`; the chapel's textures, shared with `examples/terrain`) | - | CC0 | this repo |
 | `src/sprites/crypt_wall.webp`, `crypt_floor.webp`, `crypt_alcove.webp`, `crypt_rubble.webp`, `crypt_block.webp`, `crypt_bones.webp`, `crypt_skulls.webp`, `crypt_ribs.webp` (drawn by `tools/crypt-art.py`) | - | CC0 | this repo |
 | `src/sprites/crypt_steps_down.webp`, `crypt_steps_up.webp` (painted by `tools/crypt-signs.js`) | - | CC0 | made for this repo |
