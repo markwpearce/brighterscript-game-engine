@@ -38,6 +38,9 @@ namespace BGE
     ' Forward depth past which walls (level or pitched, unrolled camera) draw one strip per two
     ' rays, twice as wide (0 = never). Every ray's window is still exact.
     lodDepth as float = 0
+    ' The pitched path steps each ray's depth along a wall instead of solving it; false solves
+    ' every ray (tests compare the two).
+    stepRays as boolean = true
 
     ' Pieces of the last update(), grown and never shrunk; meaningful below pieceCount.
     pieceCount as integer = 0
@@ -585,6 +588,17 @@ namespace BGE
       rayCos = m.rayCos
       raySin = m.raySin
       rayAngle = m.rayAngle
+      stepRays = m.stepRays
+      invNear = 1 / near
+      invDraw = 1.0e30
+      if drawDistance > 0
+        invDraw = 1 / drawDistance
+      end if
+      ' 1 / lodDepth, for the stepped rays (whose fwd isn't worked out)
+      invLod = 0.0
+      if lodDepth > 0
+        invLod = 1 / lodDepth
+      end if
       floorRise = m.rayFloorRise
       ceilingRise = m.rayCeilingRise
       noRise = m.rayNoRise
@@ -917,36 +931,73 @@ namespace BGE
             jty = hh - (t0y + s * dvy) * inv
             endOk = true
           end if
+          ' along the wall's line 1/fwd = (dS - t * dF) / k is affine in the ray's tangent, so
+          ' in ray index too (no solving per ray; only rays that draw or close divide, for fwd);
+          ' only the end rays may clamp to the part's ends, so they're solved (every ray, for a
+          ' line through the eye)
+          k = af * dS - aS * dF
+          kTol = (Abs(af * dS) + Abs(aS * dF)) * 1.0e-5
+          invK = 0.0
+          c0 = 0.0
+          c1 = 0.0
+          exactBelow = last
+          if stepRays and (k > kTol or k < -kTol)
+            invK = 1 / k
+            c0 = (dS - firstTan * dF) * invK
+            c1 = -tanStep * dF * invK
+            exactBelow = first
+          end if
+          ' set per ray where used (solved rays here, the rest on drawing)
+          fwd = 0.0
+          s = 0.0
+          tE = 0.0
+          exactRay = -1
+          ' room for a piece and a floor and ceiling slice on every ray of the part, so the
+          ' loop needn't check
+          span = last - first + 1
+          if pc + span > cap
+            m.growPieces(pc + span + rayCount)
+            cap = pSeg.count()
+          end if
+          if recordSurfaces and (floorN + span > surfaceCap or ceilingN + span > surfaceCap)
+            m.growSurfaces(floorN + ceilingN + span + rayCount * 4)
+            surfaceCap = floorRay.count()
+          end if
           for i = last to first step -1
-            t = firstTan + i * tanStep
-            d = dS - t * dF
-            s = 0.0
-            if d > 1.0e-9 or d < -1.0e-9
-              s = (t * af - aS) / d
-              if s < 0
-                s = 0.0
-              else if s > 1
-                s = 1.0
+            rInv = c0 + c1 * i
+            if i = last or i <= exactBelow
+              exactRay = i
+              t = firstTan + i * tanStep
+              d = dS - t * dF
+              s = 0.0
+              if d > 1.0e-9 or d < -1.0e-9
+                s = (t * af - aS) / d
+                if s < 0
+                  s = 0.0
+                else if s > 1
+                  s = 1.0
+                end if
               end if
+              fwd = af + s * dF
+              rInv = 0.0
+              if fwd >= near and fwd < drawDistance
+                rInv = 1 / fwd
+              end if
+              tE = (aS + s * dS) * rInv
             end if
-            fwd = af + s * dF
-            if fwd >= near and fwd < drawDistance
+            if rInv <= invNear and rInv > invDraw
               rLow = low[i]
               rHigh = high[i]
-              eB = dyB / fwd
-              eT = dyT / fwd
+              eB = dyB * rInv
+              eT = dyT * rInv
               if recordSurfaces and rLow < rHigh
-                eF = dyF / fwd
-                eC = dyC / fwd
+                eF = dyF * rInv
+                eC = dyC * rInv
                 ' the floor in front of a wall standing below the eye is at its foot, the ceiling in
                 ' front of one reaching above the eye at its top; either closes a ray it fills
-                if floorN >= surfaceCap or ceilingN >= surfaceCap
-                  m.growSurfaces(surfaceCap + rayCount * 4)
-                  surfaceCap = floorRay.count()
-                end if
                 ' a widened strip spans two rays, so its edges climb twice as far
                 riseScale = 1.0
-                if wide and fwd > lodDepth
+                if wide and rInv < invLod
                   riseScale = 2.0
                 end if
                 if dyF < 0 and eF > rLow
@@ -999,7 +1050,7 @@ namespace BGE
                   rLow = eTop
                   low[i] = rLow
                   if eF >= rHigh
-                    closeDepth[i] = fwd
+                    closeDepth[i] = 1 / rInv
                     openRays--
                   end if
                 end if
@@ -1051,12 +1102,18 @@ namespace BGE
                   rHigh = eBottom
                   high[i] = rHigh
                   if eC <= rLow
-                    closeDepth[i] = fwd
+                    closeDepth[i] = 1 / rInv
                     openRays--
                   end if
                 end if
               end if
               if rLow < rHigh and eT > rLow and eB < rHigh and hasWall
+                if exactRay <> i
+                  ' on the line, the wall's tangent is the ray's
+                  fwd = 1 / rInv
+                  tE = firstTan + i * tanStep
+                  s = (tE * af - aS) * fwd * invK
+                end if
                 ' far past the canvas, a strip is cut back to near it (see the level path)
                 dB = eB
                 dT = eT
@@ -1076,7 +1133,6 @@ namespace BGE
                 zT = pFz + dT * pUz
                 ok = true
                 if zB * fwd <= limit and zT * fwd <= limit
-                  tE = (aS + s * dS) / fwd
                   inv = focal / -zB
                   fx = hw + tE * inv
                   fy = hh - (pFy + dB * pUy) * inv
@@ -1191,10 +1247,6 @@ namespace BGE
                     else if visible
                       absorb = wide and fwd > lodDepth
                       lastRecordRay = i
-                      if pc >= cap
-                        m.growPieces(pc + rayCount)
-                        cap = pSeg.count()
-                      end if
                       pWide[pc] = false
                       pSeg[pc] = segIndex
                       pAlong[pc] = u0 + s * du
@@ -1242,7 +1294,7 @@ namespace BGE
               else if i >= fullFirst and i <= fullLast and standsOnFloor and dyB < 0 and eB >= rHigh and rLow < rHigh
                 ' the floor in front fills the window up to this wall's foot
                 low[i] = rHigh
-                closeDepth[i] = fwd
+                closeDepth[i] = 1 / rInv
                 openRays--
               end if
             end if
