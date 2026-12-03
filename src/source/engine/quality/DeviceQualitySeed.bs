@@ -22,8 +22,57 @@ namespace BGE
     return Left(upper, 4)
   end function
 
-  ' Starting quality level for a device. Pure - `seedRenderQualityLevelForDevice()`
-  ' calls this with the real device's values.
+  ' The draw distance scale a slow device starts the session at (#684). Per session, not
+  ' per level, so it isn't a `BGE.RenderQualitySettings` field.
+  const SLOW_DEVICE_DRAW_DISTANCE_SCALE = 0.5
+
+  ' What a device starts at: see `seedDeviceQuality()`.
+  interface DeviceQualitySeed
+    ' a `BGE.RenderQualityLevel` value
+    level as RenderQualityLevel
+    ' the session's draw distance scale (`Game.setDrawDistanceScale()`)
+    drawDistanceScale as float
+  end interface
+
+  ' Starting quality level and draw distance scale for a device. Pure -
+  ' `seedDeviceQualityForDevice()` calls this with the real device's values.
+  '
+  ' A model in the table (`getRenderQualityModelTable()`) starts where its CPU/GPU puts it,
+  ' whatever its UI resolution: a Roku Ultra on a 720p TV still starts at Ultra. A model that
+  ' isn't, and is guessed from its model number, is capped at Low on an HD or SD UI, since a
+  ' 720p UI is the likeliest sign of a slow device. Texture memory budgets don't come from
+  ' here: they follow the UI resolution (`BGE.getDeviceRenderTier()`).
+  '
+  ' @param {string} model - `roDeviceInfo.GetModel()`, e.g. "4850X"
+  ' @param {string} graphicsPlatform - `roDeviceInfo.GetGraphicsPlatform()`, "opengl" or "directfb"
+  ' @param {string} uiResolutionName - `roDeviceInfo.GetUIResolution().name`: "SD", "HD" or "FHD"
+  ' @param {boolean} isSimulator - whether this is the BrightScript simulator
+  ' @return {BGE.DeviceQualitySeed}
+  function seedDeviceQuality(model as string, graphicsPlatform as string, uiResolutionName as string, isSimulator as boolean) as DeviceQualitySeed
+    level = RenderQualityLevel.medium
+    if isSimulator
+      level = RenderQualityLevel.medium
+    else if "directfb" = LCase(graphicsPlatform)
+      level = RenderQualityLevel.basic
+    else
+      prefix = getRenderQualityModelPrefix(model)
+      table = getRenderQualityModelTable()
+      if Len(prefix) > 0 and table.DoesExist(prefix)
+        level = table[prefix]
+      else
+        guessed = lookUpRenderQualityModel(prefix)
+        if guessed >= 0
+          level = guessed as RenderQualityLevel
+        end if
+        if ("HD" = uiResolutionName or "SD" = uiResolutionName) and level > RenderQualityLevel.low
+          level = RenderQualityLevel.low
+        end if
+      end if
+    end if
+    return {level: level, drawDistanceScale: seedDrawDistanceScale(level)}
+  end function
+
+  ' Starting quality level for a device: `seedDeviceQuality()`'s level.
   '
   ' @param {string} model - `roDeviceInfo.GetModel()`, e.g. "4850X"
   ' @param {string} graphicsPlatform - `roDeviceInfo.GetGraphicsPlatform()`, "opengl" or "directfb"
@@ -31,22 +80,7 @@ namespace BGE
   ' @param {boolean} isSimulator - whether this is the BrightScript simulator
   ' @return {integer} a `BGE.RenderQualityLevel` value
   function seedRenderQualityLevel(model as string, graphicsPlatform as string, uiResolutionName as string, isSimulator as boolean) as RenderQualityLevel
-    if isSimulator
-      return RenderQualityLevel.medium
-    end if
-    if "directfb" = LCase(graphicsPlatform)
-      return RenderQualityLevel.basic
-    end if
-
-    level = lookUpRenderQualityModel(getRenderQualityModelPrefix(model))
-    if level < 0
-      level = RenderQualityLevel.medium
-    end if
-
-    if ("HD" = uiResolutionName or "SD" = uiResolutionName) and level > RenderQualityLevel.low
-      level = RenderQualityLevel.low
-    end if
-    return level as RenderQualityLevel
+    return seedDeviceQuality(model, graphicsPlatform, uiResolutionName, isSimulator).level
   end function
 
   ' Starting draw distance scale for a device, from its starting quality level: 0.5 on a
@@ -58,22 +92,31 @@ namespace BGE
   function seedDrawDistanceScale(seededLevel as RenderQualityLevel) as float
     ' Express at Basic in thirdPerson's town: 155 ms a frame at 33 m, 133 at 20 m, 116 at 16 m (#684)
     if seededLevel <= RenderQualityLevel.low
-      return 0.5
+      return SLOW_DEVICE_DRAW_DISTANCE_SCALE
     end if
     return 1.0
   end function
 
+  ' Reads this device's model, graphics platform and resolution and returns its starting
+  ' quality level and draw distance scale. `Game` calls this for you.
+  '
+  ' @return {BGE.DeviceQualitySeed}
+  function seedDeviceQualityForDevice() as DeviceQualitySeed
+    device = CreateObject("roDeviceInfo")
+    return seedDeviceQuality(device.GetModel(), device.GetGraphicsPlatform(), device.GetUIResolution().name, device.HasFeature("simulation_engine"))
+  end function
+
   ' Reads this device's model, graphics platform and resolution and returns its
-  ' starting quality level. `Game` calls this for you.
+  ' starting quality level.
   '
   ' @return {integer} a `BGE.RenderQualityLevel` value
   function seedRenderQualityLevelForDevice() as RenderQualityLevel
-    device = CreateObject("roDeviceInfo")
-    return seedRenderQualityLevel(device.GetModel(), device.GetGraphicsPlatform(), device.GetUIResolution().name, device.HasFeature("simulation_engine"))
+    return seedDeviceQualityForDevice().level
   end function
 
   ' Known model prefixes -> level, from developer.roku.com/dev/docs/hardware
-  ' ("Current" and "Updatable" models). Add or correct entries as real benchmark
+  ' ("Current" and "Updatable" models), by CPU/GPU speed. A model here starts at its level on
+  ' any UI resolution (see `seedDeviceQuality()`). Add or correct entries as real benchmark
   ' data comes in.
   '
   ' @return {roAssociativeArray}
@@ -85,14 +128,20 @@ namespace BGE
     ultra = RenderQualityLevel.ultra
     return {
       ' Streaming players (numeric codes)
+      ' MIPS (3700/3710, no GPU), Cortex A7 800 MHz (3600) or A9 dual 1 GHz (42xx); 512 MB
       "3600": basic, "3700": basic, "3710": basic, "4200": basic, "4210": basic, "4230": basic,
+      ' Express/Stick class: entry quad core, 512 MB, 720p UI (3930: A53, 3960: A55)
       "3800": low, "3840": low, "3900": low, "3910": low, "3930": low, "3931": low, "3960": low,
+      ' Cortex A53 quad 1.2 GHz, 1 GB (Premiere, Stick+, Ultra 2016-17, soundbars)
       "3810": medium, "3811": medium, "3920": medium, "3921": medium, "4620": medium, "4630": medium, "4640": medium, "4660": medium, "4662": medium, "9100": medium, "9102": medium,
+      ' Cortex A55, 1 GB (Stick 4K, Express 4K), Ultra 2019
       "3820": high, "3821": high, "3830": high, "3940": high, "3941": high, "3942": high, "4670": high, "9104": high,
+      ' Cortex A55, 2 GB (Ultra 2020 on)
       "4800": ultra, "4850": ultra,
       ' Roku TVs (letter codes)
       "5000": basic,
       "8000": low, "D000": low, "H000": low, "K000": low, "K8P": low, "T100": low,
+      ' ARM quad 1 GHz, 1 GB (C000, G000, P000)
       "7000": medium, "C000": medium, "G000": medium, "L000": medium, "P000": medium,
       "6000": high, "A000": high,
       "J000": ultra, "M000": ultra
