@@ -1,5 +1,4 @@
 import "../../../math/math.bs"
-import "../sceneObjects/PlaneBitmapSizing.bs"
 
 namespace BGE
 
@@ -20,12 +19,22 @@ namespace BGE
     maxW as integer = 1
     maxH as integer = 1
     pxPerUnit as float = 1
-    ' world units either side of the eye, and ahead of it
+    ' world units either side of the eye, and ahead of it, inside the margin
     halfWidth as float = 0
     depth as float = 0
-    ' sheet draws in the last rebuild, and whether this frame's build() rebuilt
+    ' world units past those on every side (behind the eye too), so a camera that moves without
+    ' turning reads further over instead of rebuilding
+    margin as float = 0
+    ' the margin as a fraction of the view depth asked for (see allocate())
+    marginFraction as float = 0.05
+    ' bitmap pixel of this frame's eye: x across, y at forward distance 0 (a point u across and
+    ' f ahead of the eye is at readX0 + pxPerUnit * u, readY0 - pxPerUnit * f)
+    readX0 as float = 0
+    readY0 as float = 0
+    ' sheet draws in the last rebuild, whether this frame's build() rebuilt, and rebuilds so far
     drawsLastBuild as integer = 0
     rebuilt as boolean = false
+    builds as integer = 0
 
     private sheetRegion as roRegion
     ' world units one sheet covers (a whole number of tiles)
@@ -33,10 +42,19 @@ namespace BGE
     private texelUnits as float = 1
     ' sheet texels per texel across over texels down (a non-square tile is drawn square)
     private sheetScaleY as float = 1.0
+    ' the eye and level forward the bitmap was built for, and the eye this frame reads for
+    private builtOx as float = 1.0e30
+    private builtOz as float = 1.0e30
+    private builtLfx as float = 0
+    private builtLfz as float = 0
+    ' how far past the view the last build drew (0 or the margin)
+    private builtFill as float = 0
+    ' how far sideways the eye may move before a rebuild (the drawn wedge is padded by it)
+    private builtSideReach as float = 0
+    ' the fan's slope (across per unit ahead) the last build drew for: a wider fan rebuilds
+    private builtSlope as float = 0
     private lastOx as float = 1.0e30
     private lastOz as float = 1.0e30
-    private lastLfx as float = 0
-    private lastLfz as float = 0
     ' the view size whose allocation last failed
     private failedDepth as float = -1
     private failedHalfWidth as float = -1
@@ -76,10 +94,10 @@ namespace BGE
       m.sheetScaleY = (tilesX * tileW) / (tilesY * tileH)
     end sub
 
-    ' Makes sure the bitmap covers a view reaching depth ahead and halfWidth to each side,
-    ' within maxPixels. It keeps one that already covers it, unless that's over twice the area
-    ' needed, and grows with headroom, so pitch changes and draw-distance easing don't
-    ' reallocate it every few frames. False if it couldn't be allocated.
+    ' Makes sure the bitmap covers a view reaching depth ahead and halfWidth to each side, plus
+    ' a margin all round, within maxPixels. It keeps one that already covers it, unless that's
+    ' over twice the area needed, and grows with headroom, so pitch changes and draw-distance
+    ' easing don't reallocate it every few frames. False if it couldn't be allocated.
     '
     ' @param {float} depth
     ' @param {float} halfWidth
@@ -102,15 +120,22 @@ namespace BGE
       m.failedHalfWidth = -1
       wantDepth = depth * 1.15
       wantHalfWidth = halfWidth * 1.15
-      fovDegrees = BGE.Math.RadiansToDegrees(2 * BGE.Math.atan2(wantHalfWidth, wantDepth))
-      size = BGE.getPlanePrePerspectiveBmpSize(wantDepth, fovDegrees, maxPixels)
-      k = size.height / wantDepth
+      margin = depth * m.marginFraction
+      ' the margin comes out of the same budget: it costs sharpness, not memory
+      worldW = 2 * (wantHalfWidth + margin)
+      worldH = wantDepth + 2 * margin
+      k = 1.0
+      if worldW * worldH > maxPixels
+        k = Sqr(maxPixels / (worldW * worldH))
+      end if
       m.pxPerUnit = k
       m.depth = wantDepth
       m.halfWidth = wantHalfWidth
+      m.margin = margin
+      m.builtOx = 1.0e30
       m.lastOx = 1.0e30
-      width = Int(2 * wantHalfWidth * k) + 1
-      height = Int(wantDepth * k) + 1
+      width = Int(worldW * k) + 1
+      height = Int(worldH * k) + 1
       bmp = CreateObject("roBitmap", {width: width, height: height, alphaEnable: false})
       if invalid = bmp
         m.failedDepth = depth
@@ -128,47 +153,102 @@ namespace BGE
       return true
     end function
 
-    ' Redraws the bitmap for an eye at ox, oz facing level forward lfx, lfz, unless that's
-    ' what it already shows.
+    ' Brings the bitmap up to date for an eye at ox, oz facing level forward lfx, lfz, for a
+    ' view viewDepth deep and viewHalfWidth to each side at that depth, and sets readX0/readY0.
+    ' While level forward is unchanged and the eye has moved less than the margin allows, it
+    ' keeps the bitmap and moves the reads; otherwise it redraws it for this eye. A redraw for
+    ' a turn skips the margin (the next frame likely turns too); the first move after it
+    ' redraws with the margin.
     '
     ' @param {float} ox
     ' @param {float} oz
     ' @param {float} lfx
     ' @param {float} lfz
+    ' @param {float} viewDepth
+    ' @param {float} viewHalfWidth
     ' @param {boolean} finish whether to Finish() it (nothing swaps the frame: see Renderer.drawsOffScreen)
-    sub build(ox as float, oz as float, lfx as float, lfz as float, finish as boolean)
+    sub build(ox as float, oz as float, lfx as float, lfz as float, viewDepth as float, viewHalfWidth as float, finish as boolean)
       m.rebuilt = false
-      if ox = m.lastOx and oz = m.lastOz and lfx = m.lastLfx and lfz = m.lastLfz
+      ' (pitching widens the fan without turning)
+      wider = viewHalfWidth > m.builtSlope * viewDepth
+      if ox = m.lastOx and oz = m.lastOz and lfx = m.builtLfx and lfz = m.builtLfz and not wider
         return
       end if
       m.lastOx = ox
       m.lastOz = oz
-      m.lastLfx = lfx
-      m.lastLfz = lfz
-      m.rebuilt = true
-      rx = -lfz
-      rz = lfx
       k = m.pxPerUnit
+      margin = m.margin
       halfW = m.halfWidth
       farDepth = m.depth
+      rx = -lfz
+      rz = lfx
+      turned = lfx <> m.builtLfx or lfz <> m.builtLfz
+      fill = m.builtFill
+      if not turned and not wider and fill > 0
+        ' the eye's offset in the built frame: the rows read reach from 1 + df to viewDepth + df
+        ' ahead and viewHalfWidth + |du| across, all inside the bitmap?
+        dx = ox - m.builtOx
+        dz = oz - m.builtOz
+        du = dx * rx + dz * rz
+        df = dx * lfx + dz * lfz
+        if df >= -fill and viewDepth + df <= farDepth + fill and Abs(du) <= m.builtSideReach and Abs(du) + viewHalfWidth <= halfW + fill
+          m.readX0 = k * (halfW + margin + du)
+          m.readY0 = k * (farDepth + margin - df)
+          return
+        end if
+      end if
+      ' (the first build after allocate() counts as a move, not a turn)
+      fill = margin
+      if turned and m.builtOx < 1.0e29
+        fill = 0
+      end if
+      m.builtFill = fill
+      ' the side headroom too, so the floor beside an eye moved that far was drawn
+      sideReach = 0
+      if fill > 0
+        sideReach = BGE.Math.Max(fill, halfW + fill - viewHalfWidth)
+      end if
+      m.builtSideReach = sideReach
+      m.builtOx = ox
+      m.builtOz = oz
+      m.builtLfx = lfx
+      m.builtLfz = lfz
+      m.readX0 = k * (halfW + margin)
+      m.readY0 = k * (farDepth + margin)
+      m.rebuilt = true
+      m.builds++
       size = m.sheetUnits
       ' texel x (world +x) lands along (rx, -lfx) on the bitmap, texel y (world +z) along
       ' (rz, -lfz): DrawTransformedObject's counter-clockwise turn by atan2(rz, rx)
       thetaDeg = BGE.Math.RadiansToDegrees(BGE.Math.atan2(rz, rx))
       scale = k * m.texelUnits
+      ' the wedge any eye within fill sees: the widest of the view's and the bitmap's slopes,
+      ' pushed out by fill (sideways, by sideReach)
+      slope = halfW / farDepth
+      if viewDepth > 0 and viewHalfWidth / viewDepth > slope
+        slope = viewHalfWidth / viewDepth
+      end if
+      m.builtSlope = slope
 
-      ' sheets over the plan bounds of the view's wedge
-      minX = ox
-      maxX = ox
-      minZ = oz
-      maxZ = oz
-      for each side in [-1, 1]
-        px = ox + lfx * farDepth + rx * halfW * side
-        pz = oz + lfz * farDepth + rz * halfW * side
-        minX = BGE.Math.Min(minX, px)
-        maxX = BGE.Math.Max(maxX, px)
-        minZ = BGE.Math.Min(minZ, pz)
-        maxZ = BGE.Math.Max(maxZ, pz)
+      ' sheets over the plan bounds of that wedge (not the whole bitmap: on a diagonal that
+      ' took in sheets the wedge test then let through: ~0.3 ms a turning frame)
+      minX = 1.0e30
+      maxX = -1.0e30
+      minZ = 1.0e30
+      maxZ = -1.0e30
+      for each fs in [-fill, farDepth + fill]
+        reach = sideReach
+        if fs > 0
+          reach = slope * (fs + fill) + sideReach
+        end if
+        for each us in [-1, 1]
+          px = ox + lfx * fs + rx * reach * us
+          pz = oz + lfz * fs + rz * reach * us
+          minX = BGE.Math.Min(minX, px)
+          maxX = BGE.Math.Max(maxX, px)
+          minZ = BGE.Math.Min(minZ, pz)
+          maxZ = BGE.Math.Max(maxZ, pz)
+        end for
       end for
       radius = size * 0.7072
       bmp = m.bmp
@@ -182,14 +262,14 @@ namespace BGE
           cz = (gz + 0.5) * size - oz
           f = cx * lfx + cz * lfz
           u = cx * rx + cz * rz
-          inView = f >= -radius and f <= farDepth + radius and Abs(u) <= halfW * BGE.Math.Max(f, 0) / farDepth + radius * 1.5
+          inView = f >= -fill - radius and f <= farDepth + fill + radius and Abs(u) <= slope * BGE.Math.Max(f + fill, 0) + sideReach + radius * 1.5
           if inView
             ' where the sheet's top left corner lands
             wx = gx * size - ox
             wz = gz * size - oz
             u0 = wx * rx + wz * rz
             f0 = wx * lfx + wz * lfz
-            bmp.DrawTransformedObject(k * (u0 + halfW), k * (farDepth - f0), thetaDeg, scale, scale * m.sheetScaleY, m.sheetRegion)
+            bmp.DrawTransformedObject(k * (u0 + halfW + margin), k * (farDepth + margin - f0), thetaDeg, scale, scale * m.sheetScaleY, m.sheetRegion)
             draws++
           end if
         end for
