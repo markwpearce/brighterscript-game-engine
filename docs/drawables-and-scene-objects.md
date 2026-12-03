@@ -1473,19 +1473,30 @@ behind. Openings stacked on one stretch of edge (a stairwell wall opening onto t
 walk the room behind through their own window.
 
 `isShaded` lights walls along their length and each room's floor and ceiling at its centre;
-`color` tints everything. Sprites, models and `drawWorld*` overlays behind its walls are hidden
-as with `DrawableWalls` (see [Hiding what's behind a wall](#hiding-whats-behind-a-wall)).
+`color` tints everything.
+
+**Things in rooms.** Every drawable belongs to a room (`Drawable.room`) and draws with it: after
+the farther rooms and before the nearer ones, sorted among that room's other drawables as usual,
+so a door frame or a ledge in front cuts a figure off and a floor in front hides its feet. While
+its room is out of sight it isn't drawn at all (it reports `occluded`). By default
+(`BGE.ROOM_FROM_POSITION`) the room is found from where the drawable is whenever it moves; set a
+room index to choose it yourself, or `BGE.NO_ROOM` to draw it after every room, hidden behind
+walls as with `DrawableWalls` (see [Hiding what's behind a wall](#hiding-whats-behind-a-wall)).
+Particles default to `NO_ROOM`, and `drawWorld*` overlays always draw that way. Something
+straddling an opening belongs to one room, so the other room's door frame may not cut it off.
+Lights aren't tied to rooms: a lamp lights everything in reach, through floors too.
+`sceneObject.currentRoom` reports the room it was drawn with.
 
 It expects what `DrawableWalls` expects (a `Camera3d`, pitch about 15 degrees up to 35 down, no
 roll), and takes the renderer's walls slot: one per renderer, never alongside a `DrawableWalls`
 or `DrawableGridWalls`. Each floor or ceiling texture in view keeps one top-down bitmap, sized
 like a ground plane's for the device (see [Planes](#deep-dive-sceneobjectplane-drawableplane)),
 so keep the number of distinct floor and ceiling textures in view small on HD devices. Not yet:
-sloped floors, doors and lifts (moving floors), fog silhouettes, and objects drawn room by room
-(an object below a ledge may draw over the floor in front of it).
+sloped floors, doors and lifts (moving floors), and fog silhouettes.
 
 `examples/rendererTest` has a `Room Level` demo (`--param demo=room-level`): a two-storey
-building with a staircase and a courtyard, toured with eye height from `findRoom()`.
+building with a staircase and a courtyard, toured with eye height from `findRoom()`, with figures
+and crates in its rooms and one pacing out through the doorway.
 
 ## Freestanding walls (`DrawableWall`)
 
