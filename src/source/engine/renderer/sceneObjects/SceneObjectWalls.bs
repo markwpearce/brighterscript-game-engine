@@ -25,7 +25,7 @@ namespace BGE
     stripsDrawnLastFrame as integer = 0
     fogStripsDrawnLastFrame as integer = 0
 
-    private rendererObj as Renderer
+    protected rendererObj as Renderer
     private warnedCamera2d as boolean = false
     private castRequested as boolean = true
     ' Bumped on each view update; the shade cache keys off it.
@@ -40,10 +40,24 @@ namespace BGE
     ' DrawableWalls.mipmapped when segmentColumns was filled
     private shadeMipmapped as boolean = true
     ' Per piece, packed RGBA with light and distance fade
-    private pieceRgba = [] as integer[]
+    protected pieceRgba = [] as integer[]
     ' Per piece, its texture column (invalid for a missing texture) and vertical scale
-    private pieceColumn = [] as dynamic[]
-    private pieceScaleY = [] as float[]
+    protected pieceColumn = [] as dynamic[]
+    protected pieceScaleY = [] as float[]
+    ' Per piece cut back (WallsView.pieceClip), which rows of its column it draws: through a
+    ' cursor region moved about the column's bitmap
+    private pieceCursor = [] as integer[]
+    private pieceClipX = [] as integer[]
+    private pieceClipY = [] as integer[]
+    private pieceClipH = [] as integer[]
+    ' Cursor regions, one per segment and mip level (segmentCursors[segment][level] is its
+    ' index, -1 for none yet), and where each is now
+    private segmentCursors = [] as dynamic[]
+    private cursorRegion = [] as roRegion[]
+    private cursorX = [] as integer[]
+    private cursorY = [] as integer[]
+    private cursorW = [] as integer[]
+    private cursorH = [] as integer[]
     ' Per piece, whether a solid fog strip goes under it, until buildFogRuns() merges it into a run
     private pieceFogUnder = [] as boolean[]
     ' A white column, tinted with the fog colour for fog strips
@@ -150,11 +164,12 @@ namespace BGE
       end if
       d = m.drawable
       if m.viewGeometryVersion <> d.geometryVersion
-        m.view.setSegments(d.segments, d.getBsp())
+        m.resetGeometry()
         m.segmentColumns = []
         m.segmentTiles = []
         m.segmentTexels = []
         m.segmentInvHeights = []
+        m.resetCursors()
         m.lightCache = {}
         m.viewGeometryVersion = d.geometryVersion
       end if
@@ -200,6 +215,11 @@ namespace BGE
       end if
       return m.updateView(rendererObj)
     end function
+
+    ' Hands the drawable's new walls to the view (after its geometry changed).
+    protected sub resetGeometry()
+      m.view.setSegments(m.drawable.segments, m.drawable.getBsp())
+    end sub
 
     ' How far out strips are widened over two rays (WallsView.lodDepth); 0 for none.
     private function getLodDepth(rendererObj as Renderer, camera as Camera3d) as float
@@ -262,7 +282,11 @@ namespace BGE
       order = m.redrawOrder
       depths = view.pieceDepth
       nexts = view.pieceNext
+      unsorted = view.anyRayUnsorted
       for i = firstRay to lastRay
+        if unsorted
+          view.ensureRaySorted(i)
+        end if
         order.Clear()
         k = view.rayFirstPiece[i]
         while k >= 0 and depths[k] < nearerThan
@@ -314,7 +338,7 @@ namespace BGE
     end function
 
     ' Draws every piece, far to near; returns how many drew.
-    private function drawPieces(rendererObj as Renderer) as integer
+    protected function drawPieces(rendererObj as Renderer) as integer
       view = m.view
       pX = view.pieceX
       pY = view.pieceY
@@ -336,10 +360,15 @@ namespace BGE
       for i = 0 to fogDrawn - 1
         draw2d.DrawTransformedObject(runX[i], runY[i], runAngle[i], runWidth[i], runScale[i], fogColumn, fogRgba)
       end for
+      pClip = view.pieceClip
       for k = view.pieceCount - 1 to 0 step -1
         column = pColumn[k]
         if invalid <> column
-          draw2d.DrawTransformedObject(pX[k], pY[k], pAngle[k], pWidth[k], pScaleY[k], column, rgbas[k])
+          if pClip[k]
+            m.drawClippedPiece(draw2d, k)
+          else
+            draw2d.DrawTransformedObject(pX[k], pY[k], pAngle[k], pWidth[k], pScaleY[k], column, rgbas[k])
+          end if
           drawn++
         end if
       end for
@@ -355,8 +384,80 @@ namespace BGE
         return
       end if
       view = m.view
-      rendererObj.getDraw2d().DrawTransformedObject(view.pieceX[k], view.pieceY[k], view.pieceAngle[k], view.pieceWidth[k], m.pieceScaleY[k], column, m.pieceRgba[k])
+      if m.view.pieceClip[k]
+        m.drawClippedPiece(rendererObj.getDraw2d(), k)
+      else
+        rendererObj.getDraw2d().DrawTransformedObject(view.pieceX[k], view.pieceY[k], view.pieceAngle[k], view.pieceWidth[k], m.pieceScaleY[k], column, m.pieceRgba[k])
+      end if
       rendererObj.incrementDrawCalls(1)
+    end sub
+
+    ' Draws piece k's part of its column (see clipPiece()).
+    '
+    ' @param {ifDraw2d} draw2d
+    ' @param {integer} k
+    protected sub drawClippedPiece(draw2d as ifDraw2d, k as integer)
+      c = m.pieceCursor[k]
+      region = m.cursorRegion[c]
+      x = m.pieceClipX[k]
+      y = m.pieceClipY[k]
+      h = m.pieceClipH[k]
+      region.Offset(x - m.cursorX[c], y - m.cursorY[c], 1 - m.cursorW[c], h - m.cursorH[c])
+      m.cursorX[c] = x
+      m.cursorY[c] = y
+      m.cursorW[c] = 1
+      m.cursorH[c] = h
+      region.SetPreTranslation(0, -h)
+      view = m.view
+      draw2d.DrawTransformedObject(view.pieceX[k], view.pieceY[k], view.pieceAngle[k], view.pieceWidth[k], m.pieceScaleY[k], region, m.pieceRgba[k])
+    end sub
+
+    ' Sets piece k to draw only rows texLow..texHigh (fractions up from the foot) of its column.
+    private sub clipPiece(k as integer, n as integer, level as integer, column as roRegion, texLow as float, texHigh as float, length as float)
+      h = column.GetHeight()
+      top = column.GetY()
+      y0 = top + Int(h * (1 - texHigh))
+      y1 = top - Int(-h * (1 - texLow))
+      if y1 <= y0
+        y1 = y0 + 1
+      end if
+      x = column.GetX()
+      ' one cursor per segment and mip level
+      while m.segmentCursors.count() <= n
+        m.segmentCursors.push(invalid)
+      end while
+      levels = m.segmentCursors[n]
+      if invalid = levels
+        levels = [] as integer[]
+        m.segmentCursors[n] = levels
+      end if
+      while levels.count() <= level
+        levels.push(-1)
+      end while
+      c = levels[level]
+      if c < 0
+        c = m.cursorRegion.count()
+        levels[level] = c
+        m.cursorRegion.push(CreateObject("roRegion", column.GetBitmap(), x, y0, 1, y1 - y0))
+        m.cursorX.push(x)
+        m.cursorY.push(y0)
+        m.cursorW.push(1)
+        m.cursorH.push(y1 - y0)
+      end if
+      m.pieceCursor[k] = c
+      m.pieceClipX[k] = x
+      m.pieceClipY[k] = y0
+      m.pieceClipH[k] = y1 - y0
+      m.pieceScaleY[k] = length / (y1 - y0)
+    end sub
+
+    private sub resetCursors()
+      m.segmentCursors = []
+      m.cursorRegion = []
+      m.cursorX = []
+      m.cursorY = []
+      m.cursorW = []
+      m.cursorH = []
     end sub
 
     ' Sets each piece's rgba: the tint, lit from its segment's light cache, then faded.
@@ -379,6 +480,7 @@ namespace BGE
         m.segmentTiles = []
         m.segmentTexels = []
         m.segmentInvHeights = []
+        m.resetCursors()
       end if
       ' with no lights, shading follows the camera, so it's only cached within a frame
       if m.lightingChangedThisDraw or base <> m.shadeBase or d.isShaded <> m.shadeShaded or d.ambientBrightness <> m.shadeAmbient or d.lightWrap <> m.shadeWrap or not rendererObj.hasLights()
@@ -430,6 +532,10 @@ namespace BGE
         rgbas.push(base)
         pColumn.push(invalid)
         pScaleY.push(1.0)
+        m.pieceCursor.push(0)
+        m.pieceClipX.push(0)
+        m.pieceClipY.push(0)
+        m.pieceClipH.push(1)
         pFog.push(false)
         pFogOnly.push(false)
       end for
@@ -449,6 +555,7 @@ namespace BGE
       pLength = view.pieceLength
       pX = view.pieceX
       pWidth = view.pieceWidth
+      pClip = view.pieceClip
       segTiles = m.segmentTiles
       segTexels = m.segmentTexels
       segInvHeights = m.segmentInvHeights
@@ -544,8 +651,13 @@ namespace BGE
             if ci >= fullCount
               ci = fullCount - 1
             end if
-            pColumn[k] = segLevels[level][ci >> level]
-            pScaleY[k] = pLength[k] * invHeight
+            column = segLevels[level][ci >> level]
+            pColumn[k] = column
+            if pClip[k]
+              m.clipPiece(k, n, level, column, view.pieceTexLow[k], view.pieceTexHigh[k], pLength[k])
+            else
+              pScaleY[k] = pLength[k] * invHeight
+            end if
           else
             pColumn[k] = invalid
           end if

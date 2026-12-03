@@ -53,6 +53,7 @@ facing from the game camera. A `DrawableText` with no font uses the system defau
 | `DrawablePlane`       | `SceneObjectPlane`       | A textured ground/floor plane, rendered with a Mode-7-style perspective warp (see below). |
 | `DrawableWalls`       | `SceneObjectWalls`       | A level's walls as segments at any angle with their own heights - one textured strip per few screen pixels (see below). |
 | `DrawableGridWalls`   | `SceneObjectWalls`       | `DrawableWalls` built from a grid maze's map (see below). |
+| `DrawableRoomLevel`   | `SceneObjectRoomLevel`   | A level of convex rooms with floor and ceiling heights, joined where their edges touch: walls, steps, lintels, textured floors and ceilings (see below). |
 | `DrawableWall`        | `SceneObjectWall`        | A freestanding upright wall between two floor points, its texture stretched or tiled (see below). |
 | `DrawableParallaxLayer` | `SceneObjectParallaxLayer` | A scrolling/tiling background (or foreground) layer that moves at a configurable fraction of the camera's movement. |
 | `DrawableParticles`   | `SceneObjectParticle`    | A whole emitter's worth of simulated particles (lines, rectangles, or images), drawn through one `SceneObject` for the entire emitter (see below). |
@@ -1409,11 +1410,82 @@ The UI canvas is a separate renderer, so walls never hide UI.
 - No collision: the walls are drawn, not solid. For a grid, use the same map
   (`map.isSolid(col, row)`, `map.cellAt(x, z)`) for your movement.
 - One walls drawable per renderer: a second one is ignored.
-- No floors per area or doors yet.
+- No floors per area or doors. For rooms with their own floors and ceilings, use a
+  [room level](#room-levels-drawableroomlevel--sceneobjectroomlevel).
 
 `examples/rendererTest` has a `Grid Walls` demo (`--param demo=grid-walls`) with a tiled floor, a
 wall-hung alcove, a figure pacing behind a corner and torch flames (`DrawableParticles`) in and out
 of view, and a `Segment Walls` demo (`demo=segment-walls`, `map=hall`) with walls of mixed heights.
+
+## Room levels (`DrawableRoomLevel` / `SceneObjectRoomLevel`)
+
+`DrawableRoomLevel` draws a level built from rooms: buildings with storeys, stairs and
+courtyards, for first- and third-person games. A room is plain data: a convex floor outline
+seen from above, a floor and a ceiling height, and texture names.
+
+```brighterscript
+rooms = [
+  ' a hall, 3.5 m high (32 units a metre)
+  {outline: [{x: 0, z: 0}, {x: 512, z: 0}, {x: 512, z: -320}, {x: 0, z: -320}], floor: 0, ceiling: 112, wallTexture: "stone", floorTexture: "tiles", ceilingTexture: "boards", wallTileWidth: 64, wallTileHeight: 128, floorTileSize: 64}
+  ' a raised alcove off its east side: a step up and a lintel down where they meet
+  {outline: [{x: 512, z: -96}, {x: 640, z: -96}, {x: 640, z: -224}, {x: 512, z: -224}], floor: 16, ceiling: 96, wallTexture: "stone", floorTexture: "tiles", ceilingTexture: "boards"}
+  ' a courtyard, open to the sky; its ceiling is the height of the walls round it
+  {outline: [{x: 0, z: 16}, {x: 512, z: 16}, {x: 512, z: 272}, {x: 0, z: 272}], floor: 0, ceiling: 240, sky: true, wallTexture: "stone", floorTexture: "tiles"}
+]
+level = new BGE.DrawableRoomLevel(invalid, rooms, {stone: stoneRegion, tiles: tileRegion, boards: boardRegion}, {isShaded: true})
+level.addToRenderer(renderer)
+```
+
+**Joining.** Where edges of two rooms lie on the same line, running opposite ways, and their
+height ranges overlap, that span is an opening into the other room. The rest of the edge is
+wall: a step below the opening and a lintel above it. Everything else is solid wall, floor to
+ceiling. List outlines clockwise seen from above, the winding `createWallSegment()` uses for
+walls facing inwards (an outline listed the other way is reversed for you). A concave space is
+several convex rooms sharing open edges, which costs nothing. Per edge (`edges[i]`, for the edge
+from `outline[i]` to `outline[i + 1]`) you can force a wall (`{solid: true}`) or narrow the
+opening to a window (`{openingBottom: 60, openingTop: 140}`, on both sides).
+
+**Rooms over rooms.** Connections come from shared edges and heights, never from where rooms
+sit in plan, so an upstairs room can lie over a downstairs one. A stairwell is a tall room whose
+edges meet each floor at that floor's height; a staircase is a row of step rooms, each a step
+higher. Floors and ceilings have no holes.
+
+**Outdoors.** A room with `sky: true` draws no ceiling, so a skybox behind shows. Its `ceiling`
+is the height of the walls round it (a courtyard's facades), and a window or door onto it is an
+ordinary opening, with the building's outside wall drawn above it.
+
+**Queries.** Game code moves things and does its own collision; the level answers
+`findRoom(point, hint)` (the room holding a point: of the rooms whose outline holds it, the one
+with the highest floor at or below it; pass last frame's room as the hint), `getRoomFloor(room)`
+and `getRoomCeiling(room)`. Replace the rooms with `setRooms()` (it joins them again, so do it
+while loading).
+
+**How it draws.** Each frame the camera moves, `BGE.RoomsView` starts in the camera's room (the
+last room it was in, while it's in none) with every screen ray open, and walks the room's edges
+facing the camera. Walls narrow or close each ray's window as with `DrawableWalls` (the same
+strips, `wallStripWidth` apart); an opening sends the rays still open through it into the room
+behind. Rooms no open ray reaches cost nothing. What's left of a ray's window in front of a
+room's edges is that room's floor and ceiling, drawn DOOM style: a screen row of floor is all one
+depth, so each run of rays sharing a row is one scaled row of a camera-aligned top-down copy of
+the texture, every `roomSurfaceRowStep` rows (see [Render quality](/render-quality)). Rooms draw
+farthest first, each its floor and ceiling and then its walls, so nearer rooms cover what's
+behind. Openings stacked on one stretch of edge (a stairwell wall opening onto two floors) each
+walk the room behind through their own window.
+
+`isShaded` lights walls along their length and each room's floor and ceiling at its centre;
+`color` tints everything. Sprites, models and `drawWorld*` overlays behind its walls are hidden
+as with `DrawableWalls` (see [Hiding what's behind a wall](#hiding-whats-behind-a-wall)).
+
+It expects what `DrawableWalls` expects (a `Camera3d`, pitch about 15 degrees up to 35 down, no
+roll), and takes the renderer's walls slot: one per renderer, never alongside a `DrawableWalls`
+or `DrawableGridWalls`. Each floor or ceiling texture in view keeps one top-down bitmap, sized
+like a ground plane's for the device (see [Planes](#deep-dive-sceneobjectplane-drawableplane)),
+so keep the number of distinct floor and ceiling textures in view small on HD devices. Not yet:
+sloped floors, doors and lifts (moving floors), fog silhouettes, and objects drawn room by room
+(an object below a ledge may draw over the floor in front of it).
+
+`examples/rendererTest` has a `Room Level` demo (`--param demo=room-level`): a two-storey
+building with a staircase and a courtyard, toured with eye height from `findRoom()`.
 
 ## Freestanding walls (`DrawableWall`)
 

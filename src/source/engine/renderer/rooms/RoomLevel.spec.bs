@@ -1,0 +1,262 @@
+import "RoomLevel.bs"
+import "../../../math/vector.bs"
+
+namespace tests
+
+  ' Rooms are 100 x 100 squares in plan, x to the right and -z forward.
+  @suite("BGE.RoomLevel")
+  class RoomLevelTests extends rooibos.BaseTestSuite
+
+    ' A square room from (x, z) to (x + size, z - size), clockwise.
+    private function square(x as float, z as float, size as float, floor as float, ceiling as float) as BGE.Room
+      return {
+        outline: [
+          BGE.Math.VectorOps.create(x, 0, z)
+          BGE.Math.VectorOps.create(x + size, 0, z)
+          BGE.Math.VectorOps.create(x + size, 0, z - size)
+          BGE.Math.VectorOps.create(x, 0, z - size)
+        ],
+        floor: floor,
+        ceiling: ceiling,
+        wallTexture: "stone"
+      }
+    end function
+
+    ' Room r's segments: walls as "bottom-top", openings as ">room bottom-top", in order.
+    private function describeRoom(level as BGE.RoomLevel, r as integer) as string[]
+      out = [] as string[]
+      first = level.roomFirstSegment[r]
+      for k = first to first + level.roomSegmentCount[r] - 1
+        seg = level.segments[k]
+        if level.segmentPortal[k] >= 0
+          out.push(">" + level.segmentPortal[k].toStr() + " " + level.segmentOpenBottom[k].toStr() + "-" + level.segmentOpenTop[k].toStr())
+        else
+          out.push(seg.bottom.toStr() + "-" + seg.top.toStr())
+        end if
+      end for
+      return out
+    end function
+
+    ' The segments of room r lying on the line x = lineX.
+    private function onLineX(level as BGE.RoomLevel, r as integer, lineX as float) as string[]
+      out = [] as string[]
+      first = level.roomFirstSegment[r]
+      for k = first to first + level.roomSegmentCount[r] - 1
+        seg = level.segments[k]
+        if abs(seg.ax - lineX) < 0.01 and abs(seg.bx - lineX) < 0.01
+          if level.segmentPortal[k] >= 0
+            out.push(">" + level.segmentPortal[k].toStr() + " " + level.segmentOpenBottom[k].toStr() + "-" + level.segmentOpenTop[k].toStr())
+          else
+            out.push(seg.bottom.toStr() + "-" + seg.top.toStr())
+          end if
+        end if
+      end for
+      return out
+    end function
+
+    @describe("joining")
+
+    @it("walls a room on its own on every edge")
+    function _()
+      level = new BGE.RoomLevel([m.square(0, 0, 100, 0, 200)])
+      m.assertEqual(["0-200", "0-200", "0-200", "0-200"], m.describeRoom(level, 0))
+    end function
+
+    @it("opens a shared edge between rooms of the same heights, with no wall on it")
+    function _()
+      level = new BGE.RoomLevel([m.square(0, 0, 100, 0, 200), m.square(100, 0, 100, 0, 200)])
+      m.assertEqual([">1 0-200"], m.onLineX(level, 0, 100))
+      m.assertEqual([">0 0-200"], m.onLineX(level, 1, 100))
+    end function
+
+    @it("puts a step below the opening on the lower side and a lintel above it on the taller side")
+    function _()
+      level = new BGE.RoomLevel([m.square(0, 0, 100, 0, 200), m.square(100, 0, 100, 20, 150)])
+      m.assertEqual(["0-20", "150-200", ">1 20-150"], m.onLineX(level, 0, 100))
+      m.assertEqual([">0 20-150"], m.onLineX(level, 1, 100))
+    end function
+
+    @it("splits an edge only partly shared into wall, opening, wall")
+    function _()
+      ' a narrow room against the middle of the first room's right edge
+      narrow = {
+        outline: [
+          BGE.Math.VectorOps.create(100, 0, -30)
+          BGE.Math.VectorOps.create(150, 0, -30)
+          BGE.Math.VectorOps.create(150, 0, -70)
+          BGE.Math.VectorOps.create(100, 0, -70)
+        ],
+        floor: 0,
+        ceiling: 200
+      } as BGE.Room
+      level = new BGE.RoomLevel([m.square(0, 0, 100, 0, 200), narrow])
+      m.assertEqual(["0-200", ">1 0-200", "0-200"], m.onLineX(level, 0, 100))
+      first = level.roomFirstSegment[0]
+      lengths = [] as integer[]
+      for k = first to first + level.roomSegmentCount[0] - 1
+        seg = level.segments[k]
+        if abs(seg.ax - 100) < 0.01 and abs(seg.bx - 100) < 0.01
+          lengths.push(cint(seg.length))
+        end if
+      end for
+      m.assertEqual([30, 40, 30], lengths)
+    end function
+
+    @it("leaves no gap where a neighbour's edge stops just short of a corner")
+    function _()
+      ' its edge starts 0.2 short of the first room's corner, within joinTolerance
+      level = new BGE.RoomLevel([m.square(0, 0, 100, 0, 200), m.square(100, -0.2, 100, 0, 200)])
+      m.assertEqual([">1 0-200"], m.onLineX(level, 0, 100))
+      k = level.roomFirstSegment[0]
+      while abs(level.segments[k].ax - 100) > 0.01 or abs(level.segments[k].bx - 100) > 0.01
+        k++
+      end while
+      seg = level.segments[k]
+      ' it reaches both corners
+      m.assertTrue(abs(seg.az) < 0.01 or abs(seg.bz) < 0.01, `ends at ${seg.az} and ${seg.bz}`)
+      m.assertTrue(abs(seg.az + 100) < 0.01 or abs(seg.bz + 100) < 0.01, `ends at ${seg.az} and ${seg.bz}`)
+    end function
+
+    @it("joins edges a hair off the axis, whichever way each leans")
+    function _()
+      ' float error tilts the shared edge's normals by ~1e-6 either way of an axis
+      for each dA in [2.0e-4, -2.0e-4]
+        for each dB in [5.0e-5, -5.0e-5]
+          front = {
+            outline: [
+              BGE.Math.VectorOps.create(0, 0, 0)
+              BGE.Math.VectorOps.create(100, 0, 0)
+              BGE.Math.VectorOps.create(100, 0, -100)
+              BGE.Math.VectorOps.create(0, 0, -100 + dA)
+            ],
+            floor: 0,
+            ceiling: 200
+          } as BGE.Room
+          back = {
+            outline: [
+              BGE.Math.VectorOps.create(0, 0, -100 + dB)
+              BGE.Math.VectorOps.create(100, 0, -100)
+              BGE.Math.VectorOps.create(100, 0, -200)
+              BGE.Math.VectorOps.create(0, 0, -200)
+            ],
+            floor: 0,
+            ceiling: 200
+          } as BGE.Room
+          level = new BGE.RoomLevel([front, back])
+          joined = false
+          for k = level.roomFirstSegment[0] to level.roomFirstSegment[0] + level.roomSegmentCount[0] - 1
+            if level.segmentPortal[k] = 1
+              joined = true
+            end if
+          end for
+          m.assertTrue(joined, `not joined with offsets ${dA} and ${dB}`)
+        end for
+      end for
+    end function
+
+    @it("keeps an edge marked solid a wall")
+    function _()
+      a = m.square(0, 0, 100, 0, 200)
+      a.edges = [invalid, {solid: true}]
+      level = new BGE.RoomLevel([a, m.square(100, 0, 100, 0, 200)])
+      m.assertEqual(["0-200"], m.onLineX(level, 0, 100))
+      m.assertEqual(["0-200"], m.onLineX(level, 1, 100))
+    end function
+
+    @it("narrows an opening to a window on both sides")
+    function _()
+      a = m.square(0, 0, 100, 0, 200)
+      a.edges = [invalid, {openingBottom: 60, openingTop: 140}]
+      level = new BGE.RoomLevel([a, m.square(100, 0, 100, 0, 200)])
+      m.assertEqual(["0-60", "140-200", ">1 60-140"], m.onLineX(level, 0, 100))
+      m.assertEqual(["0-60", "140-200", ">0 60-140"], m.onLineX(level, 1, 100))
+    end function
+
+    @it("doesn't join rooms whose heights don't overlap")
+    function _()
+      level = new BGE.RoomLevel([m.square(0, 0, 100, 0, 100), m.square(100, 0, 100, 120, 220)])
+      m.assertEqual(["0-100"], m.onLineX(level, 0, 100))
+    end function
+
+    @it("doesn't join a room to the one above it, though their edges coincide")
+    function _()
+      level = new BGE.RoomLevel([m.square(0, 0, 100, 0, 100), m.square(0, 0, 100, 0, 220)])
+      m.assertEqual(["0-100", "0-100", "0-100", "0-100"], m.describeRoom(level, 0))
+    end function
+
+    @it("stacks a stairwell's openings onto two floors on one edge, wall between")
+    function _()
+      hall = m.square(0, 0, 100, 0, 100)
+      landing = m.square(0, 0, 100, 120, 220)
+      stairwell = m.square(100, 0, 100, 0, 240)
+      level = new BGE.RoomLevel([hall, landing, stairwell])
+      m.assertEqual(["100-120", "220-240", ">0 0-100", ">1 120-220"], m.onLineX(level, 2, 100))
+      first = level.roomFirstSegment[2]
+      stacks = [] as integer[]
+      for k = first to first + level.roomSegmentCount[2] - 1
+        if level.segmentPortal[k] >= 0
+          stacks.push(level.segmentStack[k])
+        end if
+      end for
+      m.assertEqual(2, stacks.count())
+      m.assertTrue(stacks[0] >= 0)
+      m.assertEqual(stacks[0], stacks[1])
+      ' each floor sees one opening, not stacked
+      m.assertEqual([">2 0-100"], m.onLineX(level, 0, 100))
+      m.assertEqual([">2 120-220"], m.onLineX(level, 1, 100))
+    end function
+
+    @it("reverses an outline listed anticlockwise, edge options with it")
+    function _()
+      a = m.square(0, 0, 100, 0, 200)
+      a.outline = [a.outline[3], a.outline[2], a.outline[1], a.outline[0]]
+      ' edge 1 now runs from (100, -100) to (100, 0): the shared one
+      a.edges = [invalid, {solid: true}]
+      level = new BGE.RoomLevel([a, m.square(100, 0, 100, 0, 200)])
+      m.assertEqual(["0-200"], m.onLineX(level, 0, 100))
+      m.assertTrue(level.containsPoint(0, 50, -50))
+      seg = level.segments[level.roomFirstSegment[0]]
+      ' facing inwards: the room's middle is on the normal's side
+      m.assertTrue((50 - seg.ax) * seg.normalX + (-50 - seg.az) * seg.normalZ > 0)
+    end function
+
+    @describe("queries")
+
+    @it("finds the room holding a point")
+    function _()
+      level = new BGE.RoomLevel([m.square(0, 0, 100, 0, 200), m.square(100, 0, 100, 20, 150)])
+      m.assertEqual(0, level.findRoom(50, 50, -50))
+      m.assertEqual(1, level.findRoom(150, 50, -50))
+      m.assertEqual(-1, level.findRoom(250, 50, -50))
+      m.assertEqual(-1, level.findRoom(50, 50, 10))
+    end function
+
+    @it("tells rooms over rooms apart by height")
+    function _()
+      level = new BGE.RoomLevel([m.square(0, 0, 100, 0, 100), m.square(0, 0, 100, 120, 220)])
+      m.assertEqual(0, level.findRoom(50, 50, -50))
+      m.assertEqual(1, level.findRoom(50, 170, -50))
+      ' standing on the upper floor
+      m.assertEqual(1, level.findRoom(50, 120, -50))
+      ' below every floor: the lowest
+      m.assertEqual(0, level.findRoom(50, -40, -50))
+    end function
+
+    @it("tries the hint first")
+    function _()
+      level = new BGE.RoomLevel([m.square(0, 0, 100, 0, 200), m.square(100, 0, 100, 0, 200)])
+      ' on the shared edge: either holds it, so the hint wins
+      m.assertEqual(1, level.findRoom(100, 50, -50, 1))
+      m.assertEqual(0, level.findRoom(100, 50, -50, 0))
+    end function
+
+    @it("reports floor and ceiling heights")
+    function _()
+      level = new BGE.RoomLevel([m.square(0, 0, 100, 10, 200)])
+      m.assertEqual(10.0, level.getFloor(0))
+      m.assertEqual(200.0, level.getCeiling(0))
+    end function
+
+  end class
+
+end namespace

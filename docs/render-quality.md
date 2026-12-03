@@ -184,6 +184,18 @@ coarser (a fine stair-step along wall feet and tops).
 Override it like any other field, e.g. `{wallStripWidth: 6}` at Medium. Halving the strip
 width roughly doubles the walls' cost, which is why High sits at 6 between Medium's 8 and Ultra's 4.
 
+A room level ([`DrawableRoomLevel`](/drawables-and-scene-objects)) draws its walls the same way,
+and its floors and ceilings as one textured span per run of rays every `roomSurfaceRowStep`
+screen rows. Bigger steps are cheaper and blockier toward the horizon.
+
+| Level  | `roomSurfaceRowStep` |
+| ------ | -------------------- |
+| Basic  | 6                    |
+| Low    | 4                    |
+| Medium | 4                    |
+| High   | 3                    |
+| Ultra  | 2                    |
+
 Fog silhouettes (`Camera3d.fog`, see [Drawables](/drawables-and-scene-objects)) are filled
 with rects stepping down each edge in stairs at most `fogSilhouetteBand` pixels tall and across
 (at least 1). A near-upright wall costs a rect or two; a sloped edge, a pitched roof say, costs
