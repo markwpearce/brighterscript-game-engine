@@ -260,36 +260,29 @@ The fields `size`, `sizeShift`, `mask` (`size - 1`), `palette`, `heightLevels`, 
 `edgeMode`, `flatHeight` and `flatColor` are public too. `heightLevels` and `colorLevels` are per
 level, level 0 first.
 
-Editing `heightLevels[0]` in place doesn't update the other levels, so the mips go stale. The
-simplest fix is to read the map out, change it, and rebuild it with `fromArrays`:
+### Editing a map
+
+To change a map, write to level 0 (`heightLevels[0]` and `colorLevels[0]`, cell (x, z) at index
+`(z << map.sizeShift) + x`), then call `BGE.VoxelMaps.rebuildMips(map)`. Editing level 0 doesn't
+update the other levels, so until you rebuild them the far terrain still draws the old map.
+`rebuildMips` remakes levels 1 and up from level 0 in place, by the mip rules above, and keeps the
+map's number of levels:
 
 ```brighterscript
-' Raises a square of cells to the top of the scale. Rebuilds the map, so the mips stay right.
-function raiseSquare(map as BGE.VoxelMap, x0 as integer, z0 as integer, side as integer) as dynamic
-  size = map.size
-  heights = [] as integer[]
-  colors = [] as integer[]
-  for z = 0 to size - 1
-    for x = 0 to size - 1
-      heights.push(map.cellHeight(x, z))
-      colors.push(map.colorAt(x, z))
-    end for
-  end for
+' Raises a square of cells to the top of the scale, then rebuilds the mips.
+sub raiseSquare(map as BGE.VoxelMap, x0 as integer, z0 as integer, side as integer)
+  heights = map.heightLevels[0]
   for z = z0 to z0 + side - 1
     for x = x0 to x0 + side - 1
       ' clip to the map (a wrap map could use `and map.mask` to wrap instead)
-      if x >= 0 and x < size and z >= 0 and z < size
-        heights[z * size + x] = 255
+      if x >= 0 and x < map.size and z >= 0 and z < map.size
+        heights[(z << map.sizeShift) + x] = 255
       end if
     end for
   end for
-  return BGE.VoxelMaps.fromArrays(size, heights, colors, map.palette, {
-    edgeMode: map.edgeMode,
-    flatHeight: map.flatHeight,
-    flatColor: map.flatColor
-  })
-end function
+  BGE.VoxelMaps.rebuildMips(map)
+end sub
 ```
 
-That's fine for a one-off edit. It's a full pass over the map, so bake the result to a `.bvox`
-rather than editing at load time.
+The rebuild is a pass over every cell, so make all your edits first and rebuild once. For a big
+map, bake the result to a `.bvox` (`saveToFile`) rather than editing at load time.
