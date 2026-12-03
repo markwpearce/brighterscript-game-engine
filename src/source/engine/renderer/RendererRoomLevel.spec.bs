@@ -1,5 +1,6 @@
 import "pkg:/source/testing/PixelReadback.spec.bs"
 import "../../math/vector.bs"
+import "../drawables/DrawableParticles.bs"
 import "../drawables/DrawableRoomLevel.bs"
 import "../drawables/DrawableWalls.bs"
 import "../drawables/Image.bs"
@@ -24,6 +25,8 @@ namespace tests
     private camera as BGE.Camera3d
     private rooms as BGE.SceneObjectRoomLevel
     private target as roBitmap
+    ' see assertNoHoles()
+    private holeAllowance = 0
 
     protected override sub beforeEach()
       m.game = new BGE.Game(1280, 720)
@@ -36,6 +39,10 @@ namespace tests
       m.camera.drawDistanceTransitionSeconds = 0
       m.target = CreateObject("roBitmap", {width: 1280, height: 720, alphaEnable: true})
       m.renderer = new BGE.Renderer(m.target, m.game, m.camera)
+      m.holeAllowance = 0
+      if CreateObject("roDeviceInfo").HasFeature("simulation_engine")
+        m.holeAllowance = 1
+      end if
     end sub
 
     private function solid(rgba as integer) as roRegion
@@ -148,11 +155,12 @@ namespace tests
       return rooms
     end function
 
-    ' The widest gap of unpainted pixels across rows 100, 250, 360, 450 and 600.
+    ' The widest gap of unpainted pixels across every fifth row.
     private function widestHole() as integer
+      source = tests.pixelSource(m.target)
       widest = 0
-      for each y in [100, 250, 360, 450, 600]
-        bytes = tests.readPixels(m.target, 0, y, 1280, 1)
+      for y = 2 to 717 step 5
+        bytes = source.GetByteArray(0, y, 1280, 1)
         gap = 0
         for x = 0 to 1279
           if bytes[x * 4 + 3] = 0
@@ -175,22 +183,58 @@ namespace tests
       m.camera.setTarget(BGE.Math.VectorOps.create(x - sin(h), y + up, z - cos(h)))
     end sub
 
+    ' Draws one frame from a cleared canvas (the renderer doesn't clear it, so a frame drawn over
+    ' the last would hide its holes).
+    private sub renderFresh()
+      m.target.Clear(0)
+      m.renderFrames(1)
+    end sub
+
+    ' Headless brs-engine draws a scaled or rotated strip a whole number of pixels wide and long
+    ' (rounding its size down), so its strips can part by a pixel where a device's meet; a
+    ' pixel's hole is let through there. WallsView.spec.bs checks the strips' geometry exactly.
+    private sub assertNoHoles(where as string)
+      widest = m.widestHole()
+      m.assertTrue(widest <= m.holeAllowance, `${where}: hole of ${widest} px`)
+    end sub
+
     @it("leaves no gaps where a room's walls, floor slices or openings meet inside a strip")
     function _()
       m.addLevel(m.staircase())
       ' from the hall towards the steps
       m.lookFrom(96, 51, -192, -75, -0.05)
-      m.renderFrames(1)
-      m.assertTrue(m.widestHole() <= 3, `hole of ${m.widestHole()} px`)
+      m.renderFresh()
+      m.assertNoHoles("hall")
       ' from the foot of the stairs, up them: risers meeting the steps' stacked openings
       m.lookFrom(576, 51, -32, 0, 0.2)
-      m.renderFrames(1)
-      m.assertTrue(m.widestHole() <= 3, `hole of ${m.widestHole()} px`)
+      m.renderFresh()
+      m.assertNoHoles("stairs")
       ' and back into the hall: the near end wall, cut at the near distance, meeting the step's
       ' stacked openings
       m.lookFrom(576, 51, -32, 85, -0.05)
-      m.renderFrames(1)
-      m.assertTrue(m.widestHole() <= 3, `hole of ${m.widestHole()} px`)
+      m.renderFresh()
+      m.assertNoHoles("back")
+    end function
+
+    @it("leaves no slivers between leaning strips or under their slanting ends, pitched (#869)")
+    function _()
+      m.addLevel(m.staircase())
+      ' from the landing down into the hall: far strips widened over two rays, leaning
+      m.lookFrom(200, 180, -150, 270, -0.4)
+      m.renderFresh()
+      m.assertNoHoles("landing")
+      ' up the stairwell's side, pitched down: strips leaning 18 degrees, their feet slanting
+      ' over the floor
+      m.lookFrom(576, 51, -32, 30, -0.4)
+      m.renderFresh()
+      m.assertNoHoles("stairwell")
+      ' along the steps, looking up: their tops slanting under the ceiling
+      m.lookFrom(576, 51, -32, 120, 0.2)
+      m.renderFresh()
+      m.assertNoHoles("steps")
+      m.lookFrom(576, 120, -250, 120, -0.15)
+      m.renderFresh()
+      m.assertNoHoles("stair top")
     end function
 
     @it("draws a tall wall close by, looking down at it")
@@ -198,9 +242,62 @@ namespace tests
       m.addLevel(m.staircase())
       ' a metre from the 8 m stairwell's end wall, pitched well down
       m.lookFrom(576, 51, -32, 180, -0.4)
-      m.renderFrames(1)
-      m.assertTrue(m.widestHole() <= 3, `hole of ${m.widestHole()} px`)
+      m.renderFresh()
+      m.assertNoHoles("end wall")
       m.assertEqual(&h00FF00FF, m.pixel(640, 250))
+    end function
+
+    private function checker() as roRegion
+      bitmap = CreateObject("roBitmap", {width: 16, height: 16, alphaEnable: false})
+      bitmap.Clear(&hFF0000FF)
+      bitmap.DrawRect(0, 0, 8, 8, &hFFFF00FF)
+      bitmap.DrawRect(8, 8, 8, 8, &hFFFF00FF)
+      return CreateObject("roRegion", bitmap, 0, 0, 16, 16)
+    end function
+
+    ' The floor's pixels on a grid over the lower canvas
+    private function floorSample(target as roBitmap) as integer[]
+      samples = [] as integer[]
+      for y = 420 to 700 step 20
+        bytes = tests.readPixels(target, 0, y, 1280, 1)
+        for x = 8 to 1272 step 24
+          i = x * 4
+          samples.push((bytes[i] << 24) + (bytes[i + 1] << 16) + (bytes[i + 2] << 8) + bytes[i + 3])
+        end for
+      end for
+      return samples
+    end function
+
+    @it("walking without turning reuses the floor's top-down texture, drawing what a fresh one would")
+    function _()
+      room = m.room(0, 0, 800, 800, 0, 200)
+      textures = {wall: m.solid(&h00FF00FF), floor: m.checker(), ceiling: m.solid(&h0000FFFF)}
+      drawable = new BGE.DrawableRoomLevel(invalid, [room], textures)
+      m.rooms = drawable.addToRenderer(m.renderer) as BGE.SceneObjectRoomLevel
+      m.renderFrames()
+      m.camera.position = BGE.Math.VectorOps.create(410, 100, -80)
+      m.renderFrames(1)
+      m.assertEqual(0, m.rooms.textureBuildsLastFrame)
+      m.assertTrue(m.rooms.surfaceDrawsLastFrame > 0)
+      walked = m.floorSample(m.target)
+
+      ' the same view drawn from scratch
+      target = CreateObject("roBitmap", {width: 1280, height: 720, alphaEnable: true})
+      renderer = new BGE.Renderer(target, m.game, m.camera)
+      fresh = new BGE.DrawableRoomLevel(invalid, [room], textures)
+      freshRooms = fresh.addToRenderer(renderer) as BGE.SceneObjectRoomLevel
+      renderer.setupCameraForFrame()
+      renderer.render()
+      m.assertEqual(2, freshRooms.textureBuildsLastFrame)
+      expected = m.floorSample(target)
+      ' resampling the rotated sheets from another eye may move a checker edge a texel
+      differ = 0
+      for i = 0 to walked.count() - 1
+        if walked[i] <> expected[i]
+          differ++
+        end if
+      end for
+      m.assertTrue(differ * 20 < walked.count(), `${differ} of ${walked.count()} floor pixels differ`)
     end function
 
     @describe("drawables in rooms")
@@ -274,6 +371,112 @@ namespace tests
       m.renderFrames()
       m.assertEqual(1, figure.currentRoom)
       m.assertTrue(figure.didDrawLastFrame())
+    end function
+
+    ' The front room, a doorway 100 wide (x 350 to 450) at its far wall, and a back room
+    ' beyond it as wide as the front one.
+    private sub addDoorwayLevel()
+      m.addLevel([m.room(0, 0, 800, 400, 0, 200), m.room(350, -400, 100, 20, 0, 200), m.room(0, -420, 800, 400, 0, 200)])
+    end sub
+
+    @it("skips a drawable in a room in sight that the walls wholly hide")
+    function _()
+      m.addDoorwayLevel()
+      figure = m.newFigure(100, 0, -700)
+      m.renderFrames()
+      m.assertEqual(3, m.rooms.roomsVisitedLastFrame)
+      m.assertEqual(2, figure.currentRoom)
+      m.assertEqual(m.renderer.renderCount, figure.roomStageFrame)
+      m.assertTrue(figure.hiddenByWallsThisFrame)
+      m.assertFalse(figure.didDrawLastFrame())
+    end function
+
+    @it("reuses a drawable's wall test on a still frame, and tests again once it moves")
+    function _()
+      m.addDoorwayLevel()
+      figure = m.newFigure(100, 0, -700)
+      m.renderFrames()
+      ' still: what the entity's update does once it stops (no Game loop here)
+      figure.drawable.owner.updateTransformationMatrix()
+      m.renderFrames(1)
+      m.assertTrue(figure.hiddenByWallsThisFrame)
+      ' count the tests that get past the cache
+      rendererAA = m.renderer as dynamic
+      rendererAA.wallTests = 0
+      rendererAA.realMayBeBehindWalls = rendererAA.mayBeBehindWalls
+      rendererAA.mayBeBehindWalls = function(sceneObj as BGE.SceneObject, view as BGE.WallsView) as boolean
+        m.wallTests++
+        return m.realMayBeBehindWalls(sceneObj, view)
+      end function
+      m.renderFrames(1)
+      m.assertEqual(0, rendererAA.wallTests)
+      m.assertTrue(figure.hiddenByWallsThisFrame)
+      m.assertFalse(figure.didDrawLastFrame())
+      ' moved into the doorway's view: tested again, and drawn
+      entity = figure.drawable.owner
+      entity.position = BGE.Math.VectorOps.create(400, 0, -700)
+      entity.updateTransformationMatrix()
+      m.renderFrames(1)
+      m.assertTrue(rendererAA.wallTests > 0)
+      m.assertFalse(figure.hiddenByWallsThisFrame)
+      m.assertTrue(figure.didDrawLastFrame())
+    end function
+
+    @it("tests a still drawable's walls again once the camera moves")
+    function _()
+      m.addDoorwayLevel()
+      figure = m.newFigure(100, 0, -700)
+      m.renderFrames()
+      figure.drawable.owner.updateTransformationMatrix()
+      m.renderFrames(1)
+      m.assertTrue(figure.hiddenByWallsThisFrame)
+      ' stepped right, the doorway lines up with it
+      m.camera.position = BGE.Math.VectorOps.create(700, 100, -50)
+      m.renderFrames(1)
+      m.assertFalse(figure.hiddenByWallsThisFrame)
+      m.assertTrue(figure.didDrawLastFrame())
+    end function
+
+    @it("tests a still emitter's walls again while its particles move")
+    function _()
+      m.addDoorwayLevel()
+      entity = new BGE.GameEntity(m.game, {name: "emitter"})
+      entity.position = BGE.Math.VectorOps.create(100, 50, -700)
+      entity.updateTransformationMatrix()
+      emitter = new BGE.DrawableParticles(entity, BGE.ParticleShape.Rectangle, {lifetime: 100, room: BGE.ROOM_FROM_POSITION})
+      sceneObj = emitter.addToRenderer(m.renderer)
+      emitter.burst(1)
+      emitter.particles[0].position = BGE.Math.VectorOps.create(100, 50, -700)
+      m.renderFrames()
+      entity.updateTransformationMatrix()
+      m.renderFrames(1)
+      m.assertEqual(2, sceneObj.currentRoom)
+      m.assertTrue(sceneObj.hiddenByWallsThisFrame)
+      ' the emitter stays put; its particle drifts into the doorway's view
+      emitter.particles[0].position = BGE.Math.VectorOps.create(400, 50, -700)
+      m.renderFrames(1)
+      m.assertFalse(sceneObj.hiddenByWallsThisFrame)
+      m.assertTrue(sceneObj.didDrawLastFrame())
+    end function
+
+    @it("draws a drawable in a room in sight that the walls only partly hide")
+    function _()
+      m.addDoorwayLevel()
+      ' its right half shows through the doorway
+      figure = m.newFigure(330, 0, -700)
+      m.renderFrames()
+      m.assertEqual(2, figure.currentRoom)
+      m.assertFalse(figure.hiddenByWallsThisFrame)
+      m.assertTrue(figure.didDrawLastFrame())
+      ' and one that can't be skipped whole draws behind them
+      hidden = m.newFigure(100, 0, -700)
+      hiddenAA = hidden as dynamic
+      hiddenAA.canBeOccluded = function() as boolean
+        return false
+      end function
+      m.renderFrames()
+      m.assertFalse(hidden.hiddenByWallsThisFrame)
+      m.assertTrue(hidden.didDrawLastFrame())
     end function
 
     @it("draws a drawable with no room after the rooms, hidden behind walls as with plain walls")

@@ -339,6 +339,213 @@ namespace tests
       end for
     end function
 
+    ' Looks along heading (radians, 0 faces -z) and pitch (radians, up positive).
+    private sub look(heading as float, pitch as float)
+      m.camera.orientation = BGE.Math.VectorOps.create(-sin(heading) * cos(pitch), sin(pitch), -cos(heading) * cos(pitch))
+      m.camera.computeWorldToCameraMatrix()
+    end sub
+
+    ' How far short of piece k's far edge piece j's foot or top falls, square to k's lean (the
+    ' smaller of the two; negative where j starts past k's reach, leaving a sliver between them).
+    private function overlap(view as BGE.WallsView, k as integer, j as integer) as float
+      a = view.pieceAngle[k] / 57.29578
+      nx = cos(a)
+      ny = -sin(a)
+      b = view.pieceAngle[j] / 57.29578
+      footX = view.pieceX[j] - view.pieceX[k]
+      footY = view.pieceY[j] - view.pieceY[k]
+      topX = footX - view.pieceLength[j] * sin(b)
+      topY = footY - view.pieceLength[j] * cos(b)
+      reach = view.pieceWidth[k] - (footX * nx + footY * ny)
+      topReach = view.pieceWidth[k] - (topX * nx + topY * ny)
+      if topReach < reach
+        reach = topReach
+      end if
+      return reach
+    end function
+
+    ' The smallest overlap() between each strip and the one starting on the next ray right of
+    ' it, along each segment.
+    private function smallestOverlap(view as BGE.WallsView) as float
+      smallest = 1.0e30
+      for k = 0 to view.pieceCount - 1
+        for j = 0 to view.pieceCount - 1
+          firstRay = view.pieceRay[j]
+          if view.pieceWide[j]
+            firstRay--
+          end if
+          if view.pieceSegment[j] = view.pieceSegment[k] and firstRay = view.pieceRay[k] + 1 and not view.pieceClip[k] and not view.pieceClip[j]
+            reach = m.overlap(view, k, j)
+            if reach < smallest
+              smallest = reach
+            end if
+          end if
+        end for
+      end for
+      return smallest
+    end function
+
+    @it("reaches past the next strip's start, foot and top, widened strips included (#869)")
+    function _()
+      ' a tall far wall and a slanting one, pitched up and down, so strips lean both ways
+      far = m.across(-700, 600)
+      slant = BGE.createWallSegment(BGE.Math.VectorOps.create(900, 0, -200), BGE.Math.VectorOps.create(-900, 0, -800), 0, 400, "stone")
+      widened = 0
+      for each segs in [[far], [slant]]
+        for each pitch in [-0.4, -0.2, 0.2]
+          for each heading in [0.0, 0.3]
+            m.look(heading, pitch)
+            for each lod in [0.0, 300.0]
+              view = new BGE.WallsView(segs, new BGE.WallsBsp(segs))
+              view.lodDepth = lod
+              m.assertTrue(view.update(m.camera, 8))
+              m.assertTrue(view.usedPitchedPath)
+              m.assertTrue(view.pieceCount > 50)
+              for k = 0 to view.pieceCount - 1
+                if view.pieceWide[k]
+                  widened++
+                end if
+              end for
+              ' a pixel of overlap, less float error
+              smallest = m.smallestOverlap(view)
+              m.assertTrue(smallest >= 0.9, `heading ${heading} pitch ${pitch} lod ${lod}: a strip reaches ${smallest} px past the next one's start`)
+            end for
+          end for
+        end for
+      end for
+      ' far strips widened over the leaning far wall (they fell up to 3 px short at the top)
+      m.assertTrue(widened > 100)
+    end function
+
+    @it("records floors up under a pitched strip's climbing foot edge, and ceilings down under its dropping top edge (#869)")
+    function _()
+      ' the eye between a floor and ceiling a wall spans
+      wall = BGE.createWallSegment(BGE.Math.VectorOps.create(1000, 0, -500), BGE.Math.VectorOps.create(-1000, 0, -500), 0, 100, "stone")
+      for each pitch in [-0.35, 0.25]
+        m.look(0, pitch)
+        for each lod in [0.0, 300.0]
+          view = new BGE.WallsView([wall], new BGE.WallsBsp([wall]))
+          view.recordSurfaces = true
+          view.lodDepth = lod
+          m.assertTrue(view.update(m.camera, 8))
+          m.assertTrue(view.floorCount > 20)
+          m.assertTrue(view.ceilingCount > 20)
+          for k = 0 to view.pieceCount - 1
+            if not view.pieceClip[k]
+              a = view.pieceAngle[k] / 57.29578
+              w = view.pieceWidth[k]
+              footY = view.pieceY[k]
+              topY = footY - view.pieceLength[k] * cos(a)
+              ' its foot and top edges' highest and lowest rows across it
+              footHigh = footY
+              topLow = topY
+              if sin(a) > 0
+                footHigh = footY - w * sin(a)
+              else
+                topLow = topY - w * sin(a)
+              end if
+              firstRay = view.pieceRay[k]
+              if view.pieceWide[k]
+                firstRay--
+              end if
+              for f = 0 to view.floorCount - 1
+                if view.floorRay[f] = firstRay and footHigh > 0 and footHigh < 720
+                  m.assertTrue(view.floorTop[f] <= footHigh + 0.01, `pitch ${pitch} lod ${lod} ray ${firstRay}: floor from ${view.floorTop[f]}, foot edge up to ${footHigh}`)
+                end if
+              end for
+              for c = 0 to view.ceilingCount - 1
+                if view.ceilingRay[c] = firstRay and topLow > 0 and topLow < 720
+                  m.assertTrue(view.ceilingBottom[c] >= topLow - 0.01, `pitch ${pitch} lod ${lod} ray ${firstRay}: ceiling to ${view.ceilingBottom[c]}, top edge down to ${topLow}`)
+                end if
+              end for
+            end if
+          end for
+        end for
+      end for
+    end function
+
+    ' Walks segs pitched, recording surfaces, with each segment's floor at 0 and ceiling at 100
+    ' (as a room level's lintels and sills have).
+    private function roomView(segs as BGE.WallSegment[], lod as float) as BGE.WallsView
+      view = new BGE.WallsView(segs, new BGE.WallsBsp(segs))
+      surfaces = view as dynamic
+      for k = 0 to segs.count() - 1
+        surfaces.segSurfaceFloor[k] = 0.0
+        surfaces.segSurfaceCeiling[k] = 100.0
+      end for
+      view.recordSurfaces = true
+      view.lodDepth = lod
+      m.assertTrue(view.update(m.camera, 8))
+      m.assertTrue(view.floorCount > 20)
+      m.assertTrue(view.ceilingCount > 20)
+      return view
+    end function
+
+    ' Each ray's recorded floor top and ceiling bottom row, for the middle half of the rays
+    ' (outer ones pitched down start their window at a side edge, and reach under it either way).
+    private function surfaceRows(view as BGE.WallsView) as roAssociativeArray
+      rows = {floor: {}, ceiling: {}}
+      firstRay = view.rayCount / 4
+      lastRay = view.rayCount * 3 / 4
+      for f = 0 to view.floorCount - 1
+        if view.floorRay[f] >= firstRay and view.floorRay[f] <= lastRay
+          rows.floor[view.floorRay[f].toStr()] = view.floorTop[f]
+        end if
+      end for
+      for c = 0 to view.ceilingCount - 1
+        if view.ceilingRay[c] >= firstRay and view.ceilingRay[c] <= lastRay
+          rows.ceiling[view.ceilingRay[c].toStr()] = view.ceilingBottom[c]
+        end if
+      end for
+      return rows
+    end function
+
+    @it("doesn't reach a floor past a lintel's threshold, or a ceiling down past a sill (#869)")
+    function _()
+      wall = BGE.createWallSegment(BGE.Math.VectorOps.create(1000, 0, -500), BGE.Math.VectorOps.create(-1000, 0, -500), 0, 100, "stone")
+      lintel = BGE.createWallSegment(BGE.Math.VectorOps.create(1000, 0, -500), BGE.Math.VectorOps.create(-1000, 0, -500), 80, 100, "stone")
+      sill = BGE.createWallSegment(BGE.Math.VectorOps.create(1000, 0, -500), BGE.Math.VectorOps.create(-1000, 0, -500), 0, 30, "stone")
+      for each pitch in [-0.35, 0.25]
+        m.look(0, pitch)
+        standing = m.surfaceRows(m.roomView([wall], 0))
+        overLintel = m.surfaceRows(m.roomView([lintel], 0))
+        overSill = m.surfaceRows(m.roomView([sill], 0))
+        compared = 0
+        for each ray in standing.floor
+          row = standing.floor[ray]
+          if row > 0 and overLintel.floor.DoesExist(ray)
+            ' the standing wall's floor reaches up under its foot; the lintel's stops at the threshold
+            m.assertTrue(overLintel.floor[ray] >= row + 0.9, `pitch ${pitch} ray ${ray}: floor from ${overLintel.floor[ray]} under a lintel, ${row} under a wall`)
+            m.assertNear(row, overSill.floor[ray])
+            compared++
+          end if
+        end for
+        for each ray in standing.ceiling
+          row = standing.ceiling[ray]
+          if row < 720 and overSill.ceiling.DoesExist(ray)
+            m.assertTrue(overSill.ceiling[ray] <= row - 0.9, `pitch ${pitch} ray ${ray}: ceiling to ${overSill.ceiling[ray]} over a sill, ${row} over a wall`)
+            m.assertNear(row, overLintel.ceiling[ray])
+            compared++
+          end if
+        end for
+        m.assertTrue(compared > 40)
+      end for
+    end function
+
+    @it("reaches surfaces twice as far only under strips past lodDepth (#869)")
+    function _()
+      near = BGE.createWallSegment(BGE.Math.VectorOps.create(1000, 0, -200), BGE.Math.VectorOps.create(-1000, 0, -200), 0, 100, "stone")
+      m.look(0, -0.2)
+      plain = m.surfaceRows(m.roomView([near], 0))
+      withLod = m.surfaceRows(m.roomView([near], 300))
+      for each ray in plain.floor
+        m.assertNear(plain.floor[ray], withLod.floor[ray])
+      end for
+      for each ray in plain.ceiling
+        m.assertNear(plain.ceiling[ray], withLod.ceiling[ray])
+      end for
+    end function
+
     @it("clears widened strips once the camera rolls")
     function _()
       wall = m.across(-800, 30)

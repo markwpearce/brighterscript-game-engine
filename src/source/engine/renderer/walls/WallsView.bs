@@ -105,6 +105,8 @@ namespace BGE
     rayNearestDepth = [] as float[]
     ' The least of rayNearestDepth this frame: nothing nearer than this can be behind a wall
     nearestWallDepth as float = 1.0e30
+    ' Bumped by every walk, so a reader can tell the rays it tested against haven't changed
+    walkStamp as integer = 0
 
     ' BSP parts (segments, split where walls cross) the last update() found in view, and
     ' walked before every ray closed.
@@ -173,6 +175,12 @@ namespace BGE
     private rayCos = [] as float[]
     private raySin = [] as float[]
     private rayAngle = [] as float[]
+    ' Pitched: how many rows a strip's foot (or top) edge, square to its lean, climbs (drops)
+    ' across the strip, so a floor or ceiling slice it bounds reaches that far under it
+    private rayFloorRise = [] as float[]
+    private rayCeilingRise = [] as float[]
+    ' zeros, for openings (no strip to reach under)
+    private rayNoRise = [] as float[]
     private slopeRowFz as float = -1.0
     private slopeRowUy as float = 1.0
     private slopeRowUz as float = 0.0
@@ -186,6 +194,7 @@ namespace BGE
     private linesFz as float = 0.0
     private linesUy as float = 0.0
     private linesUz as float = 0.0
+    private linesRise as boolean = false
 
     ' @param {BGE.WallSegment[]} segments
     ' @param {BGE.WallsBsp} bsp built from segments
@@ -241,6 +250,7 @@ namespace BGE
     ' Sets up the fan and every ray's window for a walk (update()'s first half), with nothing
     ' walked yet. False (rayCount 0) if the camera looks too close to straight up or down.
     protected function beginWalk(camera as BGE.Camera3d, stripWidth as integer, farDistance as float) as boolean
+      m.walkStamp++
       m.pieceCount = 0
       m.floorCount = 0
       m.floorRunCount = 0
@@ -410,7 +420,7 @@ namespace BGE
       m.walkVpY = 0.0
       if pitched
         m.walkVpY = hh + focal * a11 / a12
-        m.prepareRayLines(rayCount, firstTan, tanStep, hw, hh, focal, m.slopeRowFy, m.slopeRowFz, a11, a12)
+        m.prepareRayLines(rayCount, firstTan, tanStep, hw, hh, focal, m.slopeRowFy, m.slopeRowFz, a11, a12, m.recordSurfaces)
       end if
       ' four screens past the canvas's top and bottom (draws that big still come out), as slopes (rows map to slopes alike on
       ' every ray on these paths)
@@ -584,6 +594,16 @@ namespace BGE
       if drawDistance > 0
         invDraw = 1 / drawDistance
       end if
+      ' 1 / lodDepth, for the stepped rays (whose fwd isn't worked out)
+      invLod = 0.0
+      if lodDepth > 0
+        invLod = 1 / lodDepth
+      end if
+      floorRise = m.rayFloorRise
+      ceilingRise = m.rayCeilingRise
+      noRise = m.rayNoRise
+      wallFloorRise = noRise
+      wallCeilingRise = noRise
       ' past lodDepth, a strip is widened over the next ray instead of drawing another
       wide = lodDepth > 0 and (upright or pitched)
       for each n in order
@@ -610,6 +630,18 @@ namespace BGE
           dyC = ceilS - oy
         end if
         hasWall = top > bottom
+        ' a slice reaches under the wall's foot (top) edge only where that edge is where the floor
+        ' (ceiling) ends: not past a lintel's threshold or down from a sill into the next room
+        wallFloorRise = noRise
+        wallCeilingRise = noRise
+        if hasWall and recordSurfaces
+          if bottom <= floorS
+            wallFloorRise = floorRise
+          end if
+          if top >= ceilS
+            wallCeilingRise = ceilingRise
+          end if
+        end if
         clipped = false
         ' rays whose whole strip the part spans: one where it ends inside the strip draws but
         ' leaves the window as it was, as another wall covers the rest
@@ -962,16 +994,25 @@ namespace BGE
                 eC = dyC * rInv
                 ' the floor in front of a wall standing below the eye is at its foot, the ceiling in
                 ' front of one reaching above the eye at its top; either closes a ray it fills
+                ' a widened strip spans two rays, so its edges climb twice as far
+                riseScale = 1.0
+                if wide and rInv < invLod
+                  riseScale = 2.0
+                end if
                 if dyF < 0 and eF > rLow
                   eTop = eF
+                  ' up under the wall's foot edge where it climbs across the strip (or a nearer
+                  ' one's that bounds the window), down under a nearer top edge where it drops
+                  topRise = wallFloorRise[i]
                   if eTop > rHigh
                     eTop = rHigh
+                    topRise = floorRise[i]
                   end if
                   rowTop = 0.0
                   if eTop > -1.0e29 and eTop < 1.0e29
                     zz = pFz + eTop * pUz
                     if zz < -0.0001
-                      rowTop = hh - focal * (pFy + eTop * pUy) / -zz
+                      rowTop = hh - focal * (pFy + eTop * pUy) / -zz - topRise * riseScale
                       if rowTop < 0
                         rowTop = 0.0
                       else if rowTop > canvasHeight
@@ -983,7 +1024,7 @@ namespace BGE
                   if rLow > -1.0e29 and rLow < 1.0e29
                     zz = pFz + rLow * pUz
                     if zz < -0.0001
-                      rowBottom = hh - focal * (pFy + rLow * pUy) / -zz
+                      rowBottom = hh - focal * (pFy + rLow * pUy) / -zz + ceilingRise[i] * riseScale
                       if rowBottom < 0
                         rowBottom = 0.0
                       else if rowBottom > canvasHeight
@@ -1014,14 +1055,17 @@ namespace BGE
                 end if
                 if dyC > 0 and eC < rHigh and rLow < rHigh
                   eBottom = eC
+                  ' the floor's mirror image: down under a top edge, up under a nearer foot edge
+                  bottomRise = wallCeilingRise[i]
                   if eBottom < rLow
                     eBottom = rLow
+                    bottomRise = ceilingRise[i]
                   end if
                   rowTop = 0.0
                   if rHigh > -1.0e29 and rHigh < 1.0e29
                     zz = pFz + rHigh * pUz
                     if zz < -0.0001
-                      rowTop = hh - focal * (pFy + rHigh * pUy) / -zz
+                      rowTop = hh - focal * (pFy + rHigh * pUy) / -zz - floorRise[i] * riseScale
                       if rowTop < 0
                         rowTop = 0.0
                       else if rowTop > canvasHeight
@@ -1033,7 +1077,7 @@ namespace BGE
                   if eBottom > -1.0e29 and eBottom < 1.0e29
                     zz = pFz + eBottom * pUz
                     if zz < -0.0001
-                      rowBottom = hh - focal * (pFy + eBottom * pUy) / -zz
+                      rowBottom = hh - focal * (pFy + eBottom * pUy) / -zz + bottomRise * riseScale
                       if rowBottom < 0
                         rowBottom = 0.0
                       else if rowBottom > canvasHeight
@@ -1179,13 +1223,18 @@ namespace BGE
                       ' far: the strip just recorded (the ray right) widens over this ray too
                       ' (only when the two match to a pixel, so neither ray shows a gap)
                       pc--
+                      ' it now leans with this ray, so it reaches as far across it as the old
+                      ' strip's far edge did, foot and top (its foot alone left the top short)
                       cN = rayCos[i + 1]
                       sN = raySin[i + 1]
-                      reach = (fy - vpY) * sN - (fx - hw) * cN
-                      if reach < 0
-                        reach = -reach
+                      wOld = pWidth[pc]
+                      lOld = pLength[pc]
+                      width = (pX[pc] + wOld * cN - fx) * cosA - (pY[pc] - wOld * sN - fy) * sinA
+                      reach = width + lOld * (sinA * cN - cosA * sN)
+                      if reach > width
+                        width = reach
                       end if
-                      pWidth[pc] = pWidth[pc] + reach
+                      pWidth[pc] = width
                       pX[pc] = fx
                       pY[pc] = fy
                       pLength[pc] = length
@@ -1968,13 +2017,13 @@ namespace BGE
 
     ' Per ray (0..rayCount, the last for widths): the canvas direction of increasing slope as
     ' DrawTransformedObject's lean (cos, sin, degrees).
-    private sub prepareRayLines(rayCount as integer, firstTan as float, tanStep as float, hw as float, hh as float, focal as float, pFy as float, pFz as float, pUy as float, pUz as float)
+    private sub prepareRayLines(rayCount as integer, firstTan as float, tanStep as float, hw as float, hh as float, focal as float, pFy as float, pFz as float, pUy as float, pUz as float, withRise as boolean)
       ' they follow the pitch and fan alone, so hold while the camera only moves or turns (the
       ' pitch, and so the fan, read back from the camera wobble by float error as it turns: a
       ' 1e-5 slip leans a strip by under a thousandth of a degree)
       dTan = firstTan - m.linesFirstTan
       dStep = tanStep - m.linesTanStep
-      if rayCount = m.linesRayCount and dTan < 1.0e-5 and dTan > -1.0e-5 and dStep < 1.0e-7 and dStep > -1.0e-7 and hh = m.linesHh and focal = m.linesFocal
+      if rayCount = m.linesRayCount and (m.linesRise or not withRise) and dTan < 1.0e-5 and dTan > -1.0e-5 and dStep < 1.0e-7 and dStep > -1.0e-7 and hh = m.linesHh and focal = m.linesFocal
         dFy = pFy - m.linesFy
         dFz = pFz - m.linesFz
         dUy = pUy - m.linesUy
@@ -1992,19 +2041,39 @@ namespace BGE
       m.linesFz = pFz
       m.linesUy = pUy
       m.linesUz = pUz
+      m.linesRise = withRise
       rayCos = m.rayCos
       raySin = m.raySin
       rayAngle = m.rayAngle
+      floorRise = m.rayFloorRise
+      ceilingRise = m.rayCeilingRise
       for i = rayCos.count() to rayCount + 1
         rayCos.push(1.0)
         raySin.push(0.0)
         rayAngle.push(0.0)
+        floorRise.push(0.0)
+        ceilingRise.push(0.0)
+        m.rayNoRise.push(0.0)
       end for
       z0 = pFz
       z1 = pFz + 0.01 * pUz
       y0 = hh - focal * pFy / -z0
       y1 = hh - focal * (pFy + 0.01 * pUy) / -z1
       dy = y1 - y0
+      ' (recorded surfaces only) a strip spans its ray's line to the next's plus a pixel; the
+      ' lines' tangents step evenly, so at the canvas row furthest from the vanishing point the
+      ' gap is across * cos. Its foot edge climbs where it leans left, its top edge drops where
+      ' it leans right; a row more for a widened strip's ends, which sit up to a pixel off the
+      ' ray they swallowed
+      vpY = hh + focal * pUy / pUz
+      farRow = 0.0
+      if vpY < hh
+        farRow = m.frameHeight
+      end if
+      across = (vpY - farRow) * tanStep * (focal / -z1 - focal / -z0) / dy
+      if across < 0
+        across = -across
+      end if
       for i = 0 to rayCount + 1
         t = firstTan + i * tanStep
         dx = focal * t / -z1 - focal * t / -z0
@@ -2017,6 +2086,16 @@ namespace BGE
           rayAngle[i] = Atn(sinA / cosA) * 57.29578
         else
           rayAngle[i] = BGE.Math.Atan2(sinA, cosA) * 57.29578
+        end if
+        if withRise
+          rise = (across * cosA + 1) * sinA
+          if rise > 0
+            floorRise[i] = rise + 1
+            ceilingRise[i] = 1.0
+          else
+            floorRise[i] = 1.0
+            ceilingRise[i] = 1 - rise
+          end if
         end if
       end for
     end sub
