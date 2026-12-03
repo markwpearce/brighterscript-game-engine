@@ -276,6 +276,12 @@ namespace BGE
     private roomDrawnFrame = [] as integer[]
     ' The walls object whose rooms the objects' roomFoundVersion refer to
     private roomLevelId as string = ""
+    ' Bumped when anything room objects' wall tests read changes, but their own position
+    private roomHideEpoch as integer = 0
+    private roomHideWalk as integer = -1
+    private roomHideLevelId as string = ""
+    private roomHideTolerance as float = 0
+    private roomHideProjection as integer = -1
     ' Scratch for the span each sorted object is tested by.
     private wallSpan = {valid: false, firstRay: 0, lastRay: 0, nearestDistance: 0.0} as BGE.WallsSpan
     ' The voxel terrain this renderer draws (one at most), and the one drawn this frame.
@@ -1911,63 +1917,20 @@ namespace BGE
         return
       end if
       partialSpan = invalid
-      ' not for one draw() is about to cull (mayDrawThisFrame() is this frame's answer, not
-      ' the cull latch, so one turning into view behind a wall is still tested)
       walls = m.activeWalls
-      mayBeHidden = false
       if invalid <> walls and sceneObj.distanceFadeAlpha > 0
-        ' Any wall near enough to hide part of it? None on screen nearer than its depth point
-        ' (its centre, so no nearer than its nearest point), less the tolerance, means none
-        ' can: skips the span test for everything in front of the walls.
         view = walls.view
-        point = sceneObj.getDepthPosition()
-        lf = view.levelForward
-        pz = point.z
-        if invalid = pz
-          pz = 0
-        end if
-        mayBeHidden = view.nearestWallDepth < (point.x - view.originX) * lf.x + (pz - view.originZ) * lf.z - view.hideTolerance
-      end if
-      if mayBeHidden and sceneObj.mayDrawThisFrame(m)
-        ' only a type whose points bound what it draws may be skipped whole
-        canSkip = sceneObj.canBeOccluded()
-        if canSkip
-          points = sceneObj.getOcclusionTestPoints(m.camera)
-        else
-          points = sceneObj.getBoundingPointsThisFrame(m.camera)
-        end if
-        span = m.wallSpan
-        if invalid <> points
-          view = m.activeWallsView()
-          if view.findSpan(points, span)
-            limit = span.nearestDistance - view.hideTolerance
-            anyHidden = false
-            allHidden = true
-            ' the view's getNearestDepth()/getDepth(), read inline: this loops over every ray
-            ' each sorted object spans
-            nearestDepths = view.rayNearestDepth
-            closeDepths = view.rayCloseDepth
-            ' hidden where the ray closed nearer; partly where any wall is nearer
-            for i = span.firstRay to span.lastRay
-              if nearestDepths[i] < limit
-                anyHidden = true
-              end if
-              if closeDepths[i] >= limit
-                allHidden = false
-              end if
-              if anyHidden and not allHidden
-                exit for
-              end if
-            end for
-            if allHidden and canSkip and not span.anyAboveWalls
-              sceneObj.hiddenByWallsThisFrame = true
-              sceneObj.markSkippedOccluded(m.camera)
-              m.occludedCountLastFrame++
-              return
-            end if
-            if anyHidden
-              partialSpan = span
-            end if
+        if m.mayBeBehindWalls(sceneObj, view)
+          span = m.wallSpan
+          hidden = m.testHiddenByWalls(sceneObj, view, span, true)
+          if hidden = BGE.VoxelHidden.all
+            sceneObj.hiddenByWallsThisFrame = true
+            sceneObj.markSkippedOccluded(m.camera)
+            m.occludedCountLastFrame++
+            return
+          end if
+          if hidden = BGE.VoxelHidden.partly
+            partialSpan = span
           end if
         end if
       end if
@@ -2014,6 +1977,71 @@ namespace BGE
         end if
       end if
     end sub
+
+    ' Whether any wall on screen is near enough to hide part of the object: none nearer than
+    ' its depth point (its centre, so no nearer than its nearest point), less the tolerance,
+    ' means none can. Skips the span test for everything in front of the walls.
+    private function mayBeBehindWalls(sceneObj as SceneObject, view as BGE.WallsView) as boolean
+      point = sceneObj.getDepthPosition()
+      lf = view.levelForward
+      pz = point.z
+      if invalid = pz
+        pz = 0
+      end if
+      return view.nearestWallDepth < (point.x - view.originX) * lf.x + (pz - view.originZ) * lf.z - view.hideTolerance
+    end function
+
+    ' Whether the walls of a finished walk hide an object: a BGE.VoxelHidden, with `span`
+    ' filled for redrawWallsOver() when partly. Only "all" for an object whose points bound
+    ' what it draws (canBeOccluded()); never "partly" unless `wantsPartly`.
+    private function testHiddenByWalls(sceneObj as SceneObject, view as BGE.WallsView, span as BGE.WallsSpan, wantsPartly as boolean) as integer
+      ' not for one draw() is about to cull (mayDrawThisFrame() is this frame's answer, not
+      ' the cull latch, so one turning into view behind a wall is still tested)
+      if not sceneObj.mayDrawThisFrame(m)
+        return BGE.VoxelHidden.visible
+      end if
+      canSkip = sceneObj.canBeOccluded()
+      if not (canSkip or wantsPartly)
+        return BGE.VoxelHidden.visible
+      end if
+      if canSkip
+        points = sceneObj.getOcclusionTestPoints(m.camera)
+      else
+        points = sceneObj.getBoundingPointsThisFrame(m.camera)
+      end if
+      if invalid = points or not view.findSpan(points, span)
+        return BGE.VoxelHidden.visible
+      end if
+      limit = span.nearestDistance - view.hideTolerance
+      anyHidden = false
+      allHidden = true
+      ' the view's getNearestDepth()/getDepth(), read inline: this loops over every ray
+      ' each object spans
+      nearestDepths = view.rayNearestDepth
+      closeDepths = view.rayCloseDepth
+      ' hidden where the ray closed nearer; partly where any wall is nearer
+      for i = span.firstRay to span.lastRay
+        if closeDepths[i] >= limit
+          allHidden = false
+          if not wantsPartly
+            exit for
+          end if
+        end if
+        if wantsPartly and nearestDepths[i] < limit
+          anyHidden = true
+        end if
+        if anyHidden and not allHidden
+          exit for
+        end if
+      end for
+      if allHidden and canSkip and not span.anyAboveWalls
+        return BGE.VoxelHidden.all
+      end if
+      if anyHidden
+        return BGE.VoxelHidden.partly
+      end if
+      return BGE.VoxelHidden.visible
+    end function
 
     ' Whether the terrain's hills hide a sorted object: a BGE.VoxelHidden, with `hideBox` filled
     ' for SceneObjectVoxelTerrain.redrawOver() when partly. Only "all" for an object whose
@@ -2126,20 +2154,53 @@ namespace BGE
     ' after drawing the room). Not for use outside the walls stage.
     '
     ' @param {integer} room
-    sub drawRoomObjects(room as integer)
+    ' @param {BGE.WallsView} view the level's finished walk, whose walls hide those wholly
+    ' behind them
+    ' @param {boolean} testWalls false to draw them all untested (the camera's own room)
+    sub drawRoomObjects(room as integer, view as BGE.WallsView, testWalls as boolean)
       if room < 0 or room >= m.roomObjects.count()
         return
       end if
-      m.roomDrawnFrame[room] = m.renderCount
+      frame = m.renderCount
+      m.roomDrawnFrame[room] = frame
+      span = m.wallSpan
+      cam = m.camera
+      if view.walkStamp <> m.roomHideWalk or m.roomLevelId <> m.roomHideLevelId or view.hideTolerance <> m.roomHideTolerance or cam.projectionVersion <> m.roomHideProjection or cam.farDistanceChangedThisFrame()
+        m.roomHideEpoch++
+        m.roomHideWalk = view.walkStamp
+        m.roomHideLevelId = m.roomLevelId
+        m.roomHideTolerance = view.hideTolerance
+        m.roomHideProjection = cam.projectionVersion
+      end if
+      epoch = m.roomHideEpoch
       for each sceneObj in m.roomObjects[room]
         if sceneObj.negDistanceFromCamera >= 0
           sceneObj.markSkippedBehindCamera(m.camera)
         else if sceneObj.occludedThisFrame
           sceneObj.markSkippedOccluded(m.camera)
-        else if m.profileStages
-          m.drawAndTime(sceneObj)
         else
-          sceneObj.draw(m)
+          ' only skipped when wholly hidden: nearer rooms draw over the rest
+          hidden = false
+          if testWalls
+            ' last frame's answer while neither the walk nor it (nor the camera) changed
+            if sceneObj.roomHideEpoch = epoch and sceneObj.roomHideFrame = frame - 1 and not sceneObj.depthChangedThisFrame and not sceneObj.testPointsMayChangeInPlace()
+              hidden = sceneObj.roomHidden
+            else if sceneObj.distanceFadeAlpha > 0 and m.mayBeBehindWalls(sceneObj, view)
+              hidden = m.testHiddenByWalls(sceneObj, view, span, false) = BGE.VoxelHidden.all
+            end if
+            sceneObj.roomHidden = hidden
+            sceneObj.roomHideEpoch = epoch
+            sceneObj.roomHideFrame = frame
+          end if
+          if hidden
+            sceneObj.hiddenByWallsThisFrame = true
+            sceneObj.markSkippedOccluded(m.camera)
+            m.occludedCountLastFrame++
+          else if m.profileStages
+            m.drawAndTime(sceneObj)
+          else
+            sceneObj.draw(m)
+          end if
         end if
       end for
     end sub
