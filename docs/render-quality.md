@@ -19,8 +19,16 @@ You don't need to do anything. When your `Game` is created, the engine picks a
 starting level from the Roku model it's running on - the newest Roku Ultra models
 start at Ultra (older Ultras at High or Medium), a Roku Express at Low, the simulator at Medium.
 The level comes from how fast the model's CPU and GPU are, not the UI resolution, so a Roku
-Ultra plugged into a 720p TV still starts at Ultra. A model the engine doesn't know is guessed
-from its model number, falling back to Medium, and starts no higher than Low on a 720p or SD UI.
+Ultra plugged into a 720p TV still starts at Ultra. The engine looks the model up in this order:
+
+1. **Known models**: a table of Roku model numbers and their level.
+2. **Trusted families**: model number prefixes whose models are all one class, e.g. every
+   `48xx` is a Roku Ultra, so a new Ultra starts at Ultra before the table lists it.
+3. **A guess** from the nearest known model number at or below it, falling back to Medium.
+   A streaming player guessed from one with the same first three digits (`3943` from `3942`)
+   is trusted like the table, unless the known models in that group differ in level. Any other
+   guess (`4700` from `4670`, or a Roku TV) starts no higher than Low on a 720p or SD UI.
+
 Texture memory budgets (scratch bitmaps, ground plane bitmaps, the draw distance cap) follow
 the UI resolution instead: an HD UI gets less texture memory.
 
@@ -119,9 +127,12 @@ m.qualityOptions = {fixedDrawDistance: true}
 On top of the level, the whole session draws at a scale picked once from the device: half
 the distance on one that starts at Basic or Low (a Roku Express, say), the full distance
 elsewhere. A pinned `quality=` launch param sets it back to 1. Adaptive quality never changes it, and it applies with fog or `fixedDrawDistance`
-on too, so a fog's edge moves in with it. Fog silhouettes (a `silhouetteReach` over 1) and
-lights (a `fadeDistanceScale` over 1) still reach as far as they would at the full distance,
-so the skyline and far torches stay put. On an Express, this takes a frame in thirdPerson's
+on too, so a fog's edge moves in with it. Fog silhouettes (a `silhouetteReach` of 2 or more, the default) and
+lights (a `fadeDistanceScale` of 2 or more) still reach as far as they would at the full distance,
+so the skyline and far torches stay put. Between 1 and 2 they ramp in smoothly from the shorter
+distance, so nudging either setting just past 1 nudges the reach rather than doubling it: at
+half scale, a reach of 1.5 goes 2.5x the halved draw distance (1.25x the full one).
+A reach of 1 or less stays within the shorter distance. On an Express, this takes a frame in thirdPerson's
 town from ~155 ms to ~130 ms.
 
 Change it with `game.setDrawDistanceScale()`, e.g. from a player's draw distance setting,
