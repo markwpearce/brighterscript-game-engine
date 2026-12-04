@@ -25,12 +25,13 @@ interface DroneArgs extends roAssociativeArray
 end interface
 
 ' A hovering drone. Idle, it bobs on the spot, and only while the player is within two
-' openings of its room (otherwise it doesn't move at all, so the renderer can leave it parked).
-' It turns alert when the player is that near, within alertRange and in sight (a
-' ShipLevel.traceShot() from it to the eye, a few times a second), then closes to 6-8 m,
-' strafes, and fires a slow DroneShot every 1.5-2.5 s while it can see the player. It stays in
-' its own room and the rooms joined to it by an opening it fits through, and never closer to a
-' wall than its radius. Three hits destroy it, with a spark burst.
+' openings of its room and it's on screen (otherwise it doesn't move at all, so the renderer can
+' leave it parked). It turns alert when the player is that near, within alertRange and in sight
+' (a ShipLevel.traceShot() from it to the eye, a few times a second), or when it's shot, then
+' closes to 6-8 m, strafes, and fires a slow DroneShot every 1.5-2.5 s while it can see the
+' player; it goes idle once it has lost sight of a player no longer that near. It stays in its
+' own room and the rooms joined to it by an opening it fits through, and never closer to a wall
+' than its radius. Three hits destroy it, with a spark burst.
 class Drone extends ShotTarget
 
   ' metres; scaled in onCreate
@@ -56,6 +57,12 @@ class Drone extends ShotTarget
   ' the height it hovers about (bob is added on top)
   private baseY = 0.0
   private bobPhase = 0.0
+  ' idle: whether the bob's reach has been checked since it was last alert, and its scale (0 where
+  ' a full bob wouldn't fit)
+  private bobChecked = false
+  private bobScale = 1.0
+  ' alert and out of sight: seconds since it last moved
+  private unseenSeconds = 0.0
   private seesPlayer = false
   private sightSeconds = 0.0
   private fireSeconds = 0.0
@@ -100,7 +107,9 @@ class Drone extends ShotTarget
     m.sightSeconds = Rnd(0) * 0.3
     m.fireSeconds = 2 + Rnd(0)
     m.rotation.y = Rnd(0) * 2 * BGE.Math.PI
-    m.body = new BGE.DrawableModel(m, setup.model, {isShaded: true})
+    ' unlit: shaded, each drawn moving model cost ~0.8 ms more a frame on a Roku Ultra, and it read
+    ' dark in the dim rooms
+    m.body = new BGE.DrawableModel(m, setup.model, {isShaded: false})
     m.body.scale = BGE.Math.createScaleVector(u)
     m.addDrawable("body", m.body)
   end sub
@@ -110,6 +119,7 @@ class Drone extends ShotTarget
     m.body.flash(&hFFFFFF, 0.1)
     ' shot at, it knows where the player is
     m.alert = true
+    m.bobChecked = false
     if m.hitPoints <= 0
       m.canBeShot = false
       u = m.unit
@@ -137,43 +147,44 @@ class Drone extends ShotTarget
 
   override sub onUpdate(dt as float)
     who = m.player
-    ' cheap early out: the player isn't near enough to matter (or is dead)
-    if who.room < 0 or who.health <= 0 or not m.wakeRooms[who.room]
+    ' cheap early out: the player isn't near enough to matter (or is dead); shot from further
+    ' off, it stays alert until it loses sight of them
+    if who.room < 0 or who.health <= 0
       m.alert = false
       return
     end if
+    if not m.wakeRooms[who.room] and not m.alert
+      return
+    end if
+    if not m.isOnScreen()
+      if not m.alert
+        ' idle and out of sight: hold still (the renderer can park it), but keep watching
+        m.watch(dt)
+        return
+      end if
+      ' alert and out of sight: move in fewer, longer steps (under its radius at its speed)
+      m.unseenSeconds += dt
+      if m.unseenSeconds < 0.1
+        return
+      end if
+      dt = m.unseenSeconds
+    end if
+    m.unseenSeconds = 0
     m.bobPhase += dt * 2.2
     if m.bobPhase > 2 * BGE.Math.PI
       m.bobPhase -= 2 * BGE.Math.PI
     end if
     bob = sin(m.bobPhase) * m.bobHeight
 
+    if not m.watch(dt)
+      m.idleBob(bob)
+      return
+    end if
+
     dx = who.position.x - m.position.x
     dz = who.position.z - m.position.z
     eyeY = who.feetY + who.eyeHeight
-    dy = eyeY - m.position.y
     flat = sqr(dx * dx + dz * dz)
-
-    m.sightSeconds -= dt
-    if m.sightSeconds <= 0
-      m.sightSeconds = 0.3
-      m.seesPlayer = false
-      if flat <= m.alertRange or m.alert
-        dist = sqr(flat * flat + dy * dy)
-        if dist > 0
-          m.seesPlayer = m.ship.traceShot(m.room, m.position.x, m.position.y, m.position.z, dx / dist, dy / dist, dz / dist, dist) >= dist - 1
-        end if
-      end if
-      if m.seesPlayer and flat <= m.alertRange
-        m.alert = true
-      end if
-    end if
-
-    if not m.alert
-      ' idle: bob on the spot
-      m.tryMove(m.position.x, m.baseY + bob, m.position.z)
-      return
-    end if
 
     ' face the player: built facing +z, rotation.y r faces (-sin r, 0, cos r)
     ux = 0.0
@@ -230,20 +241,34 @@ class Drone extends ShotTarget
   ' wall at its height by its radius. Steps are at most the radius, and a wall it can't fit past
   ' is in the room it's in, so it can't cross a wall.
   private function tryMove(x as float, y as float, z as float) as boolean
+    found = m.fits(x, y, z)
+    if found < 0
+      return false
+    end if
+    m.position.x = x
+    m.position.y = y
+    m.position.z = z
+    m.room = found
+    return true
+  end function
+
+  ' The room (x, y, z) is in if the drone may fly there and fits there (clear of the floor,
+  ' ceiling and every wall at its height by its radius), else -1.
+  private function fits(x as float, y as float, z as float) as integer
     level = m.level
     r = m.bodyRadius
     found = level.findRoom(x, y, z, m.room)
     if found < 0
-      return false
+      return -1
     end if
     if not m.moveRooms[found]
-      return false
+      return -1
     end if
     if y - r < level.roomFloor[found]
-      return false
+      return -1
     end if
     if y + r > level.roomCeiling[found] and not level.roomSky[found]
-      return false
+      return -1
     end if
     first = level.roomFirstSegment[found]
     for s = first to first + level.roomSegmentCount[found] - 1
@@ -268,17 +293,61 @@ class Drone extends ShotTarget
           ex = px - qx * t
           ez = pz - qz * t
           if ex * ex + ez * ez < r * r
-            return false
+            return -1
           end if
         end if
       end if
     end for
-    m.position.x = x
-    m.position.y = y
-    m.position.z = z
-    m.room = found
-    return true
+    return found
   end function
+
+  ' Looks for the player a few times a second (a traceShot() from it to the eye): within
+  ' alertRange, in sight and near enough to wake it, it turns alert; alert, it stays so until it
+  ' has lost sight of a player who is no longer that near.
+  '
+  ' @return {boolean} whether it's alert
+  private function watch(dt as float) as boolean
+    m.sightSeconds -= dt
+    if m.sightSeconds > 0
+      return m.alert
+    end if
+    m.sightSeconds = 0.3
+    who = m.player
+    dx = who.position.x - m.position.x
+    dz = who.position.z - m.position.z
+    dy = who.feetY + who.eyeHeight - m.position.y
+    flat = sqr(dx * dx + dz * dz)
+    m.seesPlayer = false
+    if flat <= m.alertRange or m.alert
+      dist = sqr(flat * flat + dy * dy)
+      if dist > 0
+        m.seesPlayer = m.ship.traceShot(m.room, m.position.x, m.position.y, m.position.z, dx / dist, dy / dist, dz / dist, dist) >= dist - 1
+      end if
+    end if
+    near = m.wakeRooms[who.room]
+    if m.seesPlayer and near and flat <= m.alertRange
+      m.alert = true
+      m.bobChecked = false
+    else if m.alert and not m.seesPlayer and not near
+      m.alert = false
+    end if
+    return m.alert
+  end function
+
+  ' Idle: bobs on the spot by `bob`. Only its height changes, so the walls aren't checked each
+  ' frame: once, after being alert, it checks the whole bob fits, else it holds still.
+  private sub idleBob(bob as float)
+    if not m.bobChecked
+      m.bobChecked = true
+      m.baseY = m.position.y - bob
+      m.bobScale = 1.0
+      if m.fits(m.position.x, m.baseY + m.bobHeight, m.position.z) < 0 or m.fits(m.position.x, m.baseY - m.bobHeight, m.position.z) < 0
+        m.baseY = m.position.y
+        m.bobScale = 0
+      end if
+    end if
+    m.position.y = m.baseY + bob * m.bobScale
+  end sub
 
   ' Launches a free pooled shot at (tx, ty, tz); none free, it holds its fire.
   private sub fire(tx as float, ty as float, tz as float)

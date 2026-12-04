@@ -29,12 +29,12 @@ wall, floor or ceiling (`ShipLevel.traceShot()`, a walk through the rooms the ra
 (`src/source/Hud.bs`, drawn on the UI canvas inside the title-safe area) shows a crosshair (red
 for a moment on a hit), the drones left, health and ammo.
 
-Drones (`src/source/Entities/Drone.bs`, one shared 14-triangle mesh from `DroneModel.bs`) hover
-at the spawns in `ship.json`. While the player is in another part of the ship they don't move at
-all. Once the player is within two openings of a drone's room, it bobs; within 15 m and in sight
-it turns alert, closes to 6-8 m, strafes, and fires a slow glowing bolt (`DroneShot.bs`, 6 m/s,
-10 damage) every 1.5-2.5 s. A drone keeps to its room and the rooms joined to it, clear of the
-walls. Three hits bring one down in a burst of sparks. Down every drone to win; health 0 is death;
+Drones (`src/source/Entities/Drone.bs`, one shared 14-triangle mesh from `DroneModel.bs`, unlit:
+lighting them cost more than it gave) hover at the spawns in `ship.json`. While the player is in
+another part of the ship they don't move at all. Once the player is within two openings of a
+drone's room, it bobs while on screen; within 15 m and in sight, or once shot, it turns alert,
+closes to 6-8 m, strafes, and fires a slow glowing bolt (`DroneShot.bs`, 6 m/s, 10 damage) every
+1.5-2.5 s. A drone keeps to its room and the rooms joined to it, clear of the walls. Three hits bring one down in a burst of sparks. Down every drone to win; health 0 is death;
 either way OK restarts. On the tour (`tour=1`) the player takes no damage.
 
 The ship's point lights set each area's mood: a dim cargo bay, cool halls, a warm engine room
