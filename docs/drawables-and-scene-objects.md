@@ -1581,6 +1581,39 @@ sloped floors, doors and lifts (moving floors), and fog silhouettes.
 building with a staircase and a courtyard, toured with eye height from `findRoom()`, with figures
 and crates in its rooms and one pacing out through the doorway.
 
+## View layer (`Game.getViewLayer()`)
+
+A held gun, a hand or a cockpit belongs to the camera, not the world. Put it in the view layer and
+it's drawn after the world, onto the game canvas, under the UI: walls, rooms and other objects never
+hide it or sort against it, and there's no fog or draw-distance fade.
+
+```brighterscript
+gun = new BGE.DrawableModel(invalid, m.game.get3dModel("gun"))
+' camera space: +x right, +y up, -z ahead of the eye
+gun.offset = BGE.Math.VectorOps.create(20, -20, -60)
+m.game.getViewLayer().add(gun)
+' and later
+m.game.getViewLayer().remove(gun)
+```
+
+The layer is its own `Renderer` (`viewLayer.renderer`) with a `Camera3d` fixed at the origin
+looking down -z. Each frame it takes the game camera's field of view (`syncFrom()`), never its
+position, so the gun stays put on screen however the player moves or turns; it doesn't take
+`zoom`, so a scope doesn't magnify the gun. Bob or sway it by moving its `offset` or `rotation`.
+Shaded drawables are lit by the game's lights moved into camera space (`lightsFollowWorld`, on by
+default); turn that off to light the layer with `viewLayer.renderer.addLight()` instead.
+
+Give a view-layer drawable no owner, and don't also add it to an entity, which would draw it in the
+world too (an owner's transform applies on top of `offset`, and a destroyed owner's drawables
+leave the layer). A scene change empties the layer (`viewLayer.clear()`), so add the held items
+again in the new scene's `onCreate()` (or, from a persistent entity, in its `onChangeScene()`). The layer is made on the first `getViewLayer()` call, and
+draws nothing while empty, so a game without one pays nothing.
+
+A still, unshaded model in the layer repeats its last blit through the renderer's draw replay
+however the camera moves. A shaded one relights, so draws in full, on every frame the camera moves
+or turns, since the world's lights move in camera space; set `isShaded = false` on a held model that
+doesn't need the world's lighting. Lights are followed only while something in the layer is shaded.
+
 ## Freestanding walls (`DrawableWall`)
 
 `DrawableWall` is an upright textured quad between two floor points, from `bottom` to `top`,

@@ -1,0 +1,233 @@
+import "../../math/Matrix44.bs"
+import "../../math/vector.bs"
+import "../drawables/Drawable.bs"
+import "../Game.bs"
+import "cameras/Camera3d.bs"
+import "lighting/Light.bs"
+import "Renderer.bs"
+import "sceneObjects/SceneObject.bs"
+
+namespace BGE
+
+  ' A drawable in a ViewLayer, and the id of its scene object there.
+  interface ViewLayerEntry extends roAssociativeArray
+    drawable as BGE.Drawable
+    sceneObjectId as string
+  end interface
+
+  ' A screen-space layer for view models: a held gun, a hand, a cockpit. Its drawables are placed
+  ' in the game camera's own space and drawn after the world, onto the game canvas, so the world
+  ' never hides or sorts against them (no walls, rooms, fog, culling by draw distance or fade).
+  ' Get it with `Game.getViewLayer()`; a game that never asks for one pays nothing for it.
+  '
+  ' Camera space has +x right, +y up and -z ahead, the layer's camera sitting at the origin. Each
+  ' frame the layer takes the game camera's field of view (`syncFrom()`, when the game camera is a
+  ' `Camera3d`) but never its position, so a held model stays put on screen however the camera
+  ' moves. Shaded drawables are lit by the world's lights, moved into camera space
+  ' (`lightsFollowWorld`).
+  '
+  ' @example
+  ' gun = new BGE.DrawableModel(invalid, game.get3dModel("gun"))
+  ' gun.offset = BGE.Math.VectorOps.create(20, -20, -60) ' right, down and ahead of the eye
+  ' game.getViewLayer().add(gun)
+  class ViewLayer
+
+    ' The layer's own renderer, drawing to the game canvas with a `Camera3d` at the origin
+    ' looking down -z. Add your own lights to it when `lightsFollowWorld` is false.
+    renderer as BGE.Renderer
+
+    ' Light the layer's shaded drawables with the game canvas's lights, moved into camera space
+    ' each frame. False leaves `renderer`'s lights to you.
+    lightsFollowWorld as boolean = true
+
+    private game as BGE.Game
+    private entries as BGE.ViewLayerEntry[] = []
+    ' the world's lights in camera space, reused frame to frame
+    private followedLights as BGE.Light[] = []
+    private followingLights as boolean = false
+    private qualityVersion as integer = -1
+
+    ' @param {BGE.Game} game - the game whose canvas the layer draws to
+    sub new(game as BGE.Game)
+      m.game = game
+      camera = new BGE.Camera3d()
+      camera.position = BGE.Math.VectorOps.create(0, 0, 0)
+      camera.orientation = BGE.Math.VectorOps.create(0, 0, -1)
+      camera.drawDistanceFadeFraction = 0
+      camera.drawDistanceTransitionSeconds = 0
+      m.renderer = new BGE.Renderer(game.canvas.bitmap, game, camera)
+      m.renderer.name = "ViewLayerRenderer"
+      ' quality levels don't shorten the layer's reach
+      m.renderer.fixedDrawDistance = true
+    end sub
+
+    ' Draws a drawable in the layer, positioned in camera space: +x right, +y up, -z ahead. Give
+    ' it no owner (or an entity whose transform you mean to apply too), and don't also add it to
+    ' an entity, which would draw it in the world as well. A drawable whose owner is destroyed
+    ' leaves the layer.
+    '
+    ' @param {BGE.Drawable} drawable
+    sub add(drawable as BGE.Drawable)
+      ' already here: a second entry would draw it twice, and render()'s backward walk can't
+      ' survive remove() deleting two entries for one destroyed owner
+      for each existing in drawable.getSceneObjects()
+        if m.renderer.getSceneObjectIndexById(existing.id) >= 0
+          return
+        end if
+      end for
+      sceneObj = drawable.addToRenderer(m.renderer)
+      if invalid = sceneObj
+        return
+      end if
+      m.entries.push({drawable: drawable, sceneObjectId: sceneObj.id})
+    end sub
+
+    ' Stops drawing a drawable added with add().
+    '
+    ' @param {BGE.Drawable} drawable
+    sub remove(drawable as BGE.Drawable)
+      ids = {}
+      for each sceneObj in drawable.getSceneObjects()
+        ids[sceneObj.id] = true
+      end for
+      drawable.removeFromRenderer(m.renderer)
+      for i = m.entries.count() - 1 to 0 step -1
+        entry = m.entries[i]
+        if ids.DoesExist(entry.sceneObjectId)
+          m.entries.delete(i)
+        end if
+      end for
+    end sub
+
+    ' Stops drawing everything in the layer. The game calls this when the scene changes.
+    sub clear()
+      for each entry in m.entries
+        entry.drawable.removeFromRenderer(m.renderer)
+      end for
+      m.entries = []
+    end sub
+
+    ' Passes a resume on to the layer's drawables, so their animations skip the paused time. The
+    ' game calls this when it resumes.
+    '
+    ' @param {integer} pausedTimeMs - how long the game was paused
+    sub onResume(pausedTimeMs as integer)
+      for each entry in m.entries
+        entry.drawable.onResume(pausedTimeMs)
+      end for
+    end sub
+
+    ' Takes a camera's field of view, so held models match the world's perspective. Not its
+    ' position, orientation, roll or zoom: a scope's zoom doesn't magnify the gun holding it. The
+    ' game calls this each frame with its camera when that is a `Camera3d`.
+    '
+    ' @param {BGE.Camera3d} camera
+    sub syncFrom(camera as BGE.Camera3d)
+      (m.renderer.camera as BGE.Camera3d).fieldOfViewDegrees = camera.fieldOfViewDegrees
+    end sub
+
+    ' Draws the layer onto the game canvas. `Game` calls this each frame after the world is
+    ' drawn; does nothing while the layer is empty.
+    sub render()
+      if m.entries.count() = 0
+        return
+      end if
+      gameRenderer = m.game.canvas.renderer
+      if gameRenderer.qualityVersion <> m.qualityVersion
+        m.qualityVersion = gameRenderer.qualityVersion
+        m.renderer.setQualitySettings(gameRenderer.qualitySettings)
+      end if
+      shadedCount = 0
+      ' paused: hold animations (an ownerless sprite can't see the pause itself)
+      paused = m.game.isPaused()
+      for i = m.entries.count() - 1 to 0 step -1
+        entry = m.entries[i]
+        drawable = entry.drawable
+        owner = drawable.owner
+        if invalid <> owner and invalid = owner.id
+          ' its entity was destroyed
+          m.remove(drawable)
+        else
+          if not paused
+            drawable.update()
+          end if
+          if drawable.isShaded
+            shadedCount++
+          end if
+        end if
+      end for
+
+      gameCamera = gameRenderer.camera
+      isCamera3d = gameCamera.name = "Camera3d"
+      if isCamera3d
+        m.syncFrom(gameCamera as BGE.Camera3d)
+      end if
+      ' only when something is shaded: moved lights bump lightingVersion, which stops draw replay
+      if m.lightsFollowWorld and isCamera3d
+        if shadedCount > 0
+          m.followLights(gameRenderer.lights, gameCamera as BGE.Camera3d)
+        end if
+      else if m.followingLights
+        m.stopFollowingLights()
+      end if
+      m.renderer.setupCameraForFrame()
+      m.renderer.render()
+    end sub
+
+    ' Drops the followed copies but keeps lights added with renderer.addLight() since, which
+    ' landed in the same array (renderer.lights is followedLights while following).
+    private sub stopFollowingLights()
+      m.followingLights = false
+      kept = []
+      for each light in m.renderer.lights
+        if Left(light.id, 10) <> "viewLayer_"
+          kept.push(light)
+        end if
+      end for
+      m.renderer.lights = kept
+      m.followedLights = []
+    end sub
+
+    ' Mirrors the world's lights into the layer's renderer, in the camera's space.
+    private sub followLights(worldLights as BGE.Light[], camera as BGE.Camera3d)
+      if invalid = camera.worldToCamera
+        camera.computeWorldToCameraMatrix()
+      end if
+      worldToCamera = camera.worldToCamera
+      followed = m.followedLights
+      count = worldLights.count()
+      for i = 0 to count - 1
+        light = worldLights[i]
+        if i >= followed.count() or followed[i].type <> light.type
+          if light.type = BGE.LightType.directional
+            followed[i] = new BGE.DirectionalLight(BGE.Math.VectorOps.create(0, -1, 0))
+          else if light.type = BGE.LightType.point
+            followed[i] = new BGE.PointLight(BGE.Math.VectorOps.create())
+          else
+            followed[i] = new BGE.AmbientLight()
+          end if
+          followed[i].id = "viewLayer_" + light.id
+        end if
+        copy = followed[i]
+        copy.color = light.color
+        copy.intensity = light.intensity
+        copy.enabled = light.enabled
+        if light.type = BGE.LightType.directional
+          (copy as BGE.DirectionalLight).direction = BGE.Math.Matrix44.multDirMatrix((light as BGE.DirectionalLight).direction, worldToCamera)
+        else if light.type = BGE.LightType.point
+          pointLight = light as BGE.PointLight
+          pointCopy = copy as BGE.PointLight
+          pointCopy.position = BGE.Math.Matrix44.multVecMatrix(pointLight.position, worldToCamera)
+          pointCopy.range = pointLight.range
+        end if
+      end for
+      while followed.count() > count
+        followed.pop()
+      end while
+      m.renderer.lights = followed
+      m.followingLights = true
+    end sub
+
+  end class
+
+end namespace
