@@ -118,10 +118,10 @@ Pass options as the second argument (`walkSpeed`, `strafeSpeed`, `turnSpeed`, `p
 | Action | Remote | Controller |
 | --- | --- | --- |
 | move / look | d-pad (see below) | left stick walks and strafes, right stick turns and pitches |
-| `fire` | OK, R2 | R2 |
+| `fire` | OK, R2 | R2 (A also fires: it sends `"ok"`) |
 | `alt` | L2 | L2 |
 | `reload` | X, Replay | X |
-| `menu` | Options | Back |
+| `menu` | Options | Start / Menu (sends `"back"`) |
 
 Remote Back is left to your game (`input.isRemoteBack()`).
 
