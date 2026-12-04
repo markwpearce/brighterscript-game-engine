@@ -1469,6 +1469,37 @@ level = new BGE.DrawableRoomLevel(invalid, rooms, {stone: stoneRegion, tiles: ti
 level.addToRenderer(renderer)
 ```
 
+**Rooms from JSON.** `BGE.roomsFromData()` builds the rooms from parsed data, so a level can
+live in a file. Positions, heights and tile sizes are metres, multiplied by `unitsPerMetre`
+(default 1); `defaults` fills what a room leaves out; `edges` entries name their edge by `index`.
+Other top-level keys are ignored, so the file can hold the game's own data (spawns, lights).
+
+```json
+{
+  "unitsPerMetre": 32,
+  "defaults": {"wallTexture": "panels", "floorTexture": "tiles", "ceilingTexture": "lights", "wallTileWidth": 2, "wallTileHeight": 2.5, "floorTileSize": 2, "ceilingTileSize": 2},
+  "rooms": [
+    {"name": "hall1", "outline": [[0, 0], [6, 0], [6, -4], [0, -4]], "floor": 0, "ceiling": 3, "sky": false,
+     "edges": [{"index": 1, "solid": true}, {"index": 2, "openingBottom": 1, "openingTop": 2.2}]}
+  ]
+}
+```
+
+```brighterscript
+data = ParseJson(ReadAsciiFile("pkg:/levels/ship.json"))
+errors = [] as string[]
+rooms = BGE.roomsFromData(data, errors, textures)
+if errors.count() > 0
+  print errors ' each names the room: bad outline, ceiling below floor, unknown texture...
+else
+  level = new BGE.DrawableRoomLevel(invalid, rooms, textures, {isShaded: true})
+end if
+```
+
+`outline` points are `[x, z]` or `{x, z}`; a repeated closing point is dropped. Bad data gives
+`[]` and a message per problem, including when `ParseJson` failed and `data` is `invalid`. The third argument (the textures, or an array of names) is
+optional and checks texture names.
+
 **Joining.** Where edges of two rooms lie on the same line, running opposite ways, and their
 height ranges overlap, that span is an opening into the other room. The rest of the edge is
 wall: a step below the opening and a lintel above it. Everything else is solid wall, floor to
@@ -1549,6 +1580,39 @@ sloped floors, doors and lifts (moving floors), and fog silhouettes.
 `examples/rendererTest` has a `Room Level` demo (`--param demo=room-level`): a two-storey
 building with a staircase and a courtyard, toured with eye height from `findRoom()`, with figures
 and crates in its rooms and one pacing out through the doorway.
+
+## View layer (`Game.getViewLayer()`)
+
+A held gun, a hand or a cockpit belongs to the camera, not the world. Put it in the view layer and
+it's drawn after the world, onto the game canvas, under the UI: walls, rooms and other objects never
+hide it or sort against it, and there's no fog or draw-distance fade.
+
+```brighterscript
+gun = new BGE.DrawableModel(invalid, m.game.get3dModel("gun"))
+' camera space: +x right, +y up, -z ahead of the eye
+gun.offset = BGE.Math.VectorOps.create(20, -20, -60)
+m.game.getViewLayer().add(gun)
+' and later
+m.game.getViewLayer().remove(gun)
+```
+
+The layer is its own `Renderer` (`viewLayer.renderer`) with a `Camera3d` fixed at the origin
+looking down -z. Each frame it takes the game camera's field of view (`syncFrom()`), never its
+position, so the gun stays put on screen however the player moves or turns; it doesn't take
+`zoom`, so a scope doesn't magnify the gun. Bob or sway it by moving its `offset` or `rotation`.
+Shaded drawables are lit by the game's lights moved into camera space (`lightsFollowWorld`, on by
+default); turn that off to light the layer with `viewLayer.renderer.addLight()` instead.
+
+Give a view-layer drawable no owner, and don't also add it to an entity, which would draw it in the
+world too (an owner's transform applies on top of `offset`, and a destroyed owner's drawables
+leave the layer). A scene change empties the layer (`viewLayer.clear()`), so add the held items
+again in the new scene's `onCreate()`. The layer is made on the first `getViewLayer()` call, and
+draws nothing while empty, so a game without one pays nothing.
+
+A still, unshaded model in the layer repeats its last blit through the renderer's draw replay
+however the camera moves. A shaded one relights, so draws in full, on every frame the camera moves
+or turns, since the world's lights move in camera space; set `isShaded = false` on a held model that
+doesn't need the world's lighting. Lights are followed only while something in the layer is shaded.
 
 ## Freestanding walls (`DrawableWall`)
 
