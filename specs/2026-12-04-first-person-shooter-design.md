@@ -112,10 +112,13 @@ a standard any 3D BGE game can reuse.
 
 - **Assets** are in Mark's `~/Downloads/bge shooter/` (textures and the gun OBJs + PNGs);
   they're copied into the example, trimmed and downscaled.
-- **Gun view-model**: a 3D OBJ would be hidden ray by ray near walls as a `NO_ROOM` object.
-  Draw it after the world without wall hiding: an engine option for camera-attached overlay
-  models if it's cheap; otherwise render the model once at load into a sprite and draw that
-  as a HUD layer (recoil by offset).
+- **Gun view-model: screen-space rendering is engine work (Mark).** A 3D OBJ would be hidden
+  ray by ray near walls as a `NO_ROOM` object. The engine gets a screen-space layer: models
+  and images placed relative to the camera (a gun, a held item, a player-model hand) drawn
+  after the world, with no room, wall hiding, culling or depth sort against the world, but
+  still lit/shaded if asked. Its own issue/PR ahead of the example. Whether it renders the
+  model live each frame or caches it to a bitmap when its pose is unchanged is the builder's
+  call, measured on the Ultra.
 - **PRs**: one per issue (standing rule). Engine work lands as its own issues/PRs ahead of the
   example: #897; the two-stick controls + browser-page trigger aliases; the JSON room loader;
   anything else found. The example PR closes #477 on top.
