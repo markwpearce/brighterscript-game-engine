@@ -64,6 +64,8 @@ namespace BGE
     private columnsByKey as roAssociativeArray
     ' "name x tileCount" to each mip level's columns, level 0 first, built on first use.
     private mipsByKey as roAssociativeArray
+    ' Texture name to its stack of copies (see getStack()), shared by the row ranges cut from it.
+    private stacksByKey as roAssociativeArray
 
     ' @param {BGE.GameEntity} owner
     ' @param {BGE.WallSegment[]} segments
@@ -78,6 +80,7 @@ namespace BGE
       m.textures = textures
       m.columnsByKey = {}
       m.mipsByKey = {}
+      m.stacksByKey = {}
     end sub
 
     ' Replaces the walls and builds their BSP now. That takes a while for thousands of walls,
@@ -108,6 +111,7 @@ namespace BGE
       m.textures = textures
       m.columnsByKey = {}
       m.mipsByKey = {}
+      m.stacksByKey = {}
       m.invalidateGeometry()
     end sub
 
@@ -154,6 +158,196 @@ namespace BGE
       end if
       return levels
     end function
+
+    ' A segment's columns at each mip level (see getMipColumns()): its texel row range when
+    ' its texture repeats up the wall, else its stretched copies. Invalid if there's no such
+    ' texture.
+    '
+    ' @param {BGE.WallSegment} segment
+    ' @return {dynamic} roRegion[][] or invalid
+    function getSegmentMipColumns(segment as BGE.WallSegment) as dynamic
+      tileTo = segment.tileTo
+      if invalid <> tileTo and tileTo > 0
+        return m.getMipColumnRange(segment.texture, segment.tileFrom, segment.tileTo)
+      end if
+      return m.getMipColumns(segment.texture, segment.tileCount)
+    end function
+
+    ' A texture's 1px-wide column regions over a range of texel rows of copies stacked up from
+    ' the foot: from `tileFrom` copies up to `tileTo` (e.g. 0.5 to 2 is the top half of one copy
+    ' then a whole one), pre-translated so the range's foot is at the draw point. Every range of
+    ' a texture is cut from one stacked copy of it, tall enough for its walls' ranges, and
+    ' cached by its whole texel rows. A range needing a stack taller than `maxColumnHeight`
+    ' stretches whole copies instead (see getColumns()). Invalid if there's no such texture.
+    '
+    ' @param {string} name texture name
+    ' @param {float} tileFrom copies up at the foot
+    ' @param {float} tileTo copies up at the top
+    ' @return {dynamic} roRegion[] or invalid
+    function getColumnRange(name as string, tileFrom as float, tileTo as float) as dynamic
+      levels = m.getRangeLevels(name, tileFrom, tileTo, false)
+      if invalid = levels
+        return invalid
+      end if
+      return levels[0]
+    end function
+
+    ' getColumnRange() at each mip level (see getMipColumns()); all of a texture's ranges at one
+    ' level share a bitmap. Invalid if there's no such texture.
+    '
+    ' @param {string} name texture name
+    ' @param {float} tileFrom copies up at the foot
+    ' @param {float} tileTo copies up at the top
+    ' @return {dynamic} roRegion[][] or invalid
+    function getMipColumnRange(name as string, tileFrom as float, tileTo as float) as dynamic
+      if not m.mipmapped
+        columns = m.getColumnRange(name, tileFrom, tileTo)
+        if invalid = columns
+          return invalid
+        end if
+        return [columns]
+      end if
+      return m.getRangeLevels(name, tileFrom, tileTo, true)
+    end function
+
+    ' The range's columns at level 0 only, or at every mip level, cached by its rows.
+    private function getRangeLevels(name as string, tileFrom as float, tileTo as float, mips as boolean) as dynamic
+      region = m.textures[name]
+      if invalid = region
+        return invalid
+      end if
+      tileHeight = (region as roRegion).GetHeight()
+      low = cint(tileFrom * tileHeight)
+      high = cint(tileTo * tileHeight)
+      if high <= low
+        high = low + 1
+      end if
+      copies = m.copiesFor(high, tileHeight)
+      if copies > 1 and copies * tileHeight > m.maxColumnHeight
+        return m.stretchedLevels(name, tileFrom, tileTo, mips)
+      end if
+      key = name + "@" + low.toStr() + "-" + high.toStr()
+      cache = m.columnsByKey
+      if mips
+        cache = m.mipsByKey
+      end if
+      levels = cache[key]
+      if invalid = levels
+        levels = [] as dynamic[]
+        stack = m.getStack(name, region, copies, mips)
+        if invalid = stack
+          ' no bitmap for the stack (texture memory full): stretch whole copies rather than
+          ' leave the wall undrawn
+          return m.stretchedLevels(name, tileFrom, tileTo, mips)
+        end if
+        stackLevels = stack.levels
+        last = 0
+        if mips
+          last = stackLevels.count() - 1
+        end if
+        ' rows count up from the stack's foot
+        top = stack.copies * tileHeight - high
+        height = high - low
+        for level = 0 to last
+          columns = [] as roRegion[]
+          for each full in stackLevels[level]
+            column = CreateObject("roRegion", full.GetBitmap(), full.GetX(), full.GetY() + top, 1, height)
+            column.SetPreTranslation(0, -height)
+            columns.push(column)
+          end for
+          levels.push(columns)
+        end for
+        cache[key] = levels
+      end if
+      if levels.count() = 0
+        return invalid
+      end if
+      return levels
+    end function
+
+    private function copiesFor(high as integer, tileHeight as integer) as integer
+      return (high + tileHeight - 1) \ tileHeight
+    end function
+
+    ' Whole copies stretched over the range's height, at level 0 only or every mip level.
+    private function stretchedLevels(name as string, tileFrom as float, tileTo as float, mips as boolean) as dynamic
+      count = cint(tileTo - tileFrom)
+      if count < 1
+        count = 1
+      end if
+      if mips
+        return m.getMipColumns(name, count)
+      end if
+      columns = m.getColumns(name, count)
+      if invalid = columns
+        return invalid
+      end if
+      return [columns]
+    end function
+
+    ' A texture's stack, {copies, mips, levels}: its full-height columns at each mip level
+    ' (level 0 only unless built with mips). Built once, tall enough for every repeated segment
+    ' of the texture, so their ranges share its bitmaps; rebuilt if a range needs more.
+    private function getStack(name as string, texture as roRegion, copies as integer, mips as boolean) as dynamic
+      stack = m.stacksByKey[name]
+      if invalid <> stack
+        if stack.copies >= copies and (stack.mips or not mips)
+          return stack
+        end if
+        if stack.copies > copies
+          copies = stack.copies
+        end if
+        m.dropRanges(name)
+      end if
+      tileHeight = texture.GetHeight()
+      maxCopies = m.maxColumnHeight \ tileHeight
+      for each seg in m.segments
+        tileTo = seg.tileTo
+        if seg.texture = name and invalid <> tileTo and tileTo > 0
+          need = m.copiesFor(cint(tileTo * tileHeight), tileHeight)
+          if need > copies and need <= maxCopies
+            copies = need
+          end if
+        end if
+      end for
+      width = texture.GetWidth()
+      height = tileHeight * copies
+      bitmap = CreateObject("roBitmap", {width: width, height: height, alphaEnable: false})
+      if invalid = bitmap
+        return invalid
+      end if
+      for t = 0 to copies - 1
+        bitmap.DrawObject(0, t * tileHeight, texture)
+      end for
+      bitmap.Finish()
+      full = [] as roRegion[]
+      for c = 0 to width - 1
+        column = CreateObject("roRegion", bitmap, c, 0, 1, height)
+        ' buildMipLevels() reads columns pre-translated up by their height
+        column.SetPreTranslation(0, -height)
+        full.push(column)
+      end for
+      levels = [full] as dynamic[]
+      if mips
+        levels = m.buildMipLevels(full)
+      end if
+      stack = {copies: copies, mips: mips, levels: levels}
+      m.stacksByKey[name] = stack
+      return stack
+    end function
+
+    ' Forgets a texture's cached row ranges, so a replaced stack's bitmaps can be freed.
+    private sub dropRanges(name as string)
+      prefix = name + "@"
+      size = len(prefix)
+      for each cache in [m.columnsByKey, m.mipsByKey]
+        for each key in cache.Keys()
+          if Left(key, size) = prefix
+            cache.Delete(key)
+          end if
+        end for
+      end for
+    end sub
 
     override function addToRenderer(rendererObj as Renderer) as BGE.SceneObject
       sceneObj = new SceneObjectWalls(m.getSceneObjectName("walls"), m)

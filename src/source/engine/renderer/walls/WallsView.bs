@@ -38,6 +38,9 @@ namespace BGE
     ' Forward depth past which walls (level or pitched, unrolled camera) draw one strip per two
     ' rays, twice as wide (0 = never). Every ray's window is still exact.
     lodDepth as float = 0
+    ' The pitched path steps each ray's depth along a wall instead of solving it; false solves
+    ' every ray (tests compare the two).
+    stepRays as boolean = true
 
     ' Pieces of the last update(), grown and never shrunk; meaningful below pieceCount.
     pieceCount as integer = 0
@@ -53,7 +56,6 @@ namespace BGE
     pieceLength = [] as float[]
     pieceWidth = [] as float[]
     pieceAngle = [] as float[]
-    pieceRay = [] as integer[]
     ' Whether the piece reached far past the canvas and was cut back, and then the part of its
     ' texture column it draws, as fractions of the wall's height from its foot
     pieceClip = [] as boolean[]
@@ -63,6 +65,11 @@ namespace BGE
     pieceWide = [] as boolean[]
     ' The ray's next piece further away, or -1
     pieceNext = [] as integer[]
+    ' pieceNext, pieceWide and pieceAngle's starting values, copied natively at each walk's
+    ' start so the walk needn't write them per piece
+    private pieceResetNext = [] as integer[]
+    private pieceResetWide = [] as boolean[]
+    private pieceResetAngle = [] as float[]
     ' The wall's elevation slopes at the piece, foot and top
     pieceSlopeLow = [] as float[]
     pieceSlopeHigh = [] as float[]
@@ -178,6 +185,12 @@ namespace BGE
     protected rayCeilingRise = [] as float[]
     ' zeros, for openings (no strip to reach under)
     private rayNoRise = [] as float[]
+    ' Per ray, the next ray's cos and sin, signed so a strip's distance to the next ray's line
+    ' comes out positive; and whether its top (else its foot) is the end further from the
+    ' uprights' vanishing point, so the wider (see prepareRayLines())
+    private rayWidthCos = [] as float[]
+    private rayWidthSin = [] as float[]
+    private widthFromTop as boolean = false
     protected slopeRowFz as float = -1.0
     protected slopeRowUy as float = 1.0
     protected slopeRowUz as float = 0.0
@@ -392,6 +405,10 @@ namespace BGE
       a21 = m2[1]
       a22 = m2[2]
       m.growPieces(rayCount * 2)
+      m.pieceNext.Clear()
+      m.pieceNext.Append(m.pieceResetNext)
+      m.pieceWide.Clear()
+      m.pieceWide.Append(m.pieceResetWide)
       if m.recordSurfaces
         m.growSurfaces(rayCount * 8)
       end if
@@ -414,6 +431,11 @@ namespace BGE
       pitched = not upright and m.allowLevelPath and abs(a10) < tol and abs(lfx * a00 + lfz * a20) < tol and abs(rx * a01 + rz * a21) < tol and abs(rx * a02 + rz * a22) < tol and abs(rx * a00 + rz * a20 - 1) < tol and abs(a12) > 1.0e-3
       m.walkUpright = upright
       m.walkPitched = pitched
+      if upright
+        ' the level path leaves every piece's lean at 0
+        m.pieceAngle.Clear()
+        m.pieceAngle.Append(m.pieceResetAngle)
+      end if
       m.walkVpY = 0.0
       if pitched
         m.walkVpY = hh + focal * a11 / a12
@@ -535,7 +557,6 @@ namespace BGE
       pLength = m.pieceLength
       pWidth = m.pieceWidth
       pAngle = m.pieceAngle
-      pRay = m.pieceRay
       pNext = m.pieceNext
       pLow = m.pieceSlopeLow
       pHigh = m.pieceSlopeHigh
@@ -545,10 +566,10 @@ namespace BGE
       pWide = m.pieceWide
       pTexLow = m.pieceTexLow
       pTexHigh = m.pieceTexHigh
+      ' a candidate piece's clip is written at pc as it's worked out (room is made per part),
+      ' so recording it needn't
       pClip = m.pieceClip
-      ' set where a strip is cut back (clipped), and per part when recording surfaces
-      texLow = 0.0
-      texHigh = 1.0
+      ' set per part when recording surfaces
       floorS = 0.0
       ceilS = 0.0
       dyF = 0.0
@@ -585,6 +606,20 @@ namespace BGE
       rayCos = m.rayCos
       raySin = m.raySin
       rayAngle = m.rayAngle
+      widthCos = m.rayWidthCos
+      widthSin = m.rayWidthSin
+      widthFromTop = m.widthFromTop
+      stepRays = m.stepRays
+      invNear = 1 / near
+      invDraw = 1.0e30
+      if drawDistance > 0
+        invDraw = 1 / drawDistance
+      end if
+      ' 1 / lodDepth, for the stepped rays (whose fwd isn't worked out)
+      invLod = 0.0
+      if lodDepth > 0
+        invLod = 1 / lodDepth
+      end if
       floorRise = m.rayFloorRise
       ceilingRise = m.rayCeilingRise
       noRise = m.rayNoRise
@@ -592,6 +627,11 @@ namespace BGE
       wallCeilingRise = noRise
       ' past lodDepth, a strip is widened over the next ray instead of drawing another
       wide = lodDepth > 0 and (upright or pitched)
+      ' the depth past which a recorded piece absorbs the next ray's strip
+      lodFar = 1.0e30
+      if wide
+        lodFar = lodDepth
+      end if
       for each n in order
         if openRays <= 0
           exit for
@@ -628,7 +668,6 @@ namespace BGE
             wallCeilingRise = ceilingRise
           end if
         end if
-        clipped = false
         ' rays whose whole strip the part spans: one where it ends inside the strip draws but
         ' leaves the window as it was, as another wall covers the rest
         fullFirst = segFullFirsts[n]
@@ -654,8 +693,6 @@ namespace BGE
         dvz = ex * a02 + ez * a22
 
         ' rays last..first, carrying the ray after's projection (n*) for the strip width
-        nOk = false
-        nfx = 0.0
         fx = 0.0
         fy = 0.0
         tx = 0.0
@@ -663,9 +700,22 @@ namespace BGE
         startRay = segLast[n] + 1
         floorLastRay = -2
         ceilingLastRay = -2
-        absorb = false
+        ' the ray of this part's last recorded piece (a far one absorbs the next ray's strip)
         lastRecordRay = -2
         if upright
+          ' room for a piece and a floor and ceiling slice on every ray of the part, so the
+          ' loop needn't check
+          span = startRay - first + 1
+          if pc + span > cap
+            m.growPieces(pc + span + rayCount)
+            cap = pSeg.count()
+          end if
+          if recordSurfaces and (floorN + span > surfaceCap or ceilingN + span > surfaceCap)
+            m.growSurfaces(floorN + ceilingN + span + rayCount * 4)
+            surfaceCap = floorRay.count()
+          end if
+          ' the ray right's foot x, -1e30 where it's behind the eye
+          nfx = -1.0e30
           for i = startRay to first step -1
             t = firstTan + i * tanStep
             d = dS - t * dF
@@ -679,210 +729,188 @@ namespace BGE
               end if
             end if
             fwd = af + s * dF
-            ok = fwd >= minFwd
-            if ok
+            if fwd >= minFwd
               fx = hw + focal * (aS + s * dS) / fwd
+            else
+              fx = -1.0e30
             end if
-            jOk = nOk
             jfx = nfx
             ' read next ray (bslint misses the loop-carried use)
             ' bs:disable-next-line: unused-variable
-            nOk = ok
-            ' bs:disable-next-line: unused-variable
             nfx = fx
-            if ok
-              if i <> startRay and fwd >= near and fwd < drawDistance
-                rLow = low[i]
-                rHigh = high[i]
-                eB = dyB / fwd
-                eT = dyT / fwd
-                if recordSurfaces and rLow < rHigh
-                  eF = dyF / fwd
-                  eC = dyC / fwd
-                  ' the floor in front of a wall standing below the eye is at its foot, the ceiling in
-                  ' front of one reaching above the eye at its top; either closes a ray it fills
-                  if floorN >= surfaceCap or ceilingN >= surfaceCap
-                    m.growSurfaces(surfaceCap + rayCount * 4)
-                    surfaceCap = floorRay.count()
+            ' (fwd >= near is in front of the eye)
+            if i <> startRay and fwd >= near and fwd < drawDistance
+              rLow = low[i]
+              rHigh = high[i]
+              eB = dyB / fwd
+              eT = dyT / fwd
+              if recordSurfaces and rLow < rHigh
+                eF = dyF / fwd
+                eC = dyC / fwd
+                ' the floor in front of a wall standing below the eye is at its foot, the ceiling in
+                ' front of one reaching above the eye at its top; either closes a ray it fills
+                if dyF < 0 and eF > rLow
+                  eTop = eF
+                  if eTop > rHigh
+                    eTop = rHigh
                   end if
-                  if dyF < 0 and eF > rLow
-                    eTop = eF
-                    if eTop > rHigh
-                      eTop = rHigh
-                    end if
-                    rowTop = hh - focal * eTop
-                    rowBottom = hh - focal * rLow
-                    if rowBottom > canvasHeight
-                      rowBottom = canvasHeight
-                    end if
-                    if rowTop < rowBottom
-                      if floorLastRay <> i + 1
-                        floorRunY[floorRuns] = floorS
-                        floorRunSegment[floorRuns] = segIndex
-                        floorRunFirst[floorRuns] = floorN
-                        floorRuns++
-                      end if
-                      floorLastRay = i
-                      floorRay[floorN] = i
-                      floorTop[floorN] = rowTop
-                      floorBottom[floorN] = rowBottom
-                      floorN++
-                    end if
-                    ' the floor fills the window up to the wall's foot
-                    rLow = eTop
-                    low[i] = rLow
-                    if eF >= rHigh
-                      closeDepth[i] = fwd
-                      openRays--
-                    end if
+                  rowTop = hh - focal * eTop
+                  rowBottom = hh - focal * rLow
+                  if rowBottom > canvasHeight
+                    rowBottom = canvasHeight
                   end if
-                  if dyC > 0 and eC < rHigh and rLow < rHigh
-                    eBottom = eC
-                    if eBottom < rLow
-                      eBottom = rLow
+                  if rowTop < rowBottom
+                    if floorLastRay <> i + 1
+                      floorRunY[floorRuns] = floorS
+                      floorRunSegment[floorRuns] = segIndex
+                      floorRunFirst[floorRuns] = floorN
+                      floorRuns++
                     end if
-                    rowTop = hh - focal * rHigh
-                    rowBottom = hh - focal * eBottom
-                    if rowTop < 0
-                      rowTop = 0.0
-                    end if
-                    if rowTop < rowBottom
-                      if ceilingLastRay <> i + 1
-                        ceilingRunY[ceilingRuns] = ceilS
-                        ceilingRunSegment[ceilingRuns] = segIndex
-                        ceilingRunFirst[ceilingRuns] = ceilingN
-                        ceilingRuns++
-                      end if
-                      ceilingLastRay = i
-                      ceilingRay[ceilingN] = i
-                      ceilingTop[ceilingN] = rowTop
-                      ceilingBottom[ceilingN] = rowBottom
-                      ceilingN++
-                    end if
-                    rHigh = eBottom
-                    high[i] = rHigh
-                    if eC <= rLow
-                      closeDepth[i] = fwd
-                      openRays--
-                    end if
+                    floorLastRay = i
+                    floorRay[floorN] = i
+                    floorTop[floorN] = rowTop
+                    floorBottom[floorN] = rowBottom
+                    floorN++
                   end if
-                end if
-                if rLow < rHigh and eT > rLow and eB < rHigh and hasWall
-                  if fwd < nearestDepth[i]
-                    nearestDepth[i] = fwd
-                    if fwd < m.nearestWallDepth
-                      m.nearestWallDepth = fwd
-                    end if
-                  end if
-                  if eT > clipTopE or eB < clipBottomE
-                    ' far past the canvas, a strip is cut back to near it and draws that part of
-                    ' its column (projected whole, a tall wall close by reaches millions of pixels)
-                    dB = eB
-                    dT = eT
-                    if eT > clipTopE
-                      dT = clipTopE
-                    end if
-                    if eB < clipBottomE
-                      dB = clipBottomE
-                    end if
-                    texLow = (dB - eB) / (eT - eB)
-                    texHigh = (dT - eB) / (eT - eB)
-                    clipped = true
-                    fy = hh - focal * dB
-                    ty = hh - focal * dT
-                  else
-                    clipped = false
-                    fy = hh - focal * eB
-                    ty = hh - focal * eT
-                  end if
-                  length = fy - ty
-                  if length >= 0.5
-                    width = stripWidth + 0.0
-                    if jOk
-                      width = jfx - fx + 1
-                      if width < 1
-                        width = 1.0
-                      end if
-                    end if
-                    if absorb and lastRecordRay = i + 1 and Abs(fy - pY[pc - 1]) < 1 and Abs(length - pLength[pc - 1]) < 1 and not clipped and not pClip[pc - 1]
-                      ' far: the strip just recorded (the ray right) widens over this ray too,
-                      ' covering both rays' extents
-                      pc--
-                      pWidth[pc] = pX[pc] + pWidth[pc] - fx
-                      pX[pc] = fx
-                      if ty > pY[pc] - pLength[pc]
-                        ty = pY[pc] - pLength[pc]
-                      end if
-                      if fy < pY[pc]
-                        fy = pY[pc]
-                      end if
-                      pY[pc] = fy
-                      pLength[pc] = fy - ty
-                      if eB < pLow[pc]
-                        pLow[pc] = eB
-                      end if
-                      if eT > pHigh[pc]
-                        pHigh[pc] = eT
-                      end if
-                      pAlong[pc] = u0 + s * du
-                      pWide[pc] = true
-                      pc++
-                      absorb = false
-                    else if fx + width >= 0 and fx <= canvasWidth and fy >= 0 and ty <= canvasHeight
-                      absorb = wide and fwd > lodDepth
-                      lastRecordRay = i
-                      if pc >= cap
-                        m.growPieces(pc + rayCount)
-                        cap = pSeg.count()
-                      end if
-                      pWide[pc] = false
-                      pSeg[pc] = segIndex
-                      pAlong[pc] = u0 + s * du
-                      pDepth[pc] = fwd
-                      pX[pc] = fx
-                      pY[pc] = fy
-                      pLength[pc] = length
-                      pWidth[pc] = width
-                      pAngle[pc] = 0.0
-                      pRay[pc] = i
-                      pClip[pc] = clipped
-                      if clipped
-                        pTexLow[pc] = texLow
-                        pTexHigh[pc] = texHigh
-                      end if
-                      pNext[pc] = -1
-                      pLow[pc] = eB
-                      pHigh[pc] = eT
-                      last = lastPiece[i]
-                      if last < 0
-                        firstPiece[i] = pc
-                      else
-                        pNext[last] = pc
-                      end if
-                      lastPiece[i] = pc
-                      pc++
-                    end if
-                  end if
-                  if i >= fullFirst and i <= fullLast
-                    if (eB <= rLow or standsOnFloor) and eT > rLow
-                      rLow = eT
-                      low[i] = rLow
-                    end if
-                    if eT >= rHigh and eB < rHigh
-                      rHigh = eB
-                      high[i] = rHigh
-                    end if
-                  end if
-                  if rLow >= rHigh
+                  ' the floor fills the window up to the wall's foot
+                  rLow = eTop
+                  low[i] = rLow
+                  if eF >= rHigh
                     closeDepth[i] = fwd
                     openRays--
                   end if
-                else if i >= fullFirst and i <= fullLast and standsOnFloor and dyB < 0 and eB >= rHigh and rLow < rHigh
-                  ' the floor in front fills the window up to this wall's foot
-                  low[i] = rHigh
+                end if
+                if dyC > 0 and eC < rHigh and rLow < rHigh
+                  eBottom = eC
+                  if eBottom < rLow
+                    eBottom = rLow
+                  end if
+                  rowTop = hh - focal * rHigh
+                  rowBottom = hh - focal * eBottom
+                  if rowTop < 0
+                    rowTop = 0.0
+                  end if
+                  if rowTop < rowBottom
+                    if ceilingLastRay <> i + 1
+                      ceilingRunY[ceilingRuns] = ceilS
+                      ceilingRunSegment[ceilingRuns] = segIndex
+                      ceilingRunFirst[ceilingRuns] = ceilingN
+                      ceilingRuns++
+                    end if
+                    ceilingLastRay = i
+                    ceilingRay[ceilingN] = i
+                    ceilingTop[ceilingN] = rowTop
+                    ceilingBottom[ceilingN] = rowBottom
+                    ceilingN++
+                  end if
+                  rHigh = eBottom
+                  high[i] = rHigh
+                  if eC <= rLow
+                    closeDepth[i] = fwd
+                    openRays--
+                  end if
+                end if
+              end if
+              if rLow < rHigh and eT > rLow and eB < rHigh and hasWall
+                if fwd < nearestDepth[i]
+                  nearestDepth[i] = fwd
+                  if fwd < m.nearestWallDepth
+                    m.nearestWallDepth = fwd
+                  end if
+                end if
+                if eT > clipTopE or eB < clipBottomE
+                  ' far past the canvas, a strip is cut back to near it and draws that part of
+                  ' its column (projected whole, a tall wall close by reaches millions of pixels)
+                  dB = eB
+                  dT = eT
+                  if eT > clipTopE
+                    dT = clipTopE
+                  end if
+                  if eB < clipBottomE
+                    dB = clipBottomE
+                  end if
+                  pTexLow[pc] = (dB - eB) / (eT - eB)
+                  pTexHigh[pc] = (dT - eB) / (eT - eB)
+                  pClip[pc] = true
+                  fy = hh - focal * dB
+                  ty = hh - focal * dT
+                else
+                  pClip[pc] = false
+                  fy = hh - focal * eB
+                  ty = hh - focal * eT
+                end if
+                length = fy - ty
+                if length >= 0.5
+                  width = jfx - fx + 1
+                  if width < 1
+                    width = 1.0
+                    if jfx < -1.0e29
+                      width = stripWidth + 0.0
+                    end if
+                  end if
+                  if lastRecordRay = i + 1 and pDepth[pc - 1] > lodFar and Abs(fy - pY[pc - 1]) < 1 and Abs(length - pLength[pc - 1]) < 1 and not pClip[pc] and not pClip[pc - 1]
+                    ' far: the strip just recorded (the ray right) widens over this ray too,
+                    ' covering both rays' extents
+                    pc--
+                    pWidth[pc] = pX[pc] + pWidth[pc] - fx
+                    pX[pc] = fx
+                    if ty > pY[pc] - pLength[pc]
+                      ty = pY[pc] - pLength[pc]
+                    end if
+                    if fy < pY[pc]
+                      fy = pY[pc]
+                    end if
+                    pY[pc] = fy
+                    pLength[pc] = fy - ty
+                    if eB < pLow[pc]
+                      pLow[pc] = eB
+                    end if
+                    if eT > pHigh[pc]
+                      pHigh[pc] = eT
+                    end if
+                    pAlong[pc] = u0 + s * du
+                    pWide[pc] = true
+                    pc++
+                  else if fx + width >= 0 and fx <= canvasWidth and fy >= 0 and ty <= canvasHeight
+                    ' pieceNext, pieceWide and pieceAngle start at -1, false and 0 (beginWalk())
+                    lastRecordRay = i
+                    pSeg[pc] = segIndex
+                    pAlong[pc] = u0 + s * du
+                    pDepth[pc] = fwd
+                    pX[pc] = fx
+                    pY[pc] = fy
+                    pLength[pc] = length
+                    pWidth[pc] = width
+                    pLow[pc] = eB
+                    pHigh[pc] = eT
+                    if lastPiece[i] < 0
+                      firstPiece[i] = pc
+                    else
+                      pNext[lastPiece[i]] = pc
+                    end if
+                    lastPiece[i] = pc
+                    pc++
+                  end if
+                end if
+                if i >= fullFirst and i <= fullLast
+                  if (eB <= rLow or standsOnFloor) and eT > rLow
+                    rLow = eT
+                    low[i] = rLow
+                  end if
+                  if eT >= rHigh and eB < rHigh
+                    rHigh = eB
+                    high[i] = rHigh
+                  end if
+                end if
+                if rLow >= rHigh
                   closeDepth[i] = fwd
                   openRays--
                 end if
+              else if i >= fullFirst and i <= fullLast and standsOnFloor and dyB < 0 and eB >= rHigh and rLow < rHigh
+                ' the floor in front fills the window up to this wall's foot
+                low[i] = rHigh
+                closeDepth[i] = fwd
+                openRays--
               end if
             end if
           end for
@@ -917,36 +945,73 @@ namespace BGE
             jty = hh - (t0y + s * dvy) * inv
             endOk = true
           end if
+          ' along the wall's line 1/fwd = (dS - t * dF) / k is affine in the ray's tangent, so
+          ' in ray index too (no solving per ray; only rays that draw or close divide, for fwd);
+          ' only the end rays may clamp to the part's ends, so they're solved (every ray, for a
+          ' line through the eye)
+          k = af * dS - aS * dF
+          kTol = (Abs(af * dS) + Abs(aS * dF)) * 1.0e-5
+          invK = 0.0
+          c0 = 0.0
+          c1 = 0.0
+          exactBelow = last
+          if stepRays and (k > kTol or k < -kTol)
+            invK = 1 / k
+            c0 = (dS - firstTan * dF) * invK
+            c1 = -tanStep * dF * invK
+            exactBelow = first
+          end if
+          ' set per ray where used (solved rays here, the rest on drawing)
+          fwd = 0.0
+          s = 0.0
+          tE = 0.0
+          exactRay = -1
+          ' room for a piece and a floor and ceiling slice on every ray of the part, so the
+          ' loop needn't check
+          span = last - first + 1
+          if pc + span > cap
+            m.growPieces(pc + span + rayCount)
+            cap = pSeg.count()
+          end if
+          if recordSurfaces and (floorN + span > surfaceCap or ceilingN + span > surfaceCap)
+            m.growSurfaces(floorN + ceilingN + span + rayCount * 4)
+            surfaceCap = floorRay.count()
+          end if
           for i = last to first step -1
-            t = firstTan + i * tanStep
-            d = dS - t * dF
-            s = 0.0
-            if d > 1.0e-9 or d < -1.0e-9
-              s = (t * af - aS) / d
-              if s < 0
-                s = 0.0
-              else if s > 1
-                s = 1.0
+            rInv = c0 + c1 * i
+            if i = last or i <= exactBelow
+              exactRay = i
+              t = firstTan + i * tanStep
+              d = dS - t * dF
+              s = 0.0
+              if d > 1.0e-9 or d < -1.0e-9
+                s = (t * af - aS) / d
+                if s < 0
+                  s = 0.0
+                else if s > 1
+                  s = 1.0
+                end if
               end if
+              fwd = af + s * dF
+              rInv = 0.0
+              if fwd >= near and fwd < drawDistance
+                rInv = 1 / fwd
+              end if
+              tE = (aS + s * dS) * rInv
             end if
-            fwd = af + s * dF
-            if fwd >= near and fwd < drawDistance
+            if rInv <= invNear and rInv > invDraw
               rLow = low[i]
               rHigh = high[i]
-              eB = dyB / fwd
-              eT = dyT / fwd
+              eB = dyB * rInv
+              eT = dyT * rInv
               if recordSurfaces and rLow < rHigh
-                eF = dyF / fwd
-                eC = dyC / fwd
+                eF = dyF * rInv
+                eC = dyC * rInv
                 ' the floor in front of a wall standing below the eye is at its foot, the ceiling in
                 ' front of one reaching above the eye at its top; either closes a ray it fills
-                if floorN >= surfaceCap or ceilingN >= surfaceCap
-                  m.growSurfaces(surfaceCap + rayCount * 4)
-                  surfaceCap = floorRay.count()
-                end if
                 ' a widened strip spans two rays, so its edges climb twice as far
                 riseScale = 1.0
-                if wide and fwd > lodDepth
+                if wide and rInv < invLod
                   riseScale = 2.0
                 end if
                 if dyF < 0 and eF > rLow
@@ -999,7 +1064,7 @@ namespace BGE
                   rLow = eTop
                   low[i] = rLow
                   if eF >= rHigh
-                    closeDepth[i] = fwd
+                    closeDepth[i] = 1 / rInv
                     openRays--
                   end if
                 end if
@@ -1051,16 +1116,22 @@ namespace BGE
                   rHigh = eBottom
                   high[i] = rHigh
                   if eC <= rLow
-                    closeDepth[i] = fwd
+                    closeDepth[i] = 1 / rInv
                     openRays--
                   end if
                 end if
               end if
               if rLow < rHigh and eT > rLow and eB < rHigh and hasWall
+                if exactRay <> i
+                  ' on the line, the wall's tangent is the ray's
+                  fwd = 1 / rInv
+                  tE = firstTan + i * tanStep
+                  s = (tE * af - aS) * fwd * invK
+                end if
                 ' far past the canvas, a strip is cut back to near it (see the level path)
                 dB = eB
                 dT = eT
-                clipped = false
+                pClip[pc] = false
                 if eT > clipTopE or eB < clipBottomE
                   if eT > clipTopE
                     dT = clipTopE
@@ -1068,15 +1139,14 @@ namespace BGE
                   if eB < clipBottomE
                     dB = clipBottomE
                   end if
-                  texLow = (dB - eB) / (eT - eB)
-                  texHigh = (dT - eB) / (eT - eB)
-                  clipped = true
+                  pTexLow[pc] = (dB - eB) / (eT - eB)
+                  pTexHigh[pc] = (dT - eB) / (eT - eB)
+                  pClip[pc] = true
                 end if
                 zB = pFz + dB * pUz
                 zT = pFz + dT * pUz
                 ok = true
                 if zB * fwd <= limit and zT * fwd <= limit
-                  tE = (aS + s * dS) / fwd
                   inv = focal / -zB
                   fx = hw + tE * inv
                   fy = hh - (pFy + dB * pUy) * inv
@@ -1088,7 +1158,7 @@ namespace BGE
                   fy = m.clipFootY
                   tx = m.clipTopX
                   ty = m.clipTopY
-                  clipped = false
+                  pClip[pc] = false
                 else
                   ok = false
                 end if
@@ -1099,45 +1169,34 @@ namespace BGE
                       m.nearestWallDepth = fwd
                     end if
                   end if
-                  ddx = tx - fx
-                  ddy = ty - fy
-                  length = sqr(ddx * ddx + ddy * ddy)
+                  length = sqr((tx - fx) * (tx - fx) + (ty - fy) * (ty - fy))
                   if length >= 0.5
-                    cosA = rayCos[i]
-                    sinA = raySin[i]
-                    if i = last and endOk and not clipped
+                    if i = last and endOk and not pClip[pc]
                       ' reach the wall's far end exactly
+                      cosA = rayCos[i]
+                      sinA = raySin[i]
                       width = (jfx - fx) * cosA - (jfy - fy) * sinA
                       reach = (jtx - tx) * cosA - (jty - ty) * sinA
                       if reach > width
                         width = reach
                       end if
+                      width += 1
+                      if width < 1
+                        width = 1.0
+                      end if
+                    else if widthFromTop
+                      ' across to the next ray's line (through the vanishing point) from the end
+                      ' further from that point (a strip wholly past a cut line has its ends swapped
+                      ' and measures from the nearer, but it's far off the canvas, so never drawn)
+                      width = (ty - vpY) * widthSin[i] - (tx - hw) * widthCos[i] + 1
                     else
-                      ' across to the next ray's line (through the vanishing point) from the foot or
-                      ' top, whichever is further
-                      cN = rayCos[i + 1]
-                      sN = raySin[i + 1]
-                      width = (fy - vpY) * sN - (fx - hw) * cN
-                      if width < 0
-                        width = -width
-                      end if
-                      reach = (ty - vpY) * sN - (tx - hw) * cN
-                      if reach < 0
-                        reach = -reach
-                      end if
-                      if reach > width
-                        width = reach
-                      end if
-                    end if
-                    width += 1
-                    if width < 1
-                      width = 1.0
+                      width = (fy - vpY) * widthSin[i] - (fx - hw) * widthCos[i] + 1
                     end if
                     visible = true
                     ' skip a strip wholly off the canvas (the fan reaches past it when pitched)
                     if not ((fx >= 0 and fx <= canvasWidth and fy >= 0 and fy <= canvasHeight) or (tx >= 0 and tx <= canvasWidth and ty >= 0 and ty <= canvasHeight))
-                      wx = width * cosA
-                      wy = -width * sinA
+                      wx = width * rayCos[i]
+                      wy = -width * raySin[i]
                       minX = fx
                       maxX = fx
                       if tx < minX
@@ -1164,12 +1223,14 @@ namespace BGE
                       end if
                       visible = maxX >= 0 and maxY >= 0 and minX <= canvasWidth and minY <= canvasHeight
                     end if
-                    if absorb and lastRecordRay = i + 1 and Abs(fy - pY[pc - 1]) < 1 and Abs(length - pLength[pc - 1]) < 1 and not clipped and not pClip[pc - 1]
+                    if lastRecordRay = i + 1 and pDepth[pc - 1] > lodFar and Abs(fy - pY[pc - 1]) < 1 and Abs(length - pLength[pc - 1]) < 1 and not pClip[pc] and not pClip[pc - 1]
                       ' far: the strip just recorded (the ray right) widens over this ray too
                       ' (only when the two match to a pixel, so neither ray shows a gap)
                       pc--
                       ' it now leans with this ray, so it reaches as far across it as the old
                       ' strip's far edge did, foot and top (its foot alone left the top short)
+                      cosA = rayCos[i]
+                      sinA = raySin[i]
                       cN = rayCos[i + 1]
                       sN = raySin[i + 1]
                       wOld = pWidth[pc]
@@ -1187,15 +1248,9 @@ namespace BGE
                       pAlong[pc] = u0 + s * du
                       pWide[pc] = true
                       pc++
-                      absorb = false
                     else if visible
-                      absorb = wide and fwd > lodDepth
+                      ' pieceNext and pieceWide start at -1 and false (beginWalk())
                       lastRecordRay = i
-                      if pc >= cap
-                        m.growPieces(pc + rayCount)
-                        cap = pSeg.count()
-                      end if
-                      pWide[pc] = false
                       pSeg[pc] = segIndex
                       pAlong[pc] = u0 + s * du
                       pDepth[pc] = fwd
@@ -1204,20 +1259,12 @@ namespace BGE
                       pLength[pc] = length
                       pWidth[pc] = width
                       pAngle[pc] = rayAngle[i]
-                      pRay[pc] = i
-                      pClip[pc] = clipped
-                      if clipped
-                        pTexLow[pc] = texLow
-                        pTexHigh[pc] = texHigh
-                      end if
-                      pNext[pc] = -1
                       pLow[pc] = eB
                       pHigh[pc] = eT
-                      prevPiece = lastPiece[i]
-                      if prevPiece < 0
+                      if lastPiece[i] < 0
                         firstPiece[i] = pc
                       else
-                        pNext[prevPiece] = pc
+                        pNext[lastPiece[i]] = pc
                       end if
                       lastPiece[i] = pc
                       pc++
@@ -1242,7 +1289,7 @@ namespace BGE
               else if i >= fullFirst and i <= fullLast and standsOnFloor and dyB < 0 and eB >= rHigh and rLow < rHigh
                 ' the floor in front fills the window up to this wall's foot
                 low[i] = rHigh
-                closeDepth[i] = fwd
+                closeDepth[i] = 1 / rInv
                 openRays--
               end if
             end if
@@ -1461,16 +1508,10 @@ namespace BGE
                   pLength[pc] = length
                   pWidth[pc] = width
                   pAngle[pc] = angle
-                  pRay[pc] = i
-                  pClip[pc] = clipped
-                  if clipped
-                    pTexLow[pc] = texLow
-                    pTexHigh[pc] = texHigh
-                  end if
-                  pNext[pc] = -1
+                  ' never cut back on this path
+                  pClip[pc] = false
                   pLow[pc] = eB
                   pHigh[pc] = eT
-                  pWide[pc] = false
                   last = lastPiece[i]
                   if last < 0
                     firstPiece[i] = pc
@@ -1514,6 +1555,25 @@ namespace BGE
       m.ceilingRunCount = ceilingRuns
       m.partsVisited = visited
     end sub
+
+    ' Each piece's ray (a wide piece's is the right of the two it covers), from the rays' piece
+    ' lists. Walks every list, so not for per-frame use.
+    '
+    ' @return {integer[]} indexed by piece, pieceCount long
+    function getPieceRays() as integer[]
+      rays = [] as integer[]
+      for k = 0 to m.pieceCount - 1
+        rays.push(-1)
+      end for
+      for i = 0 to m.rayCount - 1
+        k = m.rayFirstPiece[i]
+        while k >= 0
+          rays[k] = i
+          k = m.pieceNext[k]
+        end while
+      end for
+      return rays
+    end function
 
     ' Makes sure ray i's pieces (rayFirstPiece, pieceNext) run nearest first. Only needed when
     ' anyRayUnsorted; valid for i in 0..rayCount-1 (unchecked).
@@ -2047,6 +2107,30 @@ namespace BGE
           end if
         end if
       end for
+      ' A strip lies on its ray's line on the side of the vanishing point (vpX, vpY) the view
+      ' sees, so its signed distance to the next ray's line has one sign for every strip, and
+      ' its end further from that point is always the same one: sample ray 0 at slopes 0 and
+      ' 0.01 (both in view, as above).
+      vpX = hw
+      x0 = hw + focal * firstTan / -z0
+      x1 = hw + focal * firstTan / -z1
+      d0 = (y0 - vpY) * raySin[1] - (x0 - vpX) * rayCos[1]
+      d1 = (y1 - vpY) * raySin[1] - (x1 - vpX) * rayCos[1]
+      sign = 1.0
+      if d0 < 0
+        sign = -1.0
+      end if
+      m.widthFromTop = Abs(d1) > Abs(d0)
+      widthCos = m.rayWidthCos
+      widthSin = m.rayWidthSin
+      for i = widthCos.count() to rayCount
+        widthCos.push(0.0)
+        widthSin.push(0.0)
+      end for
+      for i = 0 to rayCount
+        widthCos[i] = rayCos[i + 1] * sign
+        widthSin[i] = raySin[i + 1] * sign
+      end for
     end sub
 
     protected sub growSurfaces(count as integer)
@@ -2076,11 +2160,13 @@ namespace BGE
         m.pieceLength.push(0.0)
         m.pieceWidth.push(1.0)
         m.pieceAngle.push(0.0)
-        m.pieceRay.push(0)
+        m.pieceResetAngle.push(0.0)
         m.pieceNext.push(-1)
+        m.pieceResetNext.push(-1)
         m.pieceSlopeLow.push(0.0)
         m.pieceSlopeHigh.push(0.0)
         m.pieceWide.push(false)
+        m.pieceResetWide.push(false)
         m.pieceClip.push(false)
         m.pieceTexLow.push(0.0)
         m.pieceTexHigh.push(1.0)
