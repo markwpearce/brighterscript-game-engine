@@ -2,6 +2,49 @@ import "../../../math/vector.bs"
 
 namespace BGE
 
+  ' How a wall's texture fits it along one axis (see BGE.WallTextureFitOptions).
+  enum WallTextureFit
+    ' Whole copies fitted to the wall, scaled to fill it
+    stretch = "stretch"
+    ' True-size copies from an anchor, cut off at the far end
+    repeat = "repeat"
+  end enum
+
+  ' Where a wall's repeated texture lines up, up the wall.
+  enum WallVerticalAnchor
+    ' A copy starts at the wall's foot
+    bottom = "bottom"
+    ' A copy ends at the wall's top
+    top = "top"
+    ' Copies start at every multiple of the tile height from world height 0, so bricks line up
+    ' across walls with different feet and tops
+    world = "world"
+  end enum
+
+  ' Where a wall's repeated texture lines up, along the wall.
+  enum WallHorizontalAnchor
+    ' A copy starts at the wall's start (or its edge's: WallSegmentOptions.edgeOffset)
+    start = "start"
+    ' A copy ends at the wall's end (or its edge's: WallSegmentOptions.edgeLength)
+    finish = "finish"
+    ' Copies start at every multiple of the tile width along the wall's line from the world
+    ' origin, so walls on one line (either side of a doorway) carry the pattern on
+    world = "world"
+  end enum
+
+  ' Per-axis texture fit for walls. The defaults are the original behaviour: stretched up the
+  ' wall, repeated along it from its start.
+  interface WallTextureFitOptions
+    ' Up the wall (default stretch: `tileHeight` rounded so a whole number of copies fit)
+    optional verticalFit as BGE.WallTextureFit
+    ' With repeat: where copies line up up the wall (default bottom)
+    optional verticalAnchor as BGE.WallVerticalAnchor
+    ' Along the wall (default repeat: true-size copies every `tileWidth`)
+    optional horizontalFit as BGE.WallTextureFit
+    ' With repeat: where copies line up along the wall (default start)
+    optional horizontalAnchor as BGE.WallHorizontalAnchor
+  end interface
+
   ' One wall of a BGE.DrawableWalls: an upright quad between two floor points, in world space.
   ' Make them with BGE.createWallSegment().
   interface WallSegment
@@ -17,6 +60,12 @@ namespace BGE
     tileWidth as float
     ' Texture copies stacked up the wall
     tileCount as integer
+    ' Repeated up the wall: copies up the stacked texture at the foot and the top (tileTo 0:
+    ' stretched over tileCount copies)
+    tileFrom as float
+    tileTo as float
+    ' Copies along the texture at the wall's start (0 to 1)
+    tileOffset as float
     ' The side a one-sided wall is seen from (unit, on the floor plane)
     normalX as float
     normalZ as float
@@ -24,14 +73,19 @@ namespace BGE
     length as float
   end interface
 
-  interface WallSegmentOptions
-    ' World units one texture copy covers along the wall; 0 (default) stretches it
+  interface WallSegmentOptions extends WallTextureFitOptions
+    ' World units one texture copy covers along the wall; 0 (default) stretches one copy over it
     optional tileWidth as float
-    ' World units one texture copy covers up the wall, rounded so a whole number fit; 0
-    ' (default) stretches it
+    ' World units one texture copy covers up the wall (with verticalFit stretch, rounded so a
+    ' whole number fit); 0 (default) stretches one copy over it
     optional tileHeight as float
     ' Seen from both sides (default false: only from the left of start -> end, looking down)
     optional twoSided as boolean
+    ' For a wall cut from a longer edge on the same line: how far along the edge it starts, and
+    ' the edge's length (defaults 0 and where the wall ends), so the start and finish anchors
+    ' carry the pattern across the cuts
+    optional edgeOffset as float
+    optional edgeLength as float
   end interface
 
   ' A wall from `startPoint` to `endPoint` on the floor (x and z), from height `bottom` to `top`.
@@ -60,12 +114,59 @@ namespace BGE
       normalZ = -dx / length
     end if
     tileCount = 1
+    tileFrom = 0.0
+    tileTo = 0.0
     tileHeight = options.tileHeight ?? 0
-    if tileHeight > 0
-      tileCount = cint((top - bottom) / tileHeight)
+    height = top - bottom
+    verticalFit = options.verticalFit ?? BGE.WallTextureFit.stretch
+    if tileHeight > 0 and height > 0 and verticalFit = BGE.WallTextureFit.repeat
+      copies = height / tileHeight
+      anchor = options.verticalAnchor ?? BGE.WallVerticalAnchor.bottom
+      if anchor = BGE.WallVerticalAnchor.top
+        ' whole copies, give or take rounding
+        tileTo = -Int(0.0001 - copies) * 1.0
+        ' a wall too short to measure still gets its top copy (tileTo 0 reads as stretched)
+        if tileTo < 1
+          tileTo = 1.0
+        end if
+        tileFrom = tileTo - copies
+      else
+        if anchor = BGE.WallVerticalAnchor.world
+          tileFrom = bottom / tileHeight - Int(bottom / tileHeight)
+        end if
+        tileTo = tileFrom + copies
+      end if
+      tileCount = -Int(0.0001 - tileTo)
+    else if tileHeight > 0
+      tileCount = cint(height / tileHeight)
       if tileCount < 1
         tileCount = 1
       end if
+    end if
+    tileWidth = options.tileWidth ?? 0.0
+    tileOffset = 0.0
+    horizontalFit = options.horizontalFit ?? BGE.WallTextureFit.repeat
+    if tileWidth > 0 and horizontalFit = BGE.WallTextureFit.stretch
+      copies = cint(length / tileWidth)
+      tileWidth = 0.0
+      if copies > 1
+        tileWidth = length / copies
+      end if
+    else if tileWidth > 0
+      anchor = options.horizontalAnchor ?? BGE.WallHorizontalAnchor.start
+      edgeOffset = options.edgeOffset ?? 0.0
+      along = 0.0
+      if anchor = BGE.WallHorizontalAnchor.world
+        if length > 0
+          along = (ax * dx + az * dz) / length
+        end if
+      else if anchor = BGE.WallHorizontalAnchor.finish
+        along = edgeOffset - (options.edgeLength ?? (edgeOffset + length))
+      else
+        along = edgeOffset
+      end if
+      tileOffset = along / tileWidth
+      tileOffset -= Int(tileOffset)
     end if
     return {
       ax: ax,
@@ -75,8 +176,11 @@ namespace BGE
       bottom: bottom,
       top: top,
       texture: texture,
-      tileWidth: options.tileWidth ?? 0.0,
+      tileWidth: tileWidth,
       tileCount: tileCount,
+      tileFrom: tileFrom,
+      tileTo: tileTo,
+      tileOffset: tileOffset,
       normalX: normalX,
       normalZ: normalZ,
       twoSided: options.twoSided ?? false,
