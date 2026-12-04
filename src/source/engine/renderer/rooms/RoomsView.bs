@@ -51,6 +51,8 @@ namespace BGE
     private orderPool = [] as integer[][]
     private portalPool = [] as integer[][]
     private savePool = [] as float[][]
+    ' rays past the draw distance (segment, first ray, last ray)
+    private farPool = [] as integer[][]
     ' Whether each room is being visited further up the walk
     private roomOnPath = [] as boolean[]
     private trimFirst as integer = 0
@@ -168,17 +170,23 @@ namespace BGE
         m.orderPool.push([] as integer[])
         m.portalPool.push([] as integer[])
         m.savePool.push([] as float[])
+        m.farPool.push([] as integer[])
       end while
       order = m.orderPool[depth] as integer[]
       portals = m.portalPool[depth] as integer[]
+      far = m.farPool[depth] as integer[]
       order.Clear()
       portals.Clear()
-      m.cullRoom(r, first, last, order, portals)
+      far.Clear()
+      m.cullRoom(r, first, last, order, portals, far)
       m.partsInView += order.count()
       ' rays closed in one stacked opening's window open again in the next, so the count is
       ' meaningless here
       m.walkOpenRays = 1000000
       m.walkParts(order)
+      if far.count() > 0
+        m.recordFarSurfaces(far)
+      end if
       m.visitPieceEnd[v] = m.pieceCount
       m.visitFloorRunEnd[v] = m.floorRunCount
       m.visitCeilingRunEnd[v] = m.ceilingRunCount
@@ -389,10 +397,159 @@ namespace BGE
       return a <= b
     end function
 
+    ' Adds the rays from slope t0 to t1 (either way round), within first..last, to `far` as
+    ' (segment n, first ray, last ray).
+    private sub pushFarRays(far as integer[], n as integer, t0 as float, t1 as float, first as integer, last as integer)
+      if t0 > t1
+        tmp = t0
+        t0 = t1
+        t1 = tmp
+      end if
+      a = int((t0 - m.firstTan) / m.tanStep)
+      b = int((t1 - m.firstTan) / m.tanStep)
+      if a < first
+        a = first
+      end if
+      if b > last
+        b = last
+      end if
+      if a <= b
+        far.push(n)
+        far.push(a)
+        far.push(b)
+      end if
+    end sub
+
+    ' Records the room's floor and ceiling out to the draw distance on the rays in `far` (from
+    ' cullRoom()) still open: no wall stands within it there, so nothing else would.
+    private sub recordFarSurfaces(far as integer[])
+      drawDistance = m.walkDrawDistance
+      oy = m.originY
+      low = m.rayLow
+      high = m.rayHigh
+      closeDepth = m.rayCloseDepth
+      floorHeights = m.segSurfaceFloor
+      ceilingHeights = m.segSurfaceCeiling
+      canvasHeight = m.frameHeight + 0.0
+      ' pitched, a slice reaches under the strip edge bounding its window (see walkParts())
+      pitched = m.walkPitched
+      floorRise = m.rayFloorRise
+      ceilingRise = m.rayCeilingRise
+      riseScale = 1.0
+      if m.lodDepth > 0 and drawDistance > m.lodDepth
+        riseScale = 2.0
+      end if
+      floorN = m.floorCount
+      floorRuns = m.floorRunCount
+      ceilingN = m.ceilingCount
+      ceilingRuns = m.ceilingRunCount
+      for j = 0 to far.count() - 1 step 3
+        seg = far[j]
+        a = far[j + 1]
+        b = far[j + 2]
+        floorS = floorHeights[seg]
+        ceilS = ceilingHeights[seg]
+        dyF = floorS - oy
+        dyC = ceilS - oy
+        eF = dyF / drawDistance
+        eC = dyC / drawDistance
+        if floorN + b - a + 1 >= m.floorRay.count() or ceilingN + b - a + 1 >= m.floorRay.count()
+          m.growSurfaces(m.floorRay.count() + (b - a + 1) * 2)
+        end if
+        floorLastRay = -2
+        ceilingLastRay = -2
+        ' right to left, as walkParts() lists a run's slices
+        for i = b to a step -1
+          rLow = low[i]
+          rHigh = high[i]
+          if rLow < rHigh and dyF < 0 and eF > rLow
+            eTop = eF
+            topRise = 0.0
+            if eTop > rHigh
+              eTop = rHigh
+              if pitched
+                topRise = floorRise[i] * riseScale
+              end if
+            end if
+            rowTop = m.slopeRow(eTop, 0.0) - topRise
+            if rowTop < 0
+              rowTop = 0.0
+            end if
+            rowBottom = m.slopeRow(rLow, canvasHeight)
+            if pitched
+              rowBottom += ceilingRise[i] * riseScale
+              if rowBottom > canvasHeight
+                rowBottom = canvasHeight
+              end if
+            end if
+            if rowTop < rowBottom
+              if floorLastRay <> i + 1
+                m.floorRunY[floorRuns] = floorS
+                m.floorRunSegment[floorRuns] = seg
+                m.floorRunFirst[floorRuns] = floorN
+                floorRuns++
+              end if
+              floorLastRay = i
+              m.floorRay[floorN] = i
+              m.floorTop[floorN] = rowTop
+              m.floorBottom[floorN] = rowBottom
+              floorN++
+            end if
+            rLow = eTop
+            low[i] = rLow
+          end if
+          if rLow < rHigh and dyC > 0 and eC < rHigh
+            eBottom = eC
+            bottomRise = 0.0
+            if eBottom < rLow
+              eBottom = rLow
+              if pitched
+                bottomRise = ceilingRise[i] * riseScale
+              end if
+            end if
+            rowTop = m.slopeRow(rHigh, 0.0)
+            if pitched
+              rowTop -= floorRise[i] * riseScale
+              if rowTop < 0
+                rowTop = 0.0
+              end if
+            end if
+            rowBottom = m.slopeRow(eBottom, canvasHeight) + bottomRise
+            if rowBottom > canvasHeight
+              rowBottom = canvasHeight
+            end if
+            if rowTop < rowBottom
+              if ceilingLastRay <> i + 1
+                m.ceilingRunY[ceilingRuns] = ceilS
+                m.ceilingRunSegment[ceilingRuns] = seg
+                m.ceilingRunFirst[ceilingRuns] = ceilingN
+                ceilingRuns++
+              end if
+              ceilingLastRay = i
+              m.ceilingRay[ceilingN] = i
+              m.ceilingTop[ceilingN] = rowTop
+              m.ceilingBottom[ceilingN] = rowBottom
+              ceilingN++
+            end if
+            rHigh = eBottom
+            high[i] = rHigh
+          end if
+          if rLow >= rHigh
+            closeDepth[i] = drawDistance
+          end if
+        end for
+      end for
+      m.floorCount = floorN
+      m.floorRunCount = floorRuns
+      m.ceilingCount = ceilingN
+      m.ceilingRunCount = ceilingRuns
+    end sub
+
     ' Lists room r's parts facing the eye within rays first..last into `order` (as
     ' WallsView.cullParts() does), and its openings into `portals` as (part, first ray, last
-    ' ray). An opening the eye stands in leads on over first..last.
-    private sub cullRoom(r as integer, first as integer, last as integer, order as integer[], portals as integer[])
+    ' ray), and the rays where its parts lie past the draw distance into `far` as (segment,
+    ' first ray, last ray). An opening the eye stands in leads on over first..last.
+    private sub cullRoom(r as integer, first as integer, last as integer, order as integer[], portals as integer[], far as integer[])
       level = m.level
       s0 = level.roomFirstSegment[r]
       s1 = s0 + level.roomSegmentCount[r] - 1
@@ -449,27 +606,49 @@ namespace BGE
           aS = dax * rx + daz * rz
           bf = dbx * lfx + dbz * lfz
           bS = dbx * rx + dbz * rz
-          if not ((af < near and bf < near) or (af >= drawDistance and bf >= drawDistance))
+          if af < near and bf < near
+            ' behind the near distance
+          else if af >= drawDistance and bf >= drawDistance
+            ' past the draw distance: its rays get the room's floor and ceiling out to it
+            m.pushFarRays(far, n, aS / af, bS / bf, first, last)
+          else
             segAf[n] = af
             segAs[n] = aS
             segBf[n] = bf
             segBs[n] = bS
-            ' which end the near distance cut: 0 neither, 1 the start, 2 the end
-            cutNear = 0
+            ' which ends the near or draw distance cut
+            cutA = false
+            cutB = false
             if af < near
               u = (near - af) / (bf - af)
               aS = aS + (bS - aS) * u
               af = near
-              cutNear = 1
+              cutA = true
             else if bf < near
               u = (near - af) / (bf - af)
               bS = aS + (bS - aS) * u
               bf = near
-              cutNear = 2
+              cutB = true
+            end if
+            if af >= drawDistance
+              u = (drawDistance - af) / (bf - af)
+              farT = aS / af
+              aS = aS + (bS - aS) * u
+              af = drawDistance
+              cutA = true
+              m.pushFarRays(far, n, farT, aS / af, first, last)
+            else if bf >= drawDistance
+              u = (drawDistance - af) / (bf - af)
+              farT = bS / bf
+              bS = aS + (bS - aS) * u
+              bf = drawDistance
+              cutB = true
+              m.pushFarRays(far, n, bS / bf, farT, first, last)
             end if
             ta = aS / af
             tb = bS / bf
-            if ta > tb
+            aFirst = ta <= tb
+            if not aFirst
               tmp = ta
               ta = tb
               tb = tmp
@@ -479,12 +658,19 @@ namespace BGE
             ' rays whose whole strip the part spans (see WallsView.cullParts())
             segFullFirst[n] = a + 1
             segFullLast[n] = b - 1
-            if cutNear > 0
-              ' the cut end carries on behind the eye, so its strip is whole
-              if (cutNear = 1) = (aS / af <= bS / bf)
+            ' a cut end carries on (behind the eye, or past the draw distance), so its strip is whole
+            if cutA
+              if aFirst
                 segFullFirst[n] = a
               else
                 segFullLast[n] = b
+              end if
+            end if
+            if cutB
+              if aFirst
+                segFullLast[n] = b
+              else
+                segFullFirst[n] = a
               end if
             end if
             if a < first
