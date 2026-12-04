@@ -49,7 +49,7 @@ connected, the built-in page also sends its standard-mapping face/menu buttons u
 these same names (alongside their raw numeric index, e.g. `"0"`), so a binding to
 `"ok"`/`"b"`/`"back"` works for a touch tap, a remote press, and a real controller
 button with no extra binding needed - see "Simulator gamepad buttons" below.
-The gamepad's X/Y also send `"x"`/`"y"` (and L1/R1 send `"l1"`/`"r1"`), and its D-pad
+The gamepad's X/Y also send `"x"`/`"y"` (L1/R1 send `"l1"`/`"r1"`, L2/R2 `"l2"`/`"r2"`, and the stick clicks L3/R3 `"l3"`/`"r3"`), and its D-pad
 sends `"up"`/`"down"`/`"left"`/`"right"` and drives stick `"1"` while held. Controller
 input reaches `gameUi` widgets' `onInput()` too (not just entities and the focus
 system), so a custom widget can handle a gamepad press the same as a remote one.
@@ -94,6 +94,41 @@ end sub
 `bindAxis`'s axis falls back to the remote d-pad whenever the bound
 controller stick reads neutral, so binding once supports both input
 sources automatically.
+
+## First-person controls
+
+`BGE.FirstPersonControls` is a ready-made first-person scheme over `game.controls`:
+
+```brighterscript
+fps = new BGE.FirstPersonControls(game.controls)
+fps.bindDefaults()   ' move/look axes, plus the "fire", "alt", "reload" and "menu" actions
+
+' each frame
+fps.update(dt)
+wanted = fps.getWantedMove()                      ' world-space x/z delta, y = 0
+eye = collideWithWalls(eye, wanted)               ' your own collision
+fps.applyToCamera(camera, eye)
+if game.controls.isActionPressed("fire") then ...
+```
+
+Pass options as the second argument (`walkSpeed`, `strafeSpeed`, `turnSpeed`, `pitchSpeed`,
+`deadZone`, `lookExponent`, `minPitch`, `maxPitch`, `invertLook`, or other axis names with
+`moveAxis`/`lookAxis`). `yaw` and `pitch` are readable and writable; yaw 0 faces -z.
+
+| Action | Remote | Controller |
+| --- | --- | --- |
+| move / look | d-pad (see below) | left stick walks and strafes, right stick turns and pitches |
+| `fire` | OK, R2 | R2 (A also fires: it sends `"ok"`) |
+| `alt` | L2 | L2 |
+| `reload` | X, Replay | X |
+| `menu` | Options | Start / Menu (sends `"back"`) |
+
+Remote Back is left to your game (`input.isRemoteBack()`).
+
+With only a remote there is no second stick, so it plays like classic DOOM: up/down walk
+forward/back, left/right turn, and there is no strafe or pitch. `update()` picks between the
+two each frame from whether a controller stick has any data, and `isDualStick()` tells you
+which is active (e.g. to choose a hint line).
 
 ## Multiple controllers
 
