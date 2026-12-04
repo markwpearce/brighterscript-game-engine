@@ -1606,7 +1606,7 @@ default); turn that off to light the layer with `viewLayer.renderer.addLight()` 
 Give a view-layer drawable no owner, and don't also add it to an entity, which would draw it in the
 world too (an owner's transform applies on top of `offset`, and a destroyed owner's drawables
 leave the layer). A scene change empties the layer (`viewLayer.clear()`), so add the held items
-again in the new scene's `onCreate()`. The layer is made on the first `getViewLayer()` call, and
+again in the new scene's `onCreate()` (or, from a persistent entity, in its `onChangeScene()`). The layer is made on the first `getViewLayer()` call, and
 draws nothing while empty, so a game without one pays nothing.
 
 A still, unshaded model in the layer repeats its last blit through the renderer's draw replay
