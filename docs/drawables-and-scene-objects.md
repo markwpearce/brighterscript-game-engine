@@ -1334,6 +1334,39 @@ ceiling in front of each wall reaching above it (at its top), in runs of consecu
 It treats every wall's foot as floor and its top as ceiling, so it suits levels built that way
 (rooms and steps): a floating ledge or a lintel then hides what's below or above it too.
 
+### Fitting the texture to a wall
+
+By default a wall's texture stretches up it (whole copies, `tileHeight` rounded) and repeats
+along it at `tileWidth` from the wall's start. To draw true-size copies instead, set a fit per
+axis and say where the copies line up:
+
+```brighterscript
+' bricks the same size on every wall, lined up with world height 0 and along each wall's line,
+' so courses run on across a low wall, a tall one behind it and the gap between two walls
+fit = {
+  tileWidth: 64, tileHeight: 32,
+  verticalFit: BGE.WallTextureFit.repeat, verticalAnchor: BGE.WallVerticalAnchor.world,
+  horizontalFit: BGE.WallTextureFit.repeat, horizontalAnchor: BGE.WallHorizontalAnchor.world
+}
+low = BGE.createWallSegment(BGE.Math.VectorOps.create(0, 0, 0), BGE.Math.VectorOps.create(256, 0, 0), 0, 48, "brick", fit)
+tall = BGE.createWallSegment(BGE.Math.VectorOps.create(320, 0, 0), BGE.Math.VectorOps.create(512, 0, 0), 16, 160, "brick", fit)
+```
+
+- `verticalFit`: `stretch` (default) or `repeat`. With `repeat`, `verticalAnchor` puts a whole
+  copy at the wall's foot (`bottom`, the default), at its top (`top`), or lines copies up with
+  height 0 (`world`), so walls with different feet and tops share brick courses.
+- `horizontalFit`: `repeat` (default) or `stretch` (`tileWidth` rounded so whole copies fit).
+  With `repeat`, `horizontalAnchor` starts a copy at the wall's start (`start`, the default),
+  ends one at its end (`finish`), or lines copies up along the wall's line from the world origin
+  (`world`), so walls on one line carry the pattern on.
+- A wall cut from a longer edge can pass `edgeOffset` (how far along the edge it starts) and
+  `edgeLength`, so `start` and `finish` measure from the edge's ends instead of the wall's.
+
+Repeating costs nothing per frame: a repeated wall draws from columns cut to just the texel rows
+it shows (cached per texture and row range, all from one stacked copy of the texture), scaled to
+the wall as before. A range that needs more than `maxColumnHeight` pixels of stacked copies
+stretches whole copies instead.
+
 ### Grid mazes (`DrawableGridWalls`)
 
 For a Wolfenstein-style maze, describe the grid as rows of characters, say which characters are
@@ -1475,6 +1508,25 @@ walls facing inwards (an outline listed the other way is reversed for you). A co
 several convex rooms sharing open edges, which costs nothing. Per edge (`edges[i]`, for the edge
 from `outline[i]` to `outline[i + 1]`) you can force a wall (`{solid: true}`) or narrow the
 opening to a window (`{openingBottom: 60, openingTop: 140}`, on both sides).
+
+**Wall textures.** Walls stretch their texture up and repeat it along from each wall's start, as
+with `DrawableWalls`, so a lintel or step squashes a whole copy and the pattern restarts either
+side of a doorway. For true-size bricks that line up across lintels, steps and doorways, give
+the level a fit (see [Fitting the texture to a wall](#fitting-the-texture-to-a-wall)):
+
+```brighterscript
+fit = {
+  verticalFit: BGE.WallTextureFit.repeat, verticalAnchor: BGE.WallVerticalAnchor.world,
+  horizontalFit: BGE.WallTextureFit.repeat, horizontalAnchor: BGE.WallHorizontalAnchor.world
+}
+level = new BGE.DrawableRoomLevel(invalid, rooms, textures, {isShaded: true, wallTextureFit: fit})
+```
+
+A room's own `wallTextureFit` overrides the level's field by field (a cellar whose stones start
+at its floor: `{verticalAnchor: BGE.WallVerticalAnchor.bottom}`). Once any fit is set, `start`
+and `finish` measure from the ends of the room's whole edge, not each piece the openings cut it
+into, so the pattern carries across the openings. Set `wallTextureFit` in the constructor's
+`args`, or call `setRooms()` after changing it.
 
 **Rooms over rooms.** Connections come from shared edges and heights, never from where rooms
 sit in plan, so an upstairs room can lie over a downstairs one. A stairwell is a tall room whose

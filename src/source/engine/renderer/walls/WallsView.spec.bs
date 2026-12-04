@@ -3,6 +3,7 @@ import "WallsBsp.bs"
 import "WallsView.bs"
 import "../cameras/Camera3d.bs"
 import "../../../math/vector.bs"
+import "WallsWalkCompare.spec.bs"
 
 namespace tests
 
@@ -211,6 +212,50 @@ namespace tests
       end for
     end function
 
+    @it("steps each ray's depth along a wall on the pitched path to the same pieces and surfaces as solving it")
+    function _()
+      ' a hub ringed by a step, a lintel and a pillar, then a tall outer wall, all facing in
+      segs = [] as BGE.WallSegment[]
+      boxes = [[150.0, 0.0, 12.0], [150.0, 200.0, 240.0], [300.0, 0.0, 240.0]]
+      for each ring in boxes
+        half = ring[0]
+        corners = [[-half, -half], [half, -half], [half, half], [-half, half]]
+        for i = 0 to 3
+          a = corners[i]
+          b = corners[(i + 1) mod 4]
+          segs.push(BGE.createWallSegment(BGE.Math.VectorOps.create(b[0], 0, b[1]), BGE.Math.VectorOps.create(a[0], 0, a[1]), ring[1], ring[2], "stone"))
+        end for
+      end for
+      segs.push(BGE.createWallSegment(BGE.Math.VectorOps.create(-60, 0, -200), BGE.Math.VectorOps.create(-100, 0, -230), 0, 240, "stone", {twoSided: true}))
+      bsp = new BGE.WallsBsp(segs)
+      checked = 0
+      for each eye in [[30.0, 100.0, 20.0], [-120.0, 60.0, 130.0], [0.0, 180.0, -100.0]]
+        m.camera.position = BGE.Math.VectorOps.create(eye[0], eye[1], eye[2])
+        for each view in [[0.0, -0.17], [0.5, -0.4], [2.3, 0.2], [4.0, -0.6], [1.2, -0.05]]
+          heading = view[0]
+          pitch = view[1]
+          m.camera.orientation = BGE.Math.VectorOps.create(-sin(heading) * cos(pitch), sin(pitch), -cos(heading) * cos(pitch))
+          m.camera.computeWorldToCameraMatrix()
+          for each surfaces in [true, false]
+            stepped = new BGE.WallsView(segs, bsp)
+            stepped.recordSurfaces = surfaces
+            stepped.lodDepth = 250
+            m.assertTrue(stepped.update(m.camera, 8))
+            m.assertTrue(stepped.usedPitchedPath)
+            exact = new BGE.WallsView(segs, bsp)
+            exact.recordSurfaces = surfaces
+            exact.lodDepth = 250
+            exact.stepRays = false
+            m.assertTrue(exact.update(m.camera, 8))
+            difference = tests.wallsWalkDifference(stepped, exact)
+            m.assertEqual("", difference, `eye ${FormatJson(eye)} view ${FormatJson(view)} surfaces ${surfaces}: ${difference}`)
+            checked += stepped.pieceCount
+          end for
+        end for
+      end for
+      m.assertTrue(checked > 1000)
+    end function
+
     @it("closes an outer ray pitched down at a wall reaching the canvas's side, short of its top")
     function _()
       ' 35 degrees down the canvas's top row is 0.099 below level everywhere, but the outermost
@@ -275,6 +320,60 @@ namespace tests
       m.assertTrue(near.pieceCount > 100)
     end function
 
+    @it("starts a walk reusing a view's pieces level, narrow and unlinked")
+    function _()
+      wall = BGE.createWallSegment(BGE.Math.VectorOps.create(600, 0, -500), BGE.Math.VectorOps.create(-600, 0, -1500), 0, 120, "stone")
+      view = new BGE.WallsView([wall], new BGE.WallsBsp([wall]))
+      view.lodDepth = 400
+      ' pitched first, leaving leans, wide pieces and links behind
+      pitch = -20 * BGE.Math.PI / 180
+      m.camera.orientation = BGE.Math.VectorOps.create(0, sin(pitch), -cos(pitch))
+      m.camera.computeWorldToCameraMatrix()
+      m.assertTrue(view.update(m.camera, 8))
+      m.assertTrue(view.usedPitchedPath)
+      pitchedCount = view.pieceCount
+      m.camera.orientation = BGE.Math.VectorOps.create(0, 0, -1)
+      m.camera.computeWorldToCameraMatrix()
+      view.lodDepth = 0
+      m.assertTrue(view.update(m.camera, 8))
+      m.assertFalse(view.usedPitchedPath)
+      m.assertTrue(view.pieceCount > 0 and pitchedCount > 0)
+      rays = view.getPieceRays()
+      for k = 0 to view.pieceCount - 1
+        m.assertEqual(0.0, view.pieceAngle[k], `piece ${k} lean`)
+        m.assertFalse(view.pieceWide[k], `piece ${k} wide`)
+        m.assertTrue(rays[k] >= 0, `piece ${k} on a ray`)
+      end for
+      ' one wall: every ray's list is one piece
+      for i = 0 to view.rayCount - 1
+        k = view.rayFirstPiece[i]
+        if k >= 0
+          m.assertEqual(i, rays[k])
+          m.assertEqual(-1, view.pieceNext[k], `ray ${i}`)
+        end if
+      end for
+    end function
+
+    @it("starts a walk without the links a previous walk left")
+    function _()
+      ' facing -z every ray links the short wall's piece to the tall one's behind it
+      behind = BGE.createWallSegment(BGE.Math.VectorOps.create(-1000, 0, 300), BGE.Math.VectorOps.create(1000, 0, 300), 0, 1000, "stone")
+      walls = [m.across(-300, 1000), m.across(-100, 20, true), behind]
+      bsp = new BGE.WallsBsp(walls)
+      view = new BGE.WallsView(walls, bsp)
+      m.assertTrue(view.update(m.camera, 8))
+      mid = int(view.rayCount / 2)
+      m.assertTrue(view.pieceNext[view.rayFirstPiece[mid]] >= 0)
+      ' facing +z only the wall behind shows, one piece a ray, in the slots those took
+      m.camera.orientation = BGE.Math.VectorOps.create(0, 0, 1)
+      m.camera.computeWorldToCameraMatrix()
+      m.assertTrue(view.update(m.camera, 8))
+      m.assertTrue(view.pieceCount > 0)
+      for k = 0 to view.pieceCount - 1
+        m.assertEqual(-1, view.pieceNext[k], `piece ${k}`)
+      end for
+    end function
+
     @it("widens a receding far strip only over a ray it covers")
     function _()
       ' a far wall seen at a slant, so its strips shrink from ray to ray
@@ -284,10 +383,11 @@ namespace tests
       far.lodDepth = 400
       m.assertTrue(far.update(m.camera, 8))
       m.assertTrue(far.pieceCount < full.pieceCount)
+      farRays = far.getPieceRays()
       for k = 0 to far.pieceCount - 1
         if far.pieceWide[k]
           ' the strip it replaced, on the ray left of its own
-          j = full.rayFirstPiece[far.pieceRay[k] - 1]
+          j = full.rayFirstPiece[farRays[k] - 1]
           m.assertTrue(far.pieceY[k] >= full.pieceY[j] - 0.01, `piece ${k} foot`)
           m.assertTrue(far.pieceY[k] - far.pieceLength[k] <= full.pieceY[j] - full.pieceLength[j] + 0.01, `piece ${k} top`)
         end if
@@ -323,13 +423,14 @@ namespace tests
     ' it, along each segment.
     private function smallestOverlap(view as BGE.WallsView) as float
       smallest = 1.0e30
+      rays = view.getPieceRays()
       for k = 0 to view.pieceCount - 1
         for j = 0 to view.pieceCount - 1
-          firstRay = view.pieceRay[j]
+          firstRay = rays[j]
           if view.pieceWide[j]
             firstRay--
           end if
-          if view.pieceSegment[j] = view.pieceSegment[k] and firstRay = view.pieceRay[k] + 1 and not view.pieceClip[k] and not view.pieceClip[j]
+          if view.pieceSegment[j] = view.pieceSegment[k] and firstRay = rays[k] + 1 and not view.pieceClip[k] and not view.pieceClip[j]
             reach = m.overlap(view, k, j)
             if reach < smallest
               smallest = reach
@@ -385,6 +486,7 @@ namespace tests
           m.assertTrue(view.update(m.camera, 8))
           m.assertTrue(view.floorCount > 20)
           m.assertTrue(view.ceilingCount > 20)
+          rays = view.getPieceRays()
           for k = 0 to view.pieceCount - 1
             if not view.pieceClip[k]
               a = view.pieceAngle[k] / 57.29578
@@ -399,7 +501,7 @@ namespace tests
               else
                 topLow = topY - w * sin(a)
               end if
-              firstRay = view.pieceRay[k]
+              firstRay = rays[k]
               if view.pieceWide[k]
                 firstRay--
               end if
@@ -685,12 +787,13 @@ namespace tests
 
     private function innerPieces(view as BGE.WallsView) as object[]
       pieces = []
+      rays = view.getPieceRays()
       for k = 0 to view.pieceCount - 1
         ' and only strips within half a screen of the canvas: the level and pitched paths cut
         ' those reaching further back to it, the general one doesn't
         top = view.pieceY[k] - view.pieceLength[k] * cos(view.pieceAngle[k] * 3.14159265 / 180)
         if view.pieceX[k] < 1270 and view.pieceY[k] < 1078 and top > -358
-          pieces.push({ray: view.pieceRay[k], segment: view.pieceSegment[k], x: view.pieceX[k], y: view.pieceY[k], length: view.pieceLength[k], width: view.pieceWidth[k], angle: view.pieceAngle[k]})
+          pieces.push({ray: rays[k], segment: view.pieceSegment[k], x: view.pieceX[k], y: view.pieceY[k], length: view.pieceLength[k], width: view.pieceWidth[k], angle: view.pieceAngle[k]})
         end if
       end for
       return pieces
