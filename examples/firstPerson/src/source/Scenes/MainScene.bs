@@ -3,9 +3,46 @@
 ' learn from it and reuse snippets freely, but don't publish this example, or a
 ' reskin of it, to the Roku Channel Store or any other game store.
 
+import "../Level/ShipLevel.bs"
+
+' The ship, flown with a free camera (no collision) until the player and drones arrive.
+'
+' Scene args (launch params): at=<x>,<z>,<headingDeg>[,<floorY>[,<pitchDeg>]] (metres) starts
+' the camera there, its eye over the floor of the room at floorY (default the player start);
+' fit=stretch stretches wall textures instead of tiling them true size; tour=1 walks a loop
+' through every deck (for measuring fps), spin=1 turns on the spot.
+'
+' Controls: FirstPersonControls (left stick / d-pad walk, right stick / left-right turn).
+' The eye follows the floor of the room it's over; fast-forward/R1 raises it, rewind/L1 lowers
+' it (held), replay resets that.
 class MainScene extends BGE.GameScene
 
-  private font as roFont
+  private ship as ShipLevel
+  private camera as BGE.Camera3d
+  private fps as BGE.FirstPersonControls
+  private metre = 32.0
+  private eyeHeight = 1.6 * 32.0
+  private eye as BGE.Math.Vector
+  ' the floor the eye is over, and the manual raise on top of it
+  private floorY = 0.0
+  private lift = 0.0
+  private roomHint = -1
+  ' debug: walking the tour, or turning on the spot
+  private touring = false
+  private spinning = false
+  private tourTime = 0.0
+  ' tour stops: x, z (metres), heading (degrees), seconds to get there from the last
+  private tour = [
+    [8.6, -5, 90, 0], [5, -5, 90, 1.5], [0, -4, 90, 2], [0, -4, 0, 1.5], [0, -10.5, 0, 2.5],
+    [0, -18, 0, 3], [0, -18, 180, 2], [0, -6, 180, 4], [4, -1, 180, 2.5], [4, 2.8, 180, 2],
+    [4, 2.8, -90, 1], [8, 2.8, -90, 1.5], [12, 4, -90, 1.5], [12, 4, 90, 2], [4, 2.8, 90, 3],
+    [4, 4.8, 90, 1], [-4.8, 4.8, 90, 4], [-4.8, 4.8, 180, 1], [-4.8, 10.8, 180, 4],
+    [-4.8, 10.8, -90, 1], [0, 10.8, -90, 2], [0, 10.8, 180, 1], [0, 15, 180, 2.5],
+    [0, 15, 0, 2], [-0.8, 10.8, 0, 2], [-0.8, 7.5, 0, 2], [-0.8, 7.5, 180, 2], [-0.8, 10.8, 180, 2],
+    [-0.8, 10.8, -90, 1], [4, 10.8, -90, 2], [7, 10.8, -90, 1.5], [10, 12, -90, 2], [10, 12, 90, 2],
+    [4, 10.8, 90, 3], [4, 10.8, 0, 1], [4, 8, 0, 1.5], [4, 3, 0, 3], [4, -3, 0, 3], [0, -6, 45, 2.5],
+    [0, -8, 0, 2], [0, -8, 0, 3]
+  ]
 
   sub new(game as BGE.Game)
     super(game)
@@ -13,19 +50,145 @@ class MainScene extends BGE.GameScene
   end sub
 
   override sub onCreate(args as roAssociativeArray)
-    m.font = CreateObject("roFontRegistry").GetDefaultFont(36, true, false)
+    params = new BGE.LaunchParams(args)
     skyBmp = m.game.getBitmap("sky")
     skyRegion = CreateObject("roRegion", skyBmp, 0, 0, skyBmp.GetWidth(), skyBmp.GetHeight())
     m.addDrawable("sky", new BGE.DrawableSkybox(m, skyRegion))
+
+    fit = {
+      verticalFit: BGE.WallTextureFit.repeat,
+      verticalAnchor: BGE.WallVerticalAnchor.world,
+      horizontalFit: BGE.WallTextureFit.repeat,
+      horizontalAnchor: BGE.WallHorizontalAnchor.world
+    } as BGE.WallTextureFitOptions
+    if params.getString("fit") = "stretch"
+      fit = {} as BGE.WallTextureFitOptions
+    end if
+    m.ship = new ShipLevel(m, fit)
+    if not m.ship.ok
+      return
+    end if
+    m.addDrawable("ship", m.ship.level)
+    for each light in m.ship.lights
+      m.addLight(light)
+    end for
+
+    m.camera = m.game.canvas.renderer.camera as BGE.Camera3d
+    m.camera.maxDrawDistance = 40 * m.metre
+    m.fps = new BGE.FirstPersonControls(m.game.controls)
+    m.fps.bindDefaults()
+    m.game.controls.bindAction("flyUp", "fastforward", "r1")
+    m.game.controls.bindAction("flyDown", "rewind", "l1")
+    m.game.controls.bindAction("flyReset", "replay", "y")
+
+    start = m.ship.playerStart
+    x = start.x
+    z = start.z
+    heading = start.heading
+    m.floorY = 0
+    at = params.getString("at")
+    if at <> ""
+      parts = at.split(",")
+      if parts.count() >= 2
+        x = val(parts[0]) * m.metre
+        z = val(parts[1]) * m.metre
+      end if
+      if parts.count() >= 3
+        heading = val(parts[2])
+      end if
+      if parts.count() >= 4
+        m.floorY = val(parts[3]) * m.metre
+      end if
+      if parts.count() >= 5
+        m.fps.pitch = BGE.Math.Clamp(val(parts[4]) * BGE.Math.PI / 180, m.fps.minPitch, m.fps.maxPitch)
+      end if
+    end if
+    m.fps.yaw = heading * BGE.Math.PI / 180
+    m.eye = BGE.Math.VectorOps.create(x, m.floorY + m.eyeHeight, z)
+    m.touring = params.getString("tour") = "1"
+    m.spinning = params.getString("spin") = "1"
+    m.followFloor(0, true)
+    m.fps.applyToCamera(m.camera, m.eye)
   end sub
 
-  ' Placeholder until the ship is built (see specs/2026-12-04-first-person-shooter-design.md)
-  override sub onDrawEnd(renderObj as BGE.Renderer, uiRenderObj as BGE.Renderer)
-    uiRenderObj.drawText("FIRST PERSON", 640, 360, &hFFFFFFFF, m.font, "center", "center")
+  override sub onUpdate(dt as float)
+    if invalid = m.fps
+      return
+    end if
+    if m.touring
+      m.advanceTour(dt)
+    else
+      m.fps.update(dt)
+      move = m.fps.getWantedMove()
+      m.eye.x += move.x
+      m.eye.z += move.z
+      if m.spinning
+        m.fps.yaw = BGE.Math.wrapAngle(m.fps.yaw + dt * 0.5)
+      end if
+    end if
+    controls = m.game.controls
+    if controls.isActionHeld("flyUp")
+      m.lift += 2 * m.metre * dt
+    else if controls.isActionHeld("flyDown")
+      m.lift -= 2 * m.metre * dt
+    end if
+    if controls.isActionPressed("flyReset")
+      m.lift = 0
+    end if
+    m.followFloor(dt, false)
+    m.fps.applyToCamera(m.camera, m.eye)
+  end sub
+
+  ' Eases the eye to eyeHeight (plus the lift) over the floor of the room it's in; out of every
+  ' room, or over open space, it stays at the last floor.
+  private sub followFloor(dt as float, snap as boolean)
+    probe = BGE.Math.VectorOps.create(m.eye.x, m.floorY + m.metre, m.eye.z)
+    room = m.ship.level.findRoom(probe, m.roomHint)
+    if room >= 0 and not m.ship.isSpace[room]
+      m.roomHint = room
+      m.floorY = m.ship.level.getRoomFloor(room)
+    end if
+    target = m.floorY + m.eyeHeight + m.lift
+    if snap
+      m.eye.y = target
+    else
+      m.eye.y += (target - m.eye.y) * BGE.Math.Min(1, dt * 8)
+    end if
+  end sub
+
+  ' Moves the eye along the tour (looping), easing heading by the short way round.
+  private sub advanceTour(dt as float)
+    m.tourTime += dt
+    total = 0.0
+    for each pose in m.tour
+      total += pose[3]
+    end for
+    t = m.tourTime - int(m.tourTime / total) * total
+    prev = m.tour[0]
+    for i = 1 to m.tour.count() - 1
+      pose = m.tour[i]
+      if t <= pose[3]
+        f = t / pose[3]
+        m.eye.x = (prev[0] + (pose[0] - prev[0]) * f) * m.metre
+        m.eye.z = (prev[1] + (pose[1] - prev[1]) * f) * m.metre
+        dh = pose[2] - prev[2]
+        while dh > 180
+          dh -= 360
+        end while
+        while dh < -180
+          dh += 360
+        end while
+        m.fps.yaw = (prev[2] + dh * f) * BGE.Math.PI / 180
+        m.fps.pitch = 0
+        return
+      end if
+      t -= pose[3]
+      prev = pose
+    end for
   end sub
 
   override sub onInput(input as BGE.GameInput)
-    if input.isButton("back")
+    if input.isRemoteBack()
       m.game.End()
     end if
   end sub
