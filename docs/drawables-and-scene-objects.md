@@ -1574,9 +1574,14 @@ default); turn that off to light the layer with `viewLayer.renderer.addLight()` 
 
 Give a view-layer drawable no owner, and don't also add it to an entity, which would draw it in the
 world too (an owner's transform applies on top of `offset`, and a destroyed owner's drawables
-leave the layer). The layer is made on the first `getViewLayer()` call, and draws nothing while
-empty, so a game without one pays nothing. A still model in it repeats its last blit through the
-renderer's draw replay, like any still model.
+leave the layer). A scene change empties the layer (`viewLayer.clear()`), so add the held items
+again in the new scene's `onCreate()`. The layer is made on the first `getViewLayer()` call, and
+draws nothing while empty, so a game without one pays nothing.
+
+A still, unshaded model in the layer repeats its last blit through the renderer's draw replay
+however the camera moves. A shaded one relights, so draws in full, on every frame the camera moves
+or turns, since the world's lights move in camera space; set `isShaded = false` on a held model that
+doesn't need the world's lighting. Lights are followed only while something in the layer is shaded.
 
 ## Freestanding walls (`DrawableWall`)
 
