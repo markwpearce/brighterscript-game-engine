@@ -16,11 +16,21 @@ steps up to 0.6 m, gravity for bigger drops. It moves room to room only through 
 (sill no higher than a step, head clear), never into a space room, and slides along walls and
 round door jambs. Left stick or d-pad up/down walks, right stick or d-pad left/right turns.
 
+The gun (`src/source/Entities/Gun.bs`) is the `gun.obj` model in the engine's view layer, bottom
+right: it bobs while walking, kicks with a 60 ms muzzle flash on each shot and dips while
+reloading. R2 or OK fires (hold for 5 rounds a second), X or replay reloads (1.2 s; firing empty
+reloads too), 30 rounds a magazine. Shots are hitscan from the eye: the nearest `ShotTarget`
+(the drones extend it and register with `Gun.addTarget()`) whose sphere the ray crosses before a
+wall, floor or ceiling (`ShipLevel.traceShot()`, a walk through the rooms the ray passes). The HUD
+(`src/source/Hud.bs`, drawn on the UI canvas inside the title-safe area) shows a crosshair (red
+for a moment on a hit), the drones left, health and ammo.
+
 Launch params: `at=<x>,<z>,<headingDeg>[,<floorY>[,<pitchDeg>]]` (metres) starts the player
 there, `tour=1` walks a loop through every deck (ignoring input and walls), `spin=1` turns on the
 spot, `fly=1` swaps the player for a free camera with no collision (fast-forward/rewind (R1/L1)
 raise and lower the eye, replay (Y) resets it), `where=1` prints the player's room and position
-each second, `quality=<0-4>` (default Medium), `debug=1` (FPS panel), `perf=1` (`PERF` console
+each second, `gun=0` hides the gun (it still fires), `gunShade=1` lights it with the ship's
+lights, `targets=1` puts a test target (a red disc, three hits) at each drone spawn, `quality=<0-4>` (default Medium), `debug=1` (FPS panel), `perf=1` (`PERF` console
 lines), `fit=stretch`, `splash=0`.
 
 Credits: see `CREDITS.md`.

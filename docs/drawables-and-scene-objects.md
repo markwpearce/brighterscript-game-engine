@@ -1614,6 +1614,11 @@ however the camera moves. A shaded one relights, so draws in full, on every fram
 or turns, since the world's lights move in camera space; set `isShaded = false` on a held model that
 doesn't need the world's lighting. Lights are followed only while something in the layer is shaded.
 
+A held model that bobs redraws in full every frame, and that adds up: examples/firstPerson's
+textured 100-face gun cost about 17 ms a frame on a Roku Ultra unshaded and 30 ms shaded. It bakes
+the model once instead (a `Renderer` on its own bitmap, then the cropped picture as an `Image` in
+the layer at the model's depth, scaled to cover the same pixels), which costs about 1.5 ms.
+
 ## Freestanding walls (`DrawableWall`)
 
 `DrawableWall` is an upright textured quad between two floor points, from `bottom` to `top`,
