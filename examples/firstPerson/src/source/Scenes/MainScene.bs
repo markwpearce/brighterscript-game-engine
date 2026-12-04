@@ -5,7 +5,9 @@
 
 import "../Entities/Gun.bs"
 import "../Entities/Player.bs"
-import "../Entities/TestTarget.bs"
+import "../Entities/Drone.bs"
+import "../Entities/DroneModel.bs"
+import "../Entities/DroneShot.bs"
 import "../Hud.bs"
 import "../Level/ShipLevel.bs"
 
@@ -17,7 +19,11 @@ import "../Level/ShipLevel.bs"
 ' through every deck (for measuring fps), spin=1 turns on the spot; fly=1 swaps the player for
 ' a free camera with no collision (for inspecting the level); where=1 prints the player's room
 ' and position each second; gun=0 hides the gun (it still fires), gun=model draws the live model
-' instead of its baked image and gunShade=1 then lights it with the ship's lights; targets=1 puts a test target (a red disc, three hits) at each drone spawn.
+' instead of its baked image and gunShade=1 then lights it with the ship's lights;
+' drones=<n> places only the first n drone spawns (0: none; they need the player, so fly=1 has
+' none either), drone=<i> only spawn i (from 0).
+'
+' Shoot every drone to win; health 0 is death. Either way OK (fire) restarts the scene.
 '
 ' Controls: FirstPersonControls (left stick / d-pad walk, right stick / left-right turn).
 ' Flying, the eye follows the floor of the room it's over; fast-forward/R1 raises it,
@@ -32,6 +38,15 @@ class MainScene extends BGE.GameScene
   private gun as Gun
   private hud as Hud
   private hudState as HudState
+  private sceneArgs as roAssociativeArray
+  ' drones placed; "" while playing, else "won" or "dead", and seconds since
+  private droneCount = 0
+  private endState = ""
+  private endSeconds = 0.0
+  private titleFont as roFont
+  private messageFont as roFont
+  ' pooled drone shots, enough for every drone near the player to have one in flight
+  private shotPoolSize = 8
   ' debug: the free camera instead of the player
   private flying = false
   ' world units per metre and the eye's height over the floor, from the ship's file
@@ -69,6 +84,15 @@ class MainScene extends BGE.GameScene
   end sub
 
   override sub onCreate(args as roAssociativeArray)
+    ' entered again to restart: start clean
+    m.sceneArgs = args
+    m.player = invalid
+    m.droneCount = 0
+    m.endState = ""
+    m.endSeconds = 0
+    m.tourTime = 0
+    m.lift = 0
+    m.roomHint = -1
     params = new BGE.LaunchParams(args)
     skyBmp = m.game.getBitmap("sky")
     skyRegion = CreateObject("roRegion", skyBmp, 0, 0, skyBmp.GetWidth(), skyBmp.GetHeight())
@@ -142,16 +166,13 @@ class MainScene extends BGE.GameScene
     weapon = new Gun(m.game)
     m.game.addEntity(weapon, {ship: m.ship, controls: m.fps, camera: m.camera, look: m.gunLook(params.getString("gun")), shaded: params.getString("gunShade") = "1"} as GunArgs)
     m.gun = weapon
-    if params.getString("targets") = "1"
-      for each spawn in m.ship.droneSpawns
-        target = new TestTarget(m.game)
-        m.game.addEntity(target, {radius: 0.4 * m.metre})
-        target.position.x = spawn.x
-        target.position.y = spawn.y
-        target.position.z = spawn.z
-        weapon.addTarget(target)
-      end for
+    if invalid <> m.player
+      m.addDrones(weapon, params.getInt("drones", m.ship.droneSpawns.count(), 0), params.getInt("drone", -1))
     end if
+    fonts = CreateObject("roFontRegistry")
+    uiScale = m.game.uiCanvas.getHeight() / 720
+    m.titleFont = fonts.GetDefaultFont(Int(56 * uiScale), true, false)
+    m.messageFont = fonts.GetDefaultFont(Int(24 * uiScale), false, false)
     m.hud = new Hud(m.game)
     m.hudState = {health: 100, maxHealth: 100, ammo: 0, magazineSize: 0, reloading: false, dronesLeft: 0, hitMarker: false} as HudState
     m.hud.resetHealth(100, 100)
@@ -163,6 +184,7 @@ class MainScene extends BGE.GameScene
     end if
     m.updateHud(dt)
     if not m.flying
+      m.updateEnd(dt)
       ' the gun traces shots from the eye's room
       m.gun.room = m.player.room
       ' the player moves itself (it updates after the scene)
@@ -203,6 +225,57 @@ class MainScene extends BGE.GameScene
     m.gun.room = m.roomHint
   end sub
 
+  ' Puts a drone at each of the ship's first `count` spawns (or only spawn `only`, if 0 or more),
+  ' with the shot pool and burst pool they share.
+  private sub addDrones(weapon as Gun, count as integer, only as integer)
+    if count <= 0 and only < 0
+      return
+    end if
+    bursts = new BGE.ParticleBurstPool(m.game)
+    m.game.addEntity(bursts)
+    glow = makeDroneShotGlow()
+    shots = [] as DroneShot[]
+    for i = 1 to m.shotPoolSize
+      shot = new DroneShot(m.game)
+      m.game.addEntity(shot, {ship: m.ship, player: m.player, glow: glow} as DroneShotArgs)
+      shots.push(shot)
+    end for
+    model = m.game.get3dModel("drone")
+    spawns = m.ship.droneSpawns
+    for i = 0 to spawns.count() - 1
+      if (only < 0 and i < count) or i = only
+        spawn = spawns[i]
+        enemy = new Drone(m.game)
+        m.game.addEntity(enemy, {ship: m.ship, player: m.player, model: model, x: spawn.x, y: spawn.y, z: spawn.z, room: spawn.room, shots: shots, bursts: bursts} as DroneArgs)
+        weapon.addTarget(enemy)
+        m.droneCount++
+      end if
+    end for
+  end sub
+
+  ' Watches for the end (every drone down, or the player dead), then OK restarts.
+  private sub updateEnd(dt as float)
+    if m.endState = ""
+      if m.player.health <= 0
+        m.endState = "dead"
+      else if m.droneCount > 0 and m.gun.targetsLeft() = 0
+        m.endState = "won"
+      end if
+      if m.endState <> ""
+        ' dead, the player and gun stop; won, the player can still walk about
+        m.gun.canFire = false
+        if m.endState = "dead"
+          m.player.enabled = false
+        end if
+      end if
+      return
+    end if
+    m.endSeconds += dt
+    if m.endSeconds > 1 and m.game.controls.isActionPressed("fire")
+      m.game.changeScene(m.name, m.sceneArgs)
+    end if
+  end sub
+
   ' The gun= launch param as a Gun look: 0 none, model the live model, else the baked sprite.
   private function gunLook(param as string) as string
     if param = "0"
@@ -229,8 +302,48 @@ class MainScene extends BGE.GameScene
   end sub
 
   override sub onDrawEnd(renderObj as BGE.Renderer, uiRenderObj as BGE.Renderer)
-    if invalid <> m.hud
-      m.hud.draw(uiRenderObj, m.hudState)
+    if invalid = m.hud
+      return
+    end if
+    if invalid <> m.player
+      ' a red flash for a moment on each hit; dead, a steady red
+      alpha = 0
+      if m.endState = "dead"
+        alpha = 90
+      else if m.player.sinceHurt < 0.3
+        alpha = Int(110 * (1 - m.player.sinceHurt / 0.3))
+      end if
+      if alpha > 0
+        center = uiRenderObj.getCanvasCenter()
+        uiRenderObj.drawRectangle(0, 0, center.x * 2, center.y * 2, &hFF200000 + alpha)
+      end if
+    end if
+    m.hud.draw(uiRenderObj, m.hudState)
+    if m.endState <> ""
+      m.drawEndMessage(uiRenderObj)
+    end if
+  end sub
+
+  ' The win or death message, centred (well inside the title-safe area).
+  private sub drawEndMessage(ui as BGE.Renderer)
+    center = ui.getCanvasCenter()
+    title = "SHIP CLEARED"
+    titleColor = &h9CE8FFFF
+    if m.endState = "dead"
+      title = "YOU DIED"
+      titleColor = &hFF5040FF
+    end if
+    titleHeight = m.titleFont.GetOneLineHeight()
+    ' above the crosshair, prompt included
+    top = center.y - titleHeight - m.messageFont.GetOneLineHeight() - Int(40 * center.y / 360)
+    shadow = BGE.Math.Max(1, Int(2 * center.y / 360))
+    ui.drawText(title, center.x + shadow, top + shadow, &h000000C0, m.titleFont, "center")
+    ui.drawText(title, center.x, top, titleColor, m.titleFont, "center")
+    if m.endSeconds > 1
+      prompt = "Press OK to restart"
+      promptTop = top + titleHeight + Int(8 * center.y / 360)
+      ui.drawText(prompt, center.x + shadow, promptTop + shadow, &h000000C0, m.messageFont, "center")
+      ui.drawText(prompt, center.x, promptTop, &hFFFFFFE0, m.messageFont, "center")
     end if
   end sub
 

@@ -1,0 +1,303 @@
+' BrighterScript Game Engine example project.
+' Copyright (c) 2020-2026 Mark Pearce. Licensed under examples/LICENSE (not MIT):
+' learn from it and reuse snippets freely, but don't publish this example, or a
+' reskin of it, to the Roku Channel Store or any other game store.
+
+import "../Level/ShipLevel.bs"
+import "DroneShot.bs"
+import "Player.bs"
+import "ShotTarget.bs"
+
+' What MainScene hands each drone when it adds it.
+interface DroneArgs extends roAssociativeArray
+  ship as ShipLevel
+  player as Player
+  ' the shared mesh (buildDroneModel())
+  model as BGE.Model3d
+  ' world units, and the room it starts in (-1 to find it)
+  x as float
+  y as float
+  z as float
+  room as integer
+  ' the shared shot pool and burst pool
+  shots as DroneShot[]
+  bursts as BGE.ParticleBurstPool
+end interface
+
+' A hovering drone. Idle, it bobs on the spot, and only while the player is within two
+' openings of its room (otherwise it doesn't move at all, so the renderer can leave it parked).
+' It turns alert when the player is that near, within alertRange and in sight (a
+' ShipLevel.traceShot() from it to the eye, a few times a second), then closes to 6-8 m,
+' strafes, and fires a slow DroneShot every 1.5-2.5 s while it can see the player. It stays in
+' its own room and the rooms joined to it by an opening it fits through, and never closer to a
+' wall than its radius. Three hits destroy it, with a spark burst.
+class Drone extends ShotTarget
+
+  ' metres; scaled in onCreate
+  bodyRadius = 0.45
+  alertRange = 15.0
+  nearDistance = 6.0
+  farDistance = 8.0
+  speed = 2.5
+  bobHeight = 0.15
+  hitPoints = 3
+  alert = false
+
+  private ship as ShipLevel
+  private level as BGE.RoomLevel
+  private player as Player
+  private shots as DroneShot[]
+  private bursts as BGE.ParticleBurstPool
+  private body as BGE.DrawableModel
+  private room = -1
+  ' per room: the player there can wake it; it may fly there
+  private wakeRooms as boolean[]
+  private moveRooms as boolean[]
+  ' the height it hovers about (bob is added on top)
+  private baseY = 0.0
+  private bobPhase = 0.0
+  private seesPlayer = false
+  private sightSeconds = 0.0
+  private fireSeconds = 0.0
+  private strafe = 1.0
+  private strafeSeconds = 0.0
+  private unit = 32.0
+
+  sub new(game as BGE.Game)
+    super(game)
+    m.name = "Drone"
+  end sub
+
+  override sub onCreate(args as roAssociativeArray)
+    setup = args as DroneArgs
+    m.ship = setup.ship
+    m.level = setup.ship.level.level
+    m.player = setup.player
+    m.shots = setup.shots
+    m.bursts = setup.bursts
+    u = setup.ship.metre
+    m.unit = u
+    m.bodyRadius *= u
+    m.alertRange *= u
+    m.nearDistance *= u
+    m.farDistance *= u
+    m.speed *= u
+    m.bobHeight *= u
+    m.hitRadius = 0.5 * u
+    m.hitCentreY = 0
+    m.position.x = setup.x
+    m.position.y = setup.y
+    m.position.z = setup.z
+    m.baseY = setup.y
+    m.room = setup.room
+    if m.room < 0
+      m.room = m.level.findRoom(setup.x, setup.y, setup.z)
+    end if
+    m.wakeRooms = m.ship.roomsNear(m.room, 2, 0)
+    m.moveRooms = m.ship.roomsNear(m.room, 1, 2 * m.bodyRadius)
+    ' out of step with each other
+    m.bobPhase = Rnd(0) * 2 * BGE.Math.PI
+    m.sightSeconds = Rnd(0) * 0.3
+    m.fireSeconds = 2 + Rnd(0)
+    m.rotation.y = Rnd(0) * 2 * BGE.Math.PI
+    m.body = new BGE.DrawableModel(m, setup.model, {isShaded: true})
+    m.body.scale = BGE.Math.createScaleVector(u)
+    m.addDrawable("body", m.body)
+  end sub
+
+  override sub onShot(damage as integer, distance as float)
+    m.hitPoints -= damage
+    m.body.flash(&hFFFFFF, 0.1)
+    ' shot at, it knows where the player is
+    m.alert = true
+    if m.hitPoints <= 0
+      m.canBeShot = false
+      u = m.unit
+      style = BGE.ParticlePresets.inUnits({
+        shape: BGE.ParticleShape.Rectangle,
+        count: 18,
+        startColor: &hFFE080,
+        endColor: &hC03010,
+        startSize: 0.09,
+        endSize: 0.03,
+        sizeInWorldUnits: true,
+        lifetime: 0.5,
+        lifetimeSpread: 0.15,
+        speed: 3.0,
+        speedSpread: 1.5,
+        lift: 1.0,
+        liftSpread: 1.0,
+        spreadRadians: BGE.Math.PI,
+        acceleration: BGE.Math.VectorOps.create(0, -9, 0)
+      }, {unitsPerMetre: u} as BGE.ParticlePresetOptions)
+      m.bursts.play(m.position, BGE.Math.VectorOps.create(0, 1, 0), style)
+      m.game.destroyEntity(m)
+    end if
+  end sub
+
+  override sub onUpdate(dt as float)
+    who = m.player
+    ' cheap early out: the player isn't near enough to matter (or is dead)
+    if who.room < 0 or who.health <= 0 or not m.wakeRooms[who.room]
+      m.alert = false
+      return
+    end if
+    m.bobPhase += dt * 2.2
+    if m.bobPhase > 2 * BGE.Math.PI
+      m.bobPhase -= 2 * BGE.Math.PI
+    end if
+    bob = sin(m.bobPhase) * m.bobHeight
+
+    dx = who.position.x - m.position.x
+    dz = who.position.z - m.position.z
+    eyeY = who.feetY + who.eyeHeight
+    dy = eyeY - m.position.y
+    flat = sqr(dx * dx + dz * dz)
+
+    m.sightSeconds -= dt
+    if m.sightSeconds <= 0
+      m.sightSeconds = 0.3
+      m.seesPlayer = false
+      if flat <= m.alertRange or m.alert
+        dist = sqr(flat * flat + dy * dy)
+        if dist > 0
+          m.seesPlayer = m.ship.traceShot(m.room, m.position.x, m.position.y, m.position.z, dx / dist, dy / dist, dz / dist, dist) >= dist - 1
+        end if
+      end if
+      if m.seesPlayer and flat <= m.alertRange
+        m.alert = true
+      end if
+    end if
+
+    if not m.alert
+      ' idle: bob on the spot
+      m.tryMove(m.position.x, m.baseY + bob, m.position.z)
+      return
+    end if
+
+    ' face the player: built facing +z, rotation.y r faces (-sin r, 0, cos r)
+    ux = 0.0
+    uz = 1.0
+    if flat > 0
+      ux = dx / flat
+      uz = dz / flat
+      m.rotation.y = BGE.Math.Atan2(-ux, uz)
+    end if
+    ' close to between near and far, strafing across
+    radial = 0.0
+    if flat > m.farDistance
+      radial = 1.0
+    else if flat < m.nearDistance
+      radial = -1.0
+    end if
+    m.strafeSeconds -= dt
+    if m.strafeSeconds <= 0
+      m.strafeSeconds = 1.5 + Rnd(0) * 1.5
+      m.strafe = -m.strafe
+    end if
+    vx = radial * ux - m.strafe * 0.7 * uz
+    vz = radial * uz + m.strafe * 0.7 * ux
+    length = sqr(vx * vx + vz * vz)
+    if length > 1
+      vx /= length
+      vz /= length
+    end if
+    stepSize = m.speed * dt
+    if stepSize > m.bodyRadius
+      stepSize = m.bodyRadius
+    end if
+    ' hover a little above eye height, inside the room
+    wantY = eyeY + 0.5 * m.unit
+    m.baseY += (wantY - m.baseY) * BGE.Math.Min(1, dt * 1.5)
+    ny = m.baseY + bob
+    if not m.tryMove(m.position.x + vx * stepSize, ny, m.position.z + vz * stepSize)
+      ' blocked: turn the strafe round, and just keep the height this frame
+      m.strafe = -m.strafe
+      m.strafeSeconds = 1.5 + Rnd(0) * 1.5
+      if not m.tryMove(m.position.x, ny, m.position.z)
+        m.baseY = m.position.y - bob
+      end if
+    end if
+
+    m.fireSeconds -= dt
+    if m.fireSeconds <= 0 and m.seesPlayer
+      m.fireSeconds = 1.5 + Rnd(0)
+      m.fire(who.position.x, eyeY - 0.3 * m.unit, who.position.z)
+    end if
+  end sub
+
+  ' Moves to (x, y, z) if that's in a room it may fly in, clear of the floor, ceiling and every
+  ' wall at its height by its radius. Steps are at most the radius, and a wall it can't fit past
+  ' is in the room it's in, so it can't cross a wall.
+  private function tryMove(x as float, y as float, z as float) as boolean
+    level = m.level
+    r = m.bodyRadius
+    found = level.findRoom(x, y, z, m.room)
+    if found < 0
+      return false
+    end if
+    if not m.moveRooms[found]
+      return false
+    end if
+    if y - r < level.roomFloor[found]
+      return false
+    end if
+    if y + r > level.roomCeiling[found] and not level.roomSky[found]
+      return false
+    end if
+    first = level.roomFirstSegment[found]
+    for s = first to first + level.roomSegmentCount[found] - 1
+      if level.segmentPortal[s] < 0
+        seg = level.segments[s]
+        if seg.top > y - r and seg.bottom < y + r
+          ' distance from the point to the segment
+          qx = seg.bx - seg.ax
+          qz = seg.bz - seg.az
+          px = x - seg.ax
+          pz = z - seg.az
+          t = 0.0
+          len2 = qx * qx + qz * qz
+          if len2 > 0
+            t = (px * qx + pz * qz) / len2
+            if t < 0
+              t = 0
+            else if t > 1
+              t = 1
+            end if
+          end if
+          ex = px - qx * t
+          ez = pz - qz * t
+          if ex * ex + ez * ez < r * r
+            return false
+          end if
+        end if
+      end if
+    end for
+    m.position.x = x
+    m.position.y = y
+    m.position.z = z
+    m.room = found
+    return true
+  end function
+
+  ' Launches a free pooled shot at (tx, ty, tz); none free, it holds its fire.
+  private sub fire(tx as float, ty as float, tz as float)
+    for each shot in m.shots
+      if not shot.active
+        dx = tx - m.position.x
+        dy = ty - m.position.y
+        dz = tz - m.position.z
+        dist = sqr(dx * dx + dy * dy + dz * dz)
+        if dist > 0
+          ' from the nose, so it doesn't cover the eye
+          nose = 0.45 * m.unit
+          x = m.position.x - sin(m.rotation.y) * nose
+          z = m.position.z + cos(m.rotation.y) * nose
+          shot.launch(m.room, x, m.position.y, z, dx / dist, dy / dist, dz / dist)
+        end if
+        return
+      end if
+    end for
+  end sub
+
+end class

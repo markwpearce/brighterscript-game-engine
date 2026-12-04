@@ -25,12 +25,20 @@ wall, floor or ceiling (`ShipLevel.traceShot()`, a walk through the rooms the ra
 (`src/source/Hud.bs`, drawn on the UI canvas inside the title-safe area) shows a crosshair (red
 for a moment on a hit), the drones left, health and ammo.
 
+Drones (`src/source/Entities/Drone.bs`, one shared 14-triangle mesh from `DroneModel.bs`) hover
+at the spawns in `ship.json`. While the player is in another part of the ship they don't move at
+all. Once the player is within two openings of a drone's room, it bobs; within 15 m and in sight
+it turns alert, closes to 6-8 m, strafes, and fires a slow glowing bolt (`DroneShot.bs`, 6 m/s,
+10 damage) every 1.5-2.5 s. A drone keeps to its room and the rooms joined to it, clear of the
+walls. Three hits bring one down in a burst of sparks. Down every drone to win; health 0 is death;
+either way OK restarts. On the tour (`tour=1`) the player takes no damage.
+
 Launch params: `at=<x>,<z>,<headingDeg>[,<floorY>[,<pitchDeg>]]` (metres) starts the player
 there, `tour=1` walks a loop through every deck (ignoring input and walls), `spin=1` turns on the
 spot, `fly=1` swaps the player for a free camera with no collision (fast-forward/rewind (R1/L1)
 raise and lower the eye, replay (Y) resets it), `where=1` prints the player's room and position
 each second, `gun=0` hides the gun (it still fires), `gunShade=1` lights it with the ship's
-lights, `targets=1` puts a test target (a red disc, three hits) at each drone spawn, `quality=<0-4>` (default Medium), `debug=1` (FPS panel), `perf=1` (`PERF` console
+lights, `drones=<n>` places only the first n drones (0 for none) and `drone=<i>` only drone i (from 0), `quality=<0-4>` (default Medium), `debug=1` (FPS panel), `perf=1` (`PERF` console
 lines), `fit=stretch`, `splash=0`.
 
 Credits: see `CREDITS.md`.
