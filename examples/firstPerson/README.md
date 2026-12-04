@@ -1,7 +1,42 @@
 # First Person
 
-A first-person spaceship shooter built on BGE room levels (issue #477). Work in progress: the
-design is in `specs/2026-12-04-first-person-shooter-design.md`.
+A first-person spaceship shooter on BGE room levels (#477): walk a ship, shoot the drones
+(three hits each), clear them all to win. The design is in
+`specs/2026-12-04-first-person-shooter-design.md`.
+
+## Run it
+
+From the repo root, `npm run run-example -- firstPerson [key=value ...]` builds, sideloads and
+launches it on your Roku (see the `rokubot-examples` skill). It runs at about 25 fps on a Roku Ultra at
+Medium quality, 13-14 fps on an Express.
+
+## Controls
+
+| | Remote | Gamepad / browser controller |
+| --- | --- | --- |
+| Walk | Up / down | Left stick |
+| Turn | Left / right | Right stick |
+| Fire | OK (hold to repeat) | R2 |
+| Reload | Replay | X |
+| Pause menu | Back or `*` | Back |
+
+Pause offers Resume, Quality (steps through the render quality levels) and Quit, and shows the
+phone/browser controller's address, `http://<roku ip>:8888`. Open that page in a browser on
+the same network to play with its two sticks and Fire / Reload / Back buttons. On the win and
+death screens OK restarts and Back quits.
+
+## Launch params
+
+`at=<x>,<z>,<headingDeg>[,<floorY>[,<pitchDeg>]]` (metres) starts there; `tour=1` walks a loop
+through every deck (no damage, ignores input); `spin=1` turns on the spot; `fly=1` swaps in a
+free camera with no collision (R1/L1 raise and lower it, Y resets); `where=1` prints the room
+and position each second; `drones=<n>` places only the first n drones (0 for none) and
+`drone=<i>` only drone i; `gun=0` hides the gun and `gun=model` draws the live model instead of
+the baked sprite; `gunShade=1` / `gunLight=0` light it with the ship's lights / bake it unlit;
+`quality=<0-4>` (default Medium); `debug=1` FPS panel; `perf=1` PERF console lines and gun
+bake times; `fit=stretch`; `splash=0`.
+
+## How it works
 
 Assets are rebuilt with `tools/prepare-assets.sh` (needs ImageMagick; set `TEXTURES_DIR` and
 `GUNS_DIR` to the downloaded packs). The skybox alone: `tools/make-skybox.sh`.
@@ -40,16 +75,5 @@ either way OK restarts. On the tour (`tour=1`) the player takes no damage.
 The ship's point lights set each area's mood: a dim cargo bay, cool halls, a warm engine room
 and mess, a red bridge, over a low ambient. Lights reach through floors, so the bridge's red
 tints the top of the cargo bay below it.
-
-Back (on the remote or the phone controller) pauses: Resume, Quality (steps through the render
-quality levels) and Quit, with the phone controller's address.
-
-Launch params: `at=<x>,<z>,<headingDeg>[,<floorY>[,<pitchDeg>]]` (metres) starts the player
-there, `tour=1` walks a loop through every deck (ignoring input and walls), `spin=1` turns on the
-spot, `fly=1` swaps the player for a free camera with no collision (fast-forward/rewind (R1/L1)
-raise and lower the eye, replay (Y) resets it), `where=1` prints the player's room and position
-each second, `gun=0` hides the gun (it still fires), `gunShade=1` lights it with the ship's
-lights, `gunLight=0` bakes the gun unlit, `drones=<n>` places only the first n drones (0 for none) and `drone=<i>` only drone i (from 0), `quality=<0-4>` (default Medium), `debug=1` (FPS panel), `perf=1` (`PERF` console
-lines, and how long each gun bake took), `fit=stretch`, `splash=0`.
 
 Credits: see `CREDITS.md`.
