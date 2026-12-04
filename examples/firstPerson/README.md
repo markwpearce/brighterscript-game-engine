@@ -18,8 +18,9 @@ round door jambs. Left stick or d-pad up/down walks, right stick or d-pad left/r
 
 The gun (`src/source/Entities/Gun.bs`) is the `gun.obj` model (46 faces) in the engine's view
 layer, bottom right. It's drawn once into an image, lit by the ship's lights as they fall on the
-eye, and drawn again (about 40 ms on a Roku Ultra) each time you've been in a new room for 0.3 s,
-so it takes on each room's light; turning on the spot doesn't relight it. It bobs while
+eye, and drawn again (about 40 ms on a Roku Ultra) once you've been 0.3 s in a room whose
+strongest light is another one (stair steps and doorways share their neighbours'), so it takes
+on each area's light; turning on the spot doesn't relight it. It bobs while
 walking, kicks with a 60 ms muzzle flash on each shot and dips while reloading. R2 or OK fires
 (hold for 5 rounds a second), X or replay reloads (1.2 s; firing empty reloads too), 30 rounds
 a magazine. Shots are hitscan from the eye: the nearest `ShotTarget`
