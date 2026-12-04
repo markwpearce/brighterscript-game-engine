@@ -16,12 +16,29 @@ interface GunArgs extends roAssociativeArray
   look as string
   ' "model" look only: light it with the ship's lights (dearer still)
   shaded as boolean
+  ' "sprite" look only: bake it lit by the ship's lights as seen from the eye, again in each new
+  ' room the eye settles in
+  lit as boolean
+  ' the eye's room to start with (-1 if not known)
+  room as integer
+  ' print how long each bake took
+  logBakes as boolean
+end interface
+
+' A bake's canvas and renderer, and the image it replaced, kept a few frames (see bake()).
+interface GunBakeHold extends roAssociativeArray
+  frames as integer
+  source as roBitmap
+  renderer as BGE.Renderer
+  replaced as BGE.Drawable
 end interface
 
 ' The held gun, in the view layer, bottom right: it bobs while walking, kicks on each shot with a
 ' 60 ms muzzle flash, and dips while reloading. The gun model, drawn every frame it moves, cost
-' ~17 ms a frame on a Roku Ultra, so by default it's baked once into an image (from the same
-' pose) and that's what moves. Fire ("fire", held for automatic) 5
+' ~17 ms a frame on a Roku Ultra, so by default it's baked into an image (from the same pose)
+' and that's what moves. The bake is lit by the ship's lights as they fall on the eye, and done
+' again once the eye has been in a new room for a moment, so the gun takes each room's light
+' (turning within a room doesn't relight it). Fire ("fire", held for automatic) 5
 ' rounds a second from a 30-round magazine; "reload", or firing empty, reloads in 1.2 s.
 '
 ' Shots are hitscan from the eye along the view: the nearest registered ShotTarget whose sphere
@@ -55,10 +72,20 @@ class Gun extends BGE.GameEntity
   private heldX = 0.0
   private heldY = 0.0
   private heldZ = 0.0
-  ' the bake's canvas and renderer, kept a few frames after it (see bake())
-  private bakeSource as roBitmap = invalid
+  ' what bake() draws, and whether it's lit
+  private bakeModel as BGE.DrawableModel = invalid
+  private bakeScale = 1.0
+  private lit = false
+  private logBakes = false
+  private bakeCount = 0
+  ' the room the image was baked in; the room the eye is settling in, and for how long
+  private bakedRoom = -1
+  private settlingRoom = -1
+  private settlingSeconds = 0.0
+  private bakeHolds = [] as GunBakeHold[]
+  ' lit: the bake's canvas and renderer, kept for the next
+  private bakeTarget as roBitmap = invalid
   private bakeRenderer as BGE.Renderer = invalid
-  private bakeHoldFrames = 0
   private muzzleFlash as BGE.Image = invalid
   private cooldown = 0.0
   private flashSeconds = 0.0
@@ -93,6 +120,10 @@ class Gun extends BGE.GameEntity
     u = setup.ship.metre
     m.unit = u
     m.range *= u
+    m.room = setup.room
+    m.bakedRoom = setup.room
+    m.settlingRoom = setup.room
+    m.logBakes = setup.logBakes
     m.lastEyeX = m.camera.position.x
     m.lastEyeZ = m.camera.position.z
     look = setup.look
@@ -109,7 +140,7 @@ class Gun extends BGE.GameEntity
     m.restYaw = BGE.Math.PI - 0.06
     model = new BGE.DrawableModel(invalid, m.game.get3dModel("gun"))
     model.scale = BGE.Math.createScaleVector(scale)
-    model.isShaded = setup.shaded
+    model.isShaded = setup.shaded or (look = "sprite" and setup.lit)
     model.offset = BGE.Math.VectorOps.create(m.restX, m.restY, m.restZ)
     model.rotation = BGE.Math.VectorOps.create(0, m.restYaw, 0)
     if look = "model"
@@ -119,7 +150,10 @@ class Gun extends BGE.GameEntity
       m.heldY = m.restY
       m.heldZ = m.restZ
     else
-      m.held = m.bake(model, scale)
+      m.bakeModel = model
+      m.bakeScale = scale
+      m.lit = setup.lit
+      m.held = m.bake()
     end if
     m.game.getViewLayer().add(m.held)
 
@@ -171,12 +205,15 @@ class Gun extends BGE.GameEntity
     if m.hitMarkerSeconds > 0
       m.hitMarkerSeconds -= dt
     end if
-    if m.bakeHoldFrames > 0
-      m.bakeHoldFrames--
-      if m.bakeHoldFrames = 0
-        m.bakeSource = invalid
-        m.bakeRenderer = invalid
+    for i = m.bakeHolds.count() - 1 to 0 step -1
+      hold = m.bakeHolds[i]
+      hold.frames--
+      if hold.frames <= 0
+        m.bakeHolds.delete(i)
       end if
+    end for
+    if m.lit and m.room >= 0 and m.room <> m.bakedRoom
+      m.settleInRoom(dt)
     end if
     if not m.canFire
       m.pose(dt)
@@ -316,35 +353,101 @@ class Gun extends BGE.GameEntity
     y = m.restY + dy
     z = m.restZ + dz
 
+    ' counted down after it's shown, so it's drawn at least the frame it starts
     if m.flashSeconds > 0
-      m.flashSeconds -= dt
-      m.muzzleFlash.enabled = m.flashSeconds > 0
+      m.muzzleFlash.enabled = true
       flashOffset = m.muzzleFlash.offset
       flashOffset.x = x + m.muzzleX
       flashOffset.y = y + m.muzzleY
       flashOffset.z = z + m.muzzleZ
+      m.flashSeconds -= dt
+    else if m.muzzleFlash.enabled
+      m.muzzleFlash.enabled = false
     end if
   end sub
 
-  ' Draws the model once, at rest, onto a canvas-sized bitmap the way the view layer would, and
-  ' returns it cropped to the model as an image placed in camera space to cover the same
-  ' pixels (heldX/Y/Z): moving it is then one blit.
-  private function bake(model as BGE.DrawableModel, scale as float) as BGE.Image
+  ' The eye is in a room the image wasn't baked in: once it has stayed there a moment (so
+  ' doorways and stair steps walked through don't each cost a bake), bakes it again there.
+  private sub settleInRoom(dt as float)
+    if m.room <> m.settlingRoom
+      m.settlingRoom = m.room
+      m.settlingSeconds = 0
+      return
+    end if
+    m.settlingSeconds += dt
+    if m.settlingSeconds < 0.3
+      return
+    end if
+    m.bakedRoom = m.room
+    layer = m.game.getViewLayer()
+    old = m.held
+    m.held = m.bake()
+    layer.remove(old)
+    layer.add(m.held)
+    ' its picture may still have draws queued
+    m.bakeHolds.push({frames: 30, source: invalid, renderer: invalid, replaced: old} as GunBakeHold)
+  end sub
+
+  ' The ship's lights, moved into the eye's space (+x right, +y up, -z ahead) as they are now.
+  private function lightsFromEye() as BGE.Light[]
+    m.camera.computeWorldToCameraMatrix()
+    toEye = m.camera.worldToCamera
+    lights = [] as BGE.Light[]
+    for each light in m.game.canvas.renderer.lights
+      if light.enabled
+        if light.type = BGE.LightType.point
+          point = light as BGE.PointLight
+          lights.push(new BGE.PointLight(BGE.Math.Matrix44.multVecMatrix(point.position, toEye), point.range, point.color, point.intensity))
+        else if light.type = BGE.LightType.directional
+          sun = light as BGE.DirectionalLight
+          lights.push(new BGE.DirectionalLight(BGE.Math.Matrix44.multDirMatrix(sun.direction, toEye), sun.color, sun.intensity))
+        else
+          lights.push(new BGE.AmbientLight(light.color, light.intensity))
+        end if
+      end if
+    end for
+    return lights
+  end function
+
+  ' Draws the model once, at rest, onto a canvas-sized bitmap the way the view layer would (lit
+  ' by the ship's lights from where the eye is now, if lit), and returns it cropped to the model
+  ' as an image placed in camera space to cover the same pixels (heldX/Y/Z): moving it is then
+  ' one blit.
+  private function bake() as BGE.Image
+    timer = CreateObject("roTimespan")
+    model = m.bakeModel
+    scale = m.bakeScale
     canvas = m.game.canvas.bitmap
     width = canvas.GetWidth()
     height = canvas.GetHeight()
-    target = CreateObject("roBitmap", {width: width, height: height, alphaEnable: true})
+    target = m.bakeTarget
+    renderer = m.bakeRenderer
+    if invalid = renderer
+      target = CreateObject("roBitmap", {width: width, height: height, alphaEnable: true})
+      camera = new BGE.Camera3d()
+      camera.position = BGE.Math.VectorOps.create(0, 0, 0)
+      camera.orientation = BGE.Math.VectorOps.create(0, 0, -1)
+      camera.fieldOfViewDegrees = m.camera.fieldOfViewDegrees
+      camera.drawDistanceFadeFraction = 0
+      camera.drawDistanceTransitionSeconds = 0
+      renderer = new BGE.Renderer(target, m.game, camera)
+      renderer.fixedDrawDistance = true
+      ' High: on a Roku Ultra it looks as Ultra does at ~60% of the cost
+      renderer.setQualitySettings(BGE.getRenderQualityPreset(BGE.RenderQualityLevel.high))
+      model.addToRenderer(renderer)
+      if m.lit
+        ' baked again in each room: kept (the canvas is ~3.7 MB of texture memory), so later
+        ' bakes skip making them and cutting the model's texture again (on a Roku Ultra ~42 ms
+        ' a bake against ~90)
+        m.bakeTarget = target
+        m.bakeRenderer = renderer
+      end if
+    end if
+    camera = renderer.camera as BGE.Camera3d
     target.Clear(&h00000000)
-    camera = new BGE.Camera3d()
-    camera.position = BGE.Math.VectorOps.create(0, 0, 0)
-    camera.orientation = BGE.Math.VectorOps.create(0, 0, -1)
-    camera.fieldOfViewDegrees = m.camera.fieldOfViewDegrees
-    camera.drawDistanceFadeFraction = 0
-    camera.drawDistanceTransitionSeconds = 0
-    renderer = new BGE.Renderer(target, m.game, camera)
-    renderer.fixedDrawDistance = true
-    renderer.setQualitySettings(BGE.getRenderQualityPreset(BGE.RenderQualityLevel.ultra))
-    model.addToRenderer(renderer)
+    if m.lit
+      renderer.lights = m.lightsFromEye()
+    end if
     renderer.setupCameraForFrame()
     renderer.render()
     target.Finish()
@@ -380,11 +483,11 @@ class Gun extends BGE.GameEntity
     picture.Clear(&h00000000)
     picture.DrawObject(-left, -top, target)
     picture.Finish()
-    model.removeFromRenderer(renderer)
-    ' a device runs queued draws later: dropped now, the copy can come out empty
-    m.bakeSource = target
-    m.bakeRenderer = renderer
-    m.bakeHoldFrames = 30
+    if invalid = m.bakeRenderer
+      model.removeFromRenderer(renderer)
+      ' a device runs queued draws later: dropped now, the copy can come out empty
+      m.bakeHolds.push({frames: 30, source: target, renderer: renderer, replaced: invalid} as GunBakeHold)
+    end if
 
     ' place it at the model's depth: canvas pixels per world unit there, then the crop's centre
     depth = m.restZ
@@ -394,11 +497,16 @@ class Gun extends BGE.GameEntity
     m.heldX = (left + cropWidth / 2 - origin.x) / perUnit
     m.heldY = -(top + cropHeight / 2 - origin.y) / perUnit
     m.heldZ = depth
-    image = new BGE.Image(invalid, CreateObject("roRegion", picture, 0, 0, cropWidth, cropHeight))
+    ' each bake its own region id, so nothing cached from the last one is reused
+    m.bakeCount++
+    image = new BGE.Image(invalid, CreateObject("roRegion", picture, 0, 0, cropWidth, cropHeight), {regionId: "gunBake" + m.bakeCount.toStr()})
     image.setAnchor(0.5, 0.5)
     image.scale = BGE.Math.createScaleVector(1 / perUnit)
     image.isShaded = false
     image.offset = BGE.Math.VectorOps.create(m.heldX, m.heldY, m.heldZ)
+    if m.logBakes
+      print "[Gun] bake "; m.bakeCount; " room "; m.room; ": "; timer.TotalMilliseconds(); " ms"
+    end if
     return image
   end function
 

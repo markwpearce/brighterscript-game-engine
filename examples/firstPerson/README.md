@@ -16,10 +16,13 @@ steps up to 0.6 m, gravity for bigger drops. It moves room to room only through 
 (sill no higher than a step, head clear), never into a space room, and slides along walls and
 round door jambs. Left stick or d-pad up/down walks, right stick or d-pad left/right turns.
 
-The gun (`src/source/Entities/Gun.bs`) is the `gun.obj` model in the engine's view layer, bottom
-right: it bobs while walking, kicks with a 60 ms muzzle flash on each shot and dips while
-reloading. R2 or OK fires (hold for 5 rounds a second), X or replay reloads (1.2 s; firing empty
-reloads too), 30 rounds a magazine. Shots are hitscan from the eye: the nearest `ShotTarget`
+The gun (`src/source/Entities/Gun.bs`) is the `gun.obj` model (46 faces) in the engine's view
+layer, bottom right. It's drawn once into an image, lit by the ship's lights as they fall on the
+eye, and drawn again (about 40 ms on a Roku Ultra) each time you've been in a new room for 0.3 s,
+so it takes on each room's light; turning on the spot doesn't relight it. It bobs while
+walking, kicks with a 60 ms muzzle flash on each shot and dips while reloading. R2 or OK fires
+(hold for 5 rounds a second), X or replay reloads (1.2 s; firing empty reloads too), 30 rounds
+a magazine. Shots are hitscan from the eye: the nearest `ShotTarget`
 (the drones extend it and register with `Gun.addTarget()`) whose sphere the ray crosses before a
 wall, floor or ceiling (`ShipLevel.traceShot()`, a walk through the rooms the ray passes). The HUD
 (`src/source/Hud.bs`, drawn on the UI canvas inside the title-safe area) shows a crosshair (red
@@ -33,12 +36,19 @@ it turns alert, closes to 6-8 m, strafes, and fires a slow glowing bolt (`DroneS
 walls. Three hits bring one down in a burst of sparks. Down every drone to win; health 0 is death;
 either way OK restarts. On the tour (`tour=1`) the player takes no damage.
 
+The ship's point lights set each area's mood: a dim cargo bay, cool halls, a warm engine room
+and mess, a red bridge, over a low ambient. Lights reach through floors, so the bridge's red
+tints the top of the cargo bay below it.
+
+Back (on the remote or the phone controller) pauses: Resume, Quality (steps through the render
+quality levels) and Quit, with the phone controller's address.
+
 Launch params: `at=<x>,<z>,<headingDeg>[,<floorY>[,<pitchDeg>]]` (metres) starts the player
 there, `tour=1` walks a loop through every deck (ignoring input and walls), `spin=1` turns on the
 spot, `fly=1` swaps the player for a free camera with no collision (fast-forward/rewind (R1/L1)
 raise and lower the eye, replay (Y) resets it), `where=1` prints the player's room and position
 each second, `gun=0` hides the gun (it still fires), `gunShade=1` lights it with the ship's
-lights, `drones=<n>` places only the first n drones (0 for none) and `drone=<i>` only drone i (from 0), `quality=<0-4>` (default Medium), `debug=1` (FPS panel), `perf=1` (`PERF` console
-lines), `fit=stretch`, `splash=0`.
+lights, `gunLight=0` bakes the gun unlit, `drones=<n>` places only the first n drones (0 for none) and `drone=<i>` only drone i (from 0), `quality=<0-4>` (default Medium), `debug=1` (FPS panel), `perf=1` (`PERF` console
+lines, and how long each gun bake took), `fit=stretch`, `splash=0`.
 
 Credits: see `CREDITS.md`.

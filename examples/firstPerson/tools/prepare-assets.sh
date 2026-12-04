@@ -23,8 +23,8 @@ for spec in $TEXTURES; do
   magick "$TEXTURES_DIR/$name.png" -resize "${size}x${size}!" -strip "$TMP/$name.png"
 done
 
-# Gun: weapon4 (100 faces); drop the .mtl reference (not shipped) so it loads with texturePath.
-grep -v '^mtllib' "$GUNS_DIR/weapon4.obj" > "$OUT/models/gun.obj"
+# Gun: weapon4's texture. gun.obj isn't rebuilt: it's weapon4 (100 faces) simplified to 46 by
+# edge collapses chosen against renders of the held view, kept as is.
 magick "$GUNS_DIR/weapon4.png" -resize 256x256! -strip "$TMP/gun.png"
 
 node -e '
