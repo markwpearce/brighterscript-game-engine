@@ -1,0 +1,251 @@
+import "RoomLevel.bs"
+import "../../../math/vector.bs"
+
+' Lives in its own file (not RoomLevel.bs): a function returning a class from the same file
+' trips the bsc self-reference bug.
+namespace BGE
+
+  ' Builds BGE.Room[] from plain data (e.g. ParseJson of a level file), ready for
+  ' `new BGE.RoomLevel(rooms)` or `new BGE.DrawableRoomLevel(invalid, rooms, textures, options)`.
+  '
+  ' Positions, heights and tile sizes in the data are metres, multiplied by `unitsPerMetre`
+  ' (default 1). `defaults` fills any texture or tile size a room leaves out. A room's
+  ' `outline` is `[[x, z], ...]` or `[{x, z}, ...]`; a repeated closing point is dropped.
+  ' `edges` is `[{index, solid, openingBottom, openingTop}, ...]` and becomes `Room.edges` by
+  ' index. Other top-level keys are ignored.
+  '
+  ' @param {roAssociativeArray} data the parsed JSON
+  ' @param {string[]} errors receives one message per problem (naming the room)
+  ' @param {dynamic} [textureNames] the texture names a room may use: an associative array
+  '   (its keys, e.g. the textures passed to the level drawable) or an array of names; any name
+  '   is accepted when invalid
+  ' @return {BGE.Room[]} the rooms, or [] if anything was wrong
+  function roomsFromData(data as roAssociativeArray, errors as string[], textureNames = invalid as dynamic) as BGE.Room[]
+    rooms = [] as BGE.Room[]
+    if type(data) <> "roAssociativeArray" or type(data.rooms) <> "roArray"
+      errors.push("room data needs a rooms array")
+      return rooms
+    end if
+    scale = 1.0
+    if BGE.RoomLevelData.isNumber(data.unitsPerMetre)
+      scale = data.unitsPerMetre
+    end if
+    defaults = data.defaults
+    if type(defaults) <> "roAssociativeArray"
+      defaults = {}
+    end if
+    known = BGE.RoomLevelData.nameSet(textureNames)
+    errorCount = errors.count()
+    index = 0
+    for each src in data.rooms
+      room = BGE.RoomLevelData.buildRoom(src, index, scale, defaults, known, errors)
+      if room <> invalid
+        rooms.push(room)
+      end if
+      index++
+    end for
+    if errors.count() > errorCount
+      return [] as BGE.Room[]
+    end if
+    return rooms
+  end function
+
+end namespace
+
+namespace BGE.RoomLevelData
+
+  function isNumber(value as dynamic) as boolean
+    ' version 3 sees through boxed numbers (roInt) to the primitive type
+    t = type(value, 3)
+    return t = "Integer" or t = "Float" or t = "Double" or t = "LongInteger"
+  end function
+
+  ' The set of names in an associative array's keys or an array of strings, else invalid.
+  function nameSet(names as dynamic) as dynamic
+    set = invalid
+    if type(names) = "roAssociativeArray"
+      set = {}
+      for each key in names.keys()
+        set[key] = true
+      end for
+    else if type(names) = "roArray"
+      set = {}
+      for each name in names
+        set[name] = true
+      end for
+    end if
+    return set
+  end function
+
+  ' The field's value from the room, else from the defaults, else invalid.
+  function pick(src as roAssociativeArray, defaults as roAssociativeArray, field as string) as dynamic
+    if src.doesExist(field)
+      return src[field]
+    end if
+    if defaults.doesExist(field)
+      return defaults[field]
+    end if
+    return invalid
+  end function
+
+  ' Cross product (in x, z) of the turn at point b going from a to c.
+  function turn(a as BGE.Math.Vector, b as BGE.Math.Vector, c as BGE.Math.Vector) as float
+    return (b.x - a.x) * (c.z - b.z) - (b.z - a.z) * (c.x - b.x)
+  end function
+
+  ' Whether every turn of the outline goes the same way (collinear points allowed) and it
+  ' encloses some area.
+  function isConvex(points as BGE.Math.Vector[]) as boolean
+    count = points.count()
+    positive = false
+    negative = false
+    for i = 0 to count - 1
+      cross = BGE.RoomLevelData.turn(points[i], points[(i + 1) mod count], points[(i + 2) mod count])
+      if cross > 0.0001
+        positive = true
+      else if cross < -0.0001
+        negative = true
+      end if
+    end for
+    return positive <> negative
+  end function
+
+  ' One point from [x, z] or {x, z}, scaled; invalid if malformed.
+  function readPoint(src as dynamic, scale as float) as dynamic
+    x = invalid
+    z = invalid
+    if type(src) = "roArray" and src.count() >= 2
+      x = src[0]
+      z = src[1]
+    else if type(src) = "roAssociativeArray"
+      x = src.x
+      z = src.z
+    end if
+    if not BGE.RoomLevelData.isNumber(x) or not BGE.RoomLevelData.isNumber(z)
+      return invalid
+    end if
+    return BGE.Math.VectorOps.create(x * scale, 0, z * scale)
+  end function
+
+  ' Checks a texture name against the known set (when given); adds an error if unknown.
+  sub checkTexture(room as BGE.Room, field as string, known as dynamic, label as string, errors as string[])
+    name = room[field]
+    if name <> invalid and known <> invalid and not known.doesExist(name)
+      errors.push(label + ": unknown " + field + " """ + name + """")
+    end if
+  end sub
+
+  ' One room from its data, or invalid (with errors added).
+  function buildRoom(src as dynamic, index as integer, scale as float, defaults as roAssociativeArray, known as dynamic, errors as string[]) as dynamic
+    label = "room " + index.toStr()
+    if type(src) <> "roAssociativeArray"
+      errors.push(label + ": not an object")
+      return invalid
+    end if
+    if type(src.name) = "String" or type(src.name) = "roString"
+      label = "room """ + src.name + """"
+    end if
+    errorCount = errors.count()
+
+    points = [] as BGE.Math.Vector[]
+    if type(src.outline) <> "roArray"
+      errors.push(label + ": needs an outline array")
+    else
+      for each p in src.outline
+        point = BGE.RoomLevelData.readPoint(p, scale)
+        if point = invalid
+          errors.push(label + ": outline points must be [x, z] or {x, z} numbers")
+          points = [] as BGE.Math.Vector[]
+          exit for
+        end if
+        points.push(point)
+      end for
+      ' A repeated first point closing the loop isn't a vertex
+      if points.count() > 1
+        first = points[0]
+        last = points[points.count() - 1]
+        if first.x = last.x and first.z = last.z
+          points.pop()
+        end if
+      end if
+      if errors.count() = errorCount
+        if points.count() < 3
+          errors.push(label + ": outline needs at least 3 points")
+        else if not BGE.RoomLevelData.isConvex(points)
+          errors.push(label + ": outline is not convex")
+        end if
+      end if
+    end if
+
+    if not BGE.RoomLevelData.isNumber(src.floor) or not BGE.RoomLevelData.isNumber(src.ceiling)
+      errors.push(label + ": needs numeric floor and ceiling")
+    else if src.ceiling <= src.floor
+      errors.push(label + ": ceiling must be above floor")
+    end if
+    if errors.count() > errorCount
+      return invalid
+    end if
+
+    room = {
+      outline: points,
+      floor: src.floor * scale,
+      ceiling: src.ceiling * scale
+    } as BGE.Room
+    if type(src.name) = "String" or type(src.name) = "roString"
+      room.name = src.name
+    end if
+    if src.sky = true
+      room.sky = true
+    end if
+
+    for each field in ["wallTexture", "floorTexture", "ceilingTexture"]
+      value = BGE.RoomLevelData.pick(src, defaults, field)
+      if value <> invalid
+        room[field] = value
+        BGE.RoomLevelData.checkTexture(room, field, known, label, errors)
+      end if
+    end for
+    for each field in ["wallTileWidth", "wallTileHeight", "floorTileSize", "ceilingTileSize"]
+      value = BGE.RoomLevelData.pick(src, defaults, field)
+      if BGE.RoomLevelData.isNumber(value)
+        room[field] = value * scale
+      end if
+    end for
+
+    if type(src.edges) = "roArray"
+      edges = []
+      for i = 0 to points.count() - 1
+        edges.push(invalid)
+      end for
+      for each edgeSrc in src.edges
+        if type(edgeSrc) = "roAssociativeArray" and BGE.RoomLevelData.isNumber(edgeSrc.index)
+          i = fix(edgeSrc.index)
+          if i < 0 or i >= points.count()
+            errors.push(label + ": edge index " + i.toStr() + " is outside the outline")
+          else
+            edge = {} as BGE.RoomEdge
+            if edgeSrc.solid = true
+              edge.solid = true
+            end if
+            if BGE.RoomLevelData.isNumber(edgeSrc.openingBottom)
+              edge.openingBottom = edgeSrc.openingBottom * scale
+            end if
+            if BGE.RoomLevelData.isNumber(edgeSrc.openingTop)
+              edge.openingTop = edgeSrc.openingTop * scale
+            end if
+            edges[i] = edge
+          end if
+        else
+          errors.push(label + ": each edge needs a numeric index")
+        end if
+      end for
+      room.edges = edges
+    end if
+
+    if errors.count() > errorCount
+      return invalid
+    end if
+    return room
+  end function
+
+end namespace
