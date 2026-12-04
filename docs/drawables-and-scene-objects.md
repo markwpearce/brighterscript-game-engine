@@ -1497,7 +1497,7 @@ end if
 ```
 
 `outline` points are `[x, z]` or `{x, z}`; a repeated closing point is dropped. Bad data gives
-`[]` and a message per problem. The third argument (the textures, or an array of names) is
+`[]` and a message per problem, including when `ParseJson` failed and `data` is `invalid`. The third argument (the textures, or an array of names) is
 optional and checks texture names.
 
 **Joining.** Where edges of two rooms lie on the same line, running opposite ways, and their
