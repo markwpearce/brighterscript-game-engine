@@ -1,0 +1,204 @@
+import "pkg:/source/testing/PixelReadback.spec.bs"
+import "../../math/vector.bs"
+import "../drawables/DrawableRoomLevel.bs"
+import "../drawables/Model3d.bs"
+import "../Game.bs"
+import "cameras/Camera3d.bs"
+import "lighting/Light.bs"
+import "Renderer.bs"
+import "rooms/RoomLevel.bs"
+import "ViewLayer.bs"
+
+namespace tests
+
+  ' A 1280x720 game drawing to a bitmap, its camera at (400, 100, -790) looking down -z, and a
+  ' 10-unit red box held in the view layer at (20, -20, -60) in camera space.
+  @suite("BGE.ViewLayer")
+  class ViewLayerTests extends rooibos.BaseTestSuite
+
+    private game as BGE.Game
+    private camera as BGE.Camera3d
+    private target as roBitmap
+    private layer as BGE.ViewLayer
+    private box as BGE.DrawableModel
+
+    protected override sub beforeEach()
+      m.game = new BGE.Game(1280, 720)
+      m.target = CreateObject("roBitmap", {width: 1280, height: 720, alphaEnable: true})
+      m.game.canvas.setBitmap(m.target)
+      m.camera = new BGE.Camera3d()
+      m.camera.fieldOfViewDegrees = 90
+      m.camera.maxDrawDistance = 2000
+      m.camera.position = m.v(400, 100, -790)
+      m.camera.orientation = m.v(0, 0, -1)
+      m.camera.drawDistanceFadeFraction = 0
+      m.camera.drawDistanceTransitionSeconds = 0
+      m.game.setCamera(m.camera)
+      m.layer = m.game.getViewLayer()
+      faces = BGE.Model3dOps.boxFaces(m.v(20, -20, -60), m.v(10, 10, 10), &hFF0000FF)
+      m.box = new BGE.DrawableModel(invalid, new BGE.Model3d(faces))
+      m.box.isShaded = false
+      m.layer.add(m.box)
+    end sub
+
+    private function v(x as float, y as float, z as float) as BGE.Math.Vector
+      return BGE.Math.VectorOps.create(x, y, z)
+    end function
+
+    private function solid(rgba as integer) as roRegion
+      bitmap = CreateObject("roBitmap", {width: 16, height: 16, alphaEnable: false})
+      bitmap.Clear(rgba)
+      return CreateObject("roRegion", bitmap, 0, 0, 16, 16)
+    end function
+
+    ' One 800x800 room (floor 0, ceiling 200) whose far wall, at z -800, is 10 in front of the camera.
+    private sub addRoomLevel()
+      room = {
+        outline: [m.v(0, 0, 0), m.v(800, 0, 0), m.v(800, 0, -800), m.v(0, 0, -800)],
+        floor: 0,
+        ceiling: 200,
+        wallTexture: "wall",
+        floorTexture: "floor",
+        ceilingTexture: "ceiling"
+      } as BGE.Room
+      textures = {wall: m.solid(&h00FF00FF), floor: m.solid(&h0000FFFF), ceiling: m.solid(&h0000FFFF)}
+      level = new BGE.DrawableRoomLevel(invalid, [room], textures)
+      level.addToRenderer(m.game.canvas.renderer)
+    end sub
+
+    private sub drawFrames(count = 2 as integer)
+      for i = 1 to count
+        m.target.Clear(&h000000FF)
+        m.game.drawEntitiesForTest()
+      end for
+    end sub
+
+    ' Where the box's front face centre lands on the canvas, moved off the seam between the face's
+    ' two triangles (headless leaves a pixel gap along it).
+    private function boxCentre() as BGE.Math.Vector
+      centre = m.layer.renderer.camera.worldPointToCanvasPoint(m.v(20, -20, -55))
+      return BGE.Math.VectorOps.create(centre.x - 20, centre.y + 5)
+    end function
+
+    private function pixel(x as integer, y as integer) as integer
+      bytes = tests.readPixels(m.target, x, y, 1, 1)
+      return (bytes[0] << 24) + (bytes[1] << 16) + (bytes[2] << 8) + bytes[3]
+    end function
+
+    private function redAt(x as integer, y as integer) as integer
+      return tests.readPixels(m.target, x, y, 1, 1)[0]
+    end function
+
+    ' How many pixels across row y are the box's red.
+    private function redWidth(y as integer) as integer
+      bytes = tests.readPixels(m.target, 0, y, 1280, 1)
+      count = 0
+      for x = 0 to 1279
+        i = x * 4
+        if bytes[i] > 200 and bytes[i + 1] < 50 and bytes[i + 2] < 50
+          count++
+        end if
+      end for
+      return count
+    end function
+
+    @describe("drawing")
+
+    @it("draws a held model over a room level's wall right in front of the camera")
+    function _()
+      m.addRoomLevel()
+      m.drawFrames()
+      ' the wall fills the view around the box
+      m.assertEqual(&h00FF00FF, m.pixel(400, 300))
+      centre = m.boxCentre()
+      m.assertEqual(&hFF0000FF, m.pixel(centre.x, centre.y))
+    end function
+
+    @it("keeps the model at the same place on screen as the game camera moves and turns")
+    function _()
+      m.drawFrames()
+      centre = m.boxCentre()
+      m.assertEqual(&hFF0000FF, m.pixel(centre.x, centre.y))
+      width = m.redWidth(centre.y)
+      m.camera.position = m.v(-300, 40, 250)
+      m.camera.orientation = m.v(1, 0, -1)
+      BGE.Math.VectorOps.normalize(m.camera.orientation)
+      m.drawFrames()
+      m.assertEqual(&hFF0000FF, m.pixel(centre.x, centre.y))
+      m.assertEqual(width, m.redWidth(centre.y))
+    end function
+
+    @it("follows the game camera's field of view")
+    function _()
+      m.drawFrames()
+      wide = m.redWidth(m.boxCentre().y)
+      m.assertTrue(wide > 0)
+      m.camera.fieldOfViewDegrees = 75
+      m.drawFrames()
+      m.assertEqual(75, (m.layer.renderer.camera as BGE.Camera3d).fieldOfViewDegrees)
+      narrow = m.redWidth(m.boxCentre().y)
+      m.assertTrue(narrow > wide, `narrow ${narrow} wide ${wide}`)
+    end function
+
+    @it("copies a camera's field of view with syncFrom()")
+    function _()
+      other = new BGE.Camera3d()
+      other.fieldOfViewDegrees = 50
+      other.position = m.v(1, 2, 3)
+      m.layer.syncFrom(other)
+      cam = m.layer.renderer.camera as BGE.Camera3d
+      m.assertEqual(50, cam.fieldOfViewDegrees)
+      m.assertEqual(0.0, cam.position.x)
+      m.assertEqual(0.0, cam.position.z)
+    end function
+
+    @it("stops drawing a removed model")
+    function _()
+      m.drawFrames()
+      centre = m.boxCentre()
+      m.layer.remove(m.box)
+      m.drawFrames()
+      m.assertEqual(&h000000FF, m.pixel(centre.x, centre.y))
+      m.assertEqual(0, m.layer.renderer.getSceneObjectCount())
+    end function
+
+    @describe("lighting")
+
+    @it("lights a shaded model with the world's point light moved into camera space")
+    function _()
+      m.box.isShaded = true
+      ' at the eye, so near the held box in camera space; untransformed it would be out of range
+      light = new BGE.PointLight(m.v(400, 100, -790), 200)
+      m.game.addLight(light)
+      m.drawFrames()
+      centre = m.boxCentre()
+      lit = m.redAt(centre.x, centre.y)
+      ' far ahead, behind the box: its front face is in shadow
+      light.position = m.v(400, 100, -1290)
+      m.drawFrames()
+      shadowed = m.redAt(centre.x, centre.y)
+      m.assertTrue(lit > shadowed + 50, `lit ${lit} shadowed ${shadowed}`)
+    end function
+
+    @it("leaves the layer's own lights alone without lightsFollowWorld")
+    function _()
+      m.layer.lightsFollowWorld = false
+      m.game.addLight(new BGE.AmbientLight())
+      own = new BGE.DirectionalLight(m.v(0, -1, 0))
+      m.layer.renderer.addLight(own)
+      m.drawFrames()
+      m.assertEqual(1, m.layer.renderer.lights.count())
+      m.assertEqual(own.id, m.layer.renderer.lights[0].id)
+    end function
+
+    @describe("the game hook")
+
+    @it("gives the same layer every time")
+    function _()
+      m.layer.renderer.name = "heldItems"
+      m.assertEqual("heldItems", m.game.getViewLayer().renderer.name)
+    end function
+
+  end class
+
+end namespace
