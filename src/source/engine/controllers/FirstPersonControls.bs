@@ -1,0 +1,194 @@
+import "../../math/heading.bs"
+import "../../math/math.bs"
+import "../../math/vector.bs"
+import "../controller/ControlMap.bs"
+import "../renderer/cameras/Camera3d.bs"
+
+namespace BGE
+
+  ' Options for FirstPersonControls. Every field is optional; see the class for what each does.
+  interface FirstPersonControlsOptions extends roAssociativeArray
+    ' Axis name for the move stick (stick "1"). Default "move".
+    optional moveAxis as string
+    ' Axis name for the look stick (stick "2"). Default "look".
+    optional lookAxis as string
+    ' Forward/back speed in units/s. Default 160 (5 m/s).
+    optional walkSpeed as float
+    ' Strafe speed in units/s. Default 140.
+    optional strafeSpeed as float
+    ' Turn rate in rad/s at full stick or a held d-pad. Default 2.6.
+    optional turnSpeed as float
+    ' Pitch rate in rad/s at full stick. Default 1.6.
+    optional pitchSpeed as float
+    ' Radial stick dead zone, 0..1. Default 0.15.
+    optional deadZone as float
+    ' Look response curve: output = stick^lookExponent (past the dead zone). Default 1.6.
+    optional lookExponent as float
+    ' Lowest pitch in radians. Default -0.61 (35 degrees down).
+    optional minPitch as float
+    ' Highest pitch in radians. Default 0.26 (15 degrees up).
+    optional maxPitch as float
+    ' Stick up looks down instead of up.
+    optional invertLook as boolean
+  end interface
+
+  ' A standard first-person control scheme over a BGE.Controller.ControlMap.
+  '
+  ' With a dual-stick controller: the left stick walks and strafes, the right stick turns
+  ' and pitches. With only a Roku remote (or a lone d-pad), it plays like classic DOOM: up/down
+  ' walk forward/back, left/right turn, no strafe and no pitch.
+  '
+  ' Each frame: update(dt), then getWantedMove() (apply your own collision to it), then
+  ' applyToCamera() with the resulting eye position.
+  '
+  ' @example
+  ' fps = new BGE.FirstPersonControls(game.controls)
+  ' fps.bindDefaults()
+  ' ' per frame:
+  ' fps.update(dt)
+  ' eye = BGE.Math.VectorOps.add(eye, fps.getWantedMove())
+  ' fps.applyToCamera(camera, eye)
+  class FirstPersonControls
+
+    ' Radians; 0 faces -z, positive turns toward -x.
+    yaw = 0.0
+    ' Radians; positive looks up.
+    pitch = 0.0
+
+    moveAxis = "move"
+    lookAxis = "look"
+    walkSpeed = 160.0
+    strafeSpeed = 140.0
+    turnSpeed = 2.6
+    pitchSpeed = 1.6
+    deadZone = 0.15
+    lookExponent = 1.6
+    minPitch = -0.61
+    maxPitch = 0.26
+    invertLook = false
+
+    private controls as BGE.Controller.ControlMap
+    private wantedMove as BGE.Math.Vector
+    private dualStick = false
+
+    ' @param {BGE.Controller.ControlMap} controls
+    ' @param {BGE.FirstPersonControlsOptions} [options={}]
+    sub new(controls as BGE.Controller.ControlMap, options = {} as BGE.FirstPersonControlsOptions)
+      m.controls = controls
+      m.wantedMove = BGE.Math.VectorOps.create()
+      for each key in options.Keys()
+        m[key] = options[key]
+      end for
+    end sub
+
+    ' Binds the move/look axes (sticks "1"/"2") and these actions:
+    ' - "fire": remote OK or R2 / controller R2 (controller A sends "ok", so it fires too)
+    ' - "alt": L2 / L2
+    ' - "reload": remote X or Replay / controller X
+    ' - "menu": remote Options / controller Start (which sends "back")
+    '
+    ' Remote Back is left to the game (see GameInput.isRemoteBack()).
+    sub bindDefaults()
+      m.controls.bindAxis(m.moveAxis, "1")
+      m.controls.bindAxis(m.lookAxis, "2")
+      m.controls.bindAction("fire", ["OK", "r2"], "r2")
+      m.controls.bindAction("alt", "l2", "l2")
+      m.controls.bindAction("reload", ["x", "replay"], "x")
+      m.controls.bindAction("menu", "options", "back")
+    end sub
+
+    ' Reads the sticks, turns yaw/pitch and works out this frame's wanted move.
+    '
+    ' @param {float} dt seconds since the last frame
+    sub update(dt as float)
+      moveRaw = m.controls.getRawAxis(m.moveAxis)
+      lookRaw = m.controls.getRawAxis(m.lookAxis)
+      m.dualStick = moveRaw.x <> 0 or moveRaw.y <> 0 or lookRaw.x <> 0 or lookRaw.y <> 0
+
+      strafe = 0.0
+      drive = 0.0
+      if m.dualStick
+        moveStick = m.shape(moveRaw, 1.0)
+        strafe = moveStick.x
+        drive = moveStick.y
+        lookStick = m.shape(lookRaw, m.lookExponent)
+        m.yaw -= lookStick.x * m.turnSpeed * dt
+        pitchDelta = lookStick.y * m.pitchSpeed * dt
+        if m.invertLook
+          pitchDelta = -pitchDelta
+        end if
+        m.pitch = BGE.Math.Clamp(m.pitch + pitchDelta, m.minPitch, m.maxPitch)
+      else
+        ' One d-pad or analog source: left/right turn, up/down walk. Dead zone per axis, as
+        ' walking and turning are separate controls: a diagonal does both at full speed.
+        single = m.controls.getAxis(m.moveAxis)
+        drive = m.shapeAxis(single.y)
+        m.yaw -= m.shapeAxis(single.x) * m.turnSpeed * dt
+      end if
+      ' Unwrapped, a long turn loses float precision
+      m.yaw = BGE.Math.wrapAngle(m.yaw)
+
+      sinYaw = sin(m.yaw)
+      cosYaw = cos(m.yaw)
+      forward = drive * m.walkSpeed * dt
+      right = strafe * m.strafeSpeed * dt
+      ' forward is (-sin, -cos); right is (cos, -sin)
+      m.wantedMove = BGE.Math.VectorOps.create(-sinYaw * forward + cosYaw * right, 0, -cosYaw * forward - sinYaw * right)
+    end sub
+
+    ' @return {BGE.Math.Vector} the world-space x/z move wanted this frame (y is 0)
+    function getWantedMove() as BGE.Math.Vector
+      return m.wantedMove
+    end function
+
+    ' @return {boolean} true when a controller stick (not just a remote) is driving the controls this frame
+    function isDualStick() as boolean
+      return m.dualStick
+    end function
+
+    ' Puts the camera at the eye and aims it along yaw/pitch.
+    '
+    ' @param {BGE.Camera3d} camera
+    ' @param {BGE.Math.Vector} eye
+    sub applyToCamera(camera as BGE.Camera3d, eye as BGE.Math.Vector)
+      cosPitch = cos(m.pitch)
+      camera.position = BGE.Math.VectorOps.create(eye.x, eye.y, eye.z)
+      camera.setTarget(BGE.Math.VectorOps.create(eye.x - sin(m.yaw) * cosPitch, eye.y + sin(m.pitch), eye.z - cos(m.yaw) * cosPitch))
+    end sub
+
+    ' Radial dead zone rescaled to start at 0 at its edge, then the response curve.
+    private function shape(stick as BGE.Math.Vector, exponent as float) as BGE.Math.Vector
+      mag = sqr(stick.x * stick.x + stick.y * stick.y)
+      if mag <= m.deadZone
+        return BGE.Math.VectorOps.create()
+      end if
+      scaled = (mag - m.deadZone) / (1.0 - m.deadZone)
+      if scaled > 1.0
+        scaled = 1.0
+      end if
+      if exponent <> 1.0
+        scaled = scaled ^ exponent
+      end if
+      factor = scaled / mag
+      return BGE.Math.VectorOps.create(stick.x * factor, stick.y * factor)
+    end function
+
+    ' One axis through the dead zone, rescaled to start at 0 at its edge.
+    private function shapeAxis(value as float) as float
+      size = abs(value)
+      if size <= m.deadZone
+        return 0.0
+      end if
+      scaled = (size - m.deadZone) / (1.0 - m.deadZone)
+      if scaled > 1.0
+        scaled = 1.0
+      end if
+      if value < 0
+        return -scaled
+      end if
+      return scaled
+    end function
+
+  end class
+
+end namespace
