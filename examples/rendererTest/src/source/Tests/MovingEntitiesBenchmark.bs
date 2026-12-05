@@ -1,0 +1,229 @@
+' The per-frame cost of moving entities and small moving models (#914, #915). Movers are
+' GameEntities with a small rectangle each, kept behind the camera (so they're culled, and
+' what's timed is their transform and scene-object update, not drawing); drones are
+' 14-triangle unlit models in front of it. Each case moves them every frame and logs a
+' `MOVERS` console line with the average µs for the entities' updateTransformationMatrix()
+' calls (xform), render() and the whole frame. OK steps to the next case. Launch params:
+' case=0-4, sweep=1 runs every case once, profile=1 adds a `MOVERS stages` line with the
+' renderer's stage times (ms a frame, averaged), runid= is printed first (`MOVERS start <runid>`),
+' since the debug console replays old output on connect.
+class MovingEntitiesBenchmark extends RendererTest
+
+  private warmupFrames as integer = 30
+  private sampleFrames as integer = 120
+  private frameCount as integer = 0
+  private xformUs as float = 0
+  private renderUs as float = 0
+  private frameUs as float = 0
+  private clock = CreateObject("roTimespan")
+  private frameClock = CreateObject("roTimespan")
+  private sweeping as boolean = false
+  private profiling as boolean = false
+  private stageTotals as roAssociativeArray = {}
+
+  private ownerGameStub as BenchmarkGameStub
+  private camera as BGE.Camera3d
+  private previousCamera as BGE.Camera
+  private rendererRef as BGE.Renderer
+  private movers = [] as BGE.GameEntity[]
+  private drones = [] as BGE.GameEntity[]
+  private time as float = 0
+  private caseIndex as integer = 0
+  ' [movers, drones, drone motion (0 translate + yaw, 1 translate only, 2 still)]
+  private cases = [[200, 0, 0], [0, 4, 0], [0, 4, 1], [0, 4, 2], [200, 4, 0]]
+  private motionNames = ["translate+yaw", "translate", "still"]
+
+  sub new()
+    super("Moving Entities Benchmark (OK: next case)")
+  end sub
+
+  override sub setup(renderer as BGE.Renderer)
+    m.rendererRef = renderer
+    m.ownerGameStub = new BenchmarkGameStub()
+    m.camera = new BGE.Camera3d()
+    m.camera.position = BGE.Math.VectorOps.create(0, 40, 400)
+    m.camera.setTarget(BGE.Math.VectorOps.create(0, 20, 0))
+    m.camera.maxDrawDistance = 2000
+    m.previousCamera = renderer.camera
+    renderer.setCamera(m.camera)
+    if invalid <> m.launchParams.case
+      m.caseIndex = m.launchParams.case.toInt() mod m.cases.count()
+    end if
+    m.sweeping = m.launchParams.sweep = "1"
+    m.profiling = m.launchParams.profile = "1"
+    renderer.profileStages = m.profiling
+    print "MOVERS start "; m.launchParams.runid
+    m.buildScene()
+  end sub
+
+  private sub buildScene()
+    m.clearScene()
+    item = m.cases[m.caseIndex]
+    for i = 0 to item[0] - 1
+      entity = new BGE.GameEntity((m.ownerGameStub as dynamic), {name: "mover"})
+      rect = new BGE.DrawableRectangle(entity, 10, 10, {drawMode: BGE.SceneObjectDrawMode.oriented, color: BGE.ColorsRGB.Red})
+      rect.addToRenderer(m.rendererRef)
+      m.movers.push(entity)
+    end for
+    model = m.createDroneModel()
+    for i = 0 to item[1] - 1
+      entity = new BGE.GameEntity((m.ownerGameStub as dynamic), {name: "drone"})
+      drone = new BGE.DrawableModel(entity, model, {drawMode: BGE.SceneObjectDrawMode.oriented})
+      drone.isShaded = false
+      drone.addToRenderer(m.rendererRef)
+      m.drones.push(entity)
+    end for
+    m.moveEntities(0)
+    m.resetSample()
+  end sub
+
+  private sub clearScene()
+    for each sceneObj in m.rendererRef.getSceneObjectsCopy()
+      m.rendererRef.removeSceneObject(sceneObj)
+    end for
+    m.movers = []
+    m.drones = []
+  end sub
+
+  ' A heptagonal bipyramid: 14 triangles, each side a different colour.
+  private function createDroneModel() as BGE.Model3d
+    colors = [BGE.Colors.Red, BGE.Colors.Blue, BGE.Colors.Lime, BGE.Colors.White, BGE.Colors.Yellow, BGE.Colors.Cyan, BGE.Colors.Magenta]
+    top = BGE.Math.VectorOps.create(0, 18, 0)
+    bottom = BGE.Math.VectorOps.create(0, -10, 0)
+    ring = [] as BGE.Math.Vector[]
+    for i = 0 to 6
+      a = 2 * BGE.Math.PI * i / 7
+      ring.push(BGE.Math.VectorOps.create(30 * cos(a), 0, 30 * sin(a)))
+    end for
+    faces = [] as BGE.Model3dFace[]
+    for i = 0 to 6
+      p = ring[i]
+      q = ring[(i + 1) mod 7]
+      upper = BGE.Model3dFaceOps.create([p, top, q])
+      upper.color = colors[i]
+      faces.push(upper)
+      lower = BGE.Model3dFaceOps.create([q, bottom, p])
+      lower.color = colors[(i + 3) mod 7]
+      faces.push(lower)
+    end for
+    return new BGE.Model3d(faces)
+  end function
+
+  private sub moveEntities(dt as float)
+    m.time += dt
+    t = m.time
+    motion = m.cases[m.caseIndex][2]
+    count = m.movers.count()
+    for i = 0 to count - 1
+      entity = m.movers[i]
+      a = t + i * 0.1
+      ' behind the camera, so culled
+      entity.position.x = 200 * cos(a)
+      entity.position.y = 20
+      entity.position.z = 700 + 100 * sin(a)
+      entity.rotation.y = a
+    end for
+    count = m.drones.count()
+    for i = 0 to count - 1
+      entity = m.drones[i]
+      a = i * 1.7
+      if motion <> 2
+        a += t * 0.6
+      end if
+      entity.position.x = (i - (count - 1) / 2) * 90 + 25 * cos(a)
+      entity.position.y = 20 + 15 * sin(a * 1.3)
+      entity.position.z = 40 * sin(a)
+      if motion = 0
+        entity.rotation.y = a * 2
+      end if
+    end for
+  end sub
+
+  private sub resetSample()
+    m.frameCount = 0
+    m.xformUs = 0
+    m.renderUs = 0
+    m.frameUs = 0
+    m.stageTotals = {}
+    m.frameClock.Mark()
+  end sub
+
+  override sub update(dt as float)
+    m.moveEntities(dt)
+  end sub
+
+  override sub draw(renderer as BGE.Renderer)
+    m.clock.Mark()
+    for each entity in m.movers
+      entity.updateTransformationMatrix()
+    end for
+    for each entity in m.drones
+      entity.updateTransformationMatrix()
+    end for
+    xform = m.clock.TotalMicroseconds()
+    m.clock.Mark()
+    renderer.setupCameraForFrame()
+    renderer.render()
+    render = m.clock.TotalMicroseconds()
+    frame = m.frameClock.TotalMicroseconds()
+    m.frameClock.Mark()
+    m.frameCount++
+    if m.frameCount > m.warmupFrames
+      m.xformUs += xform
+      m.renderUs += render
+      m.frameUs += frame
+      if m.profiling
+        stages = renderer.getStageMsLastFrame()
+        for each name in stages
+          total = m.stageTotals[name]
+          if invalid = total
+            total = 0
+          end if
+          m.stageTotals[name] = total + stages[name]
+        end for
+      end if
+      if m.frameCount = m.warmupFrames + m.sampleFrames
+        m.report()
+      end if
+    end if
+    item = m.cases[m.caseIndex]
+    renderer.drawText(`case ${m.caseIndex}: ${item[0]} movers, ${item[1]} drones ${m.motionNames[item[2]]}`, 20, 80, BGE.Colors.White)
+  end sub
+
+  private sub report()
+    n = m.sampleFrames
+    item = m.cases[m.caseIndex]
+    print `MOVERS case ${m.caseIndex} | ${item[0]} movers | ${item[1]} drones ${m.motionNames[item[2]]} | xform ${Int(m.xformUs / n)} us | render ${Int(m.renderUs / n)} us | frame ${Int(m.frameUs / n)} us`
+    if m.profiling
+      line = "MOVERS stages"
+      for each name in m.stageTotals
+        line += ` | ${name} ${Int(m.stageTotals[name] * 100 / n) / 100}`
+      end for
+      print line
+    end if
+    m.resetSample()
+    if m.sweeping
+      if m.caseIndex = m.cases.count() - 1
+        print "MOVERS done"
+        m.sweeping = false
+        return
+      end if
+      m.caseIndex++
+      m.buildScene()
+    end if
+  end sub
+
+  override sub onInput(buttonName as string)
+    if buttonName = "OK"
+      m.caseIndex = (m.caseIndex + 1) mod m.cases.count()
+      m.buildScene()
+    end if
+  end sub
+
+  override sub teardown(renderer as BGE.Renderer)
+    m.clearScene()
+    renderer.profileStages = false
+    renderer.setCamera(m.previousCamera)
+  end sub
+
+end class
