@@ -31,7 +31,7 @@ death screens OK restarts and Back quits.
 through every deck (no damage, ignores input); `spin=1` turns on the spot; `fly=1` swaps in a
 free camera with no collision (fast-forward/rewind or R1/L1 raise and lower it, replay or Y
 resets, and replay also reloads); `where=1` prints the room and position each second;
-`drones=<n>` places only the first n drones (0 for none) and `drone=<i>` only drone i (from 0); `gun=0` hides the gun and `gun=model` draws the live model instead of
+`drones=<n>` places only the first n drones (0 for none) and `drone=<i>` only drone i (from 0); `assist=0` turns aim assist off; `gun=0` hides the gun and `gun=model` draws the live model instead of
 the baked sprite; `gunShade=1` / `gunLight=0` light it with the ship's lights / bake it unlit;
 `quality=<0-4>` (default Medium); `debug=1` FPS panel; `perf=1` PERF console lines and gun
 bake times; `restart=<s>` restarts every s seconds (to check a restart frees the last visit's
@@ -64,6 +64,15 @@ a magazine. Shots are hitscan from the eye: the nearest `ShotTarget`
 wall, floor or ceiling (`ShipLevel.traceShot()`, a walk through the rooms the ray passes). The HUD
 (`src/source/Hud.bs`, drawn on the UI canvas inside the title-safe area) shows a crosshair (red
 for a moment on a hit), the drones left, health and ammo.
+
+Aim assist is `BGE.AimAssist` (see `docs/controller-input.md`), set up in `Gun.bs` and attached to
+the player's `FirstPersonControls`. Each frame, before the player's controls update, the scene
+calls `Gun.updateAim()`, which hands it the drones still standing and the eye. With a controller's
+sticks, the view slows over a drone near the crosshair and follows it a little while you turn.
+A shot within a few degrees of a drone bends onto it. With the remote, which has no look up or
+down, the shot also picks the pitch that hits it (DOOM-style vertical auto-aim), so drones above
+or below the eye can be hit. Walls block it by the same `ShipLevel.traceShot()` the shots use,
+passed as its `lineOfSight` callback: the drones have no colliders for its raycast to find.
 
 Drones (`src/source/Entities/Drone.bs`, one shared 14-triangle mesh from `DroneModel.bs`, unlit:
 lighting them cost more than it gave) hover at the spawns in `ship.json`. While the player is in

@@ -23,6 +23,15 @@ interface GunArgs extends roAssociativeArray
   room as integer
   ' print how long each bake took
   logBakes as boolean
+  ' help aim at the drones (BGE.AimAssist)
+  aimAssist as boolean
+end interface
+
+' The aim assist's line of sight context (gunAimSight()): the ship, and the eye's room, kept
+' by Gun.updateAim().
+interface GunSight extends roAssociativeArray
+  ship as ShipLevel
+  room as integer
 end interface
 
 ' A bake's canvas and renderer, and the image it replaced, kept a few frames (see bake()).
@@ -43,6 +52,9 @@ end interface
 '
 ' Shots are hitscan from the eye along the view: the nearest registered ShotTarget whose sphere
 ' the ray crosses, unless the ship's walls, floor or ceiling are nearer (ShipLevel.traceShot()).
+' With aim assist, the view slows and follows a drone near the crosshair while you turn (a
+' controller's sticks), and a shot within a few degrees of one bends onto it, pitch included,
+' so the remote, which can't look up or down, can hit drones above or below the eye.
 class Gun extends BGE.GameEntity
 
   magazineSize = 30
@@ -66,6 +78,10 @@ class Gun extends BGE.GameEntity
   private controls as BGE.FirstPersonControls
   private camera as BGE.Camera3d
   private targets = [] as ShotTarget[]
+  ' aim assist: the targets still standing, handed to it each frame, and its sight context
+  private assist as BGE.AimAssist = invalid
+  private aimCandidates = [] as ShotTarget[]
+  private sight as GunSight = invalid
   private model as BGE.DrawableModel = invalid
   ' what moves: the model or the sprite, and its offset at rest
   private held as BGE.Drawable = invalid
@@ -127,6 +143,19 @@ class Gun extends BGE.GameEntity
     m.logBakes = setup.logBakes
     m.lastEyeX = m.camera.position.x
     m.lastEyeZ = m.camera.position.z
+    if setup.aimAssist
+      m.sight = {ship: m.ship, room: m.room} as GunSight
+      ' a drone's hit sphere is 0.5 m: friction a little wider, magnetism wider still; the
+      ' walls block sight by the same trace as shots, not colliders
+      m.assist = new BGE.AimAssist({
+        range: 25 * u,
+        radius: 0.75 * u,
+        magnetismRadius: 1.5 * u,
+        lineOfSight: gunAimSight,
+        lineOfSightContext: m.sight
+      } as BGE.AimAssistOptions)
+      m.controls.setAimAssist(m.assist)
+    end if
     look = setup.look
     if look = "none"
       return
@@ -183,10 +212,24 @@ class Gun extends BGE.GameEntity
   ' A scene change destroys the gun without onDestroy(), so both let go of the bake here.
   override sub onChangeScene(newScene as BGE.GameScene)
     m.releaseBake()
+    m.releaseAssist()
   end sub
 
   override sub onDestroy()
     m.releaseBake()
+    m.releaseAssist()
+  end sub
+
+  ' The controls hold the assist, which holds the drones (and the ship, for sight): let go of
+  ' both so a restart frees them.
+  private sub releaseAssist()
+    if invalid <> m.assist
+      m.controls.setAimAssist(invalid)
+      m.assist.setCandidates([] as BGE.AimCandidate[], m.camera.position)
+    end if
+    m.assist = invalid
+    m.sight = invalid
+    m.aimCandidates = [] as ShotTarget[]
   end sub
 
   ' Takes the model out of the kept bake renderer (the model and its scene object hold each
@@ -232,6 +275,25 @@ class Gun extends BGE.GameEntity
     end for
     return count
   end function
+
+  ' Hands the aim assist the targets still standing and where the eye is, for this frame. Call
+  ' after setting room and before the controls update (the player's onUpdate).
+  sub updateAim()
+    if invalid = m.assist
+      return
+    end if
+    m.sight.room = m.room
+    candidates = m.aimCandidates
+    candidates.Clear()
+    for each target in m.targets
+      if target.isValid()
+        if target.canBeShot
+          candidates.push(target)
+        end if
+      end if
+    end for
+    m.assist.setCandidates(candidates, m.camera.position)
+  end sub
 
   ' @return {boolean} whether it's reloading
   function isReloading() as boolean
@@ -294,13 +356,14 @@ class Gun extends BGE.GameEntity
     m.kick = 1
     m.flashSeconds = 0.06
 
-    yaw = m.controls.yaw
-    pitch = m.controls.pitch
-    cosPitch = cos(pitch)
-    dx = -sin(yaw) * cosPitch
-    dy = sin(pitch)
-    dz = -cos(yaw) * cosPitch
     eye = m.camera.position
+    aim = m.controls.getAimDirection()
+    if invalid <> m.assist
+      aim = m.assist.shotDirection(eye, aim)
+    end if
+    dx = aim.x
+    dy = aim.y
+    dz = aim.z
     best = m.ship.traceShot(m.room, eye.x, eye.y, eye.z, dx, dy, dz, m.range)
     hit = invalid
     for i = m.targets.count() - 1 to 0 step -1
@@ -595,3 +658,23 @@ class Gun extends BGE.GameEntity
   end function
 
 end class
+
+' BGE.AimAssist's line of sight for the gun: a drone counts as seen when no wall, floor or
+' ceiling is nearer than its centre (ShipLevel.traceShot(), as a shot would go).
+'
+' @param {BGE.Math.Vector} eye
+' @param {BGE.Math.Vector} aimPoint
+' @param {BGE.AimCandidate} candidate
+' @param {GunSight} sight
+' @return {boolean}
+function gunAimSight(eye as BGE.Math.Vector, aimPoint as BGE.Math.Vector, candidate as BGE.AimCandidate, sight as GunSight) as boolean
+  dx = aimPoint.x - eye.x
+  dy = aimPoint.y - eye.y
+  dz = aimPoint.z - eye.z
+  distance = sqr(dx * dx + dy * dy + dz * dz)
+  if distance < 1
+    return true
+  end if
+  ' a unit short: a drone hugging a wall still counts
+  return sight.ship.traceShot(sight.room, eye.x, eye.y, eye.z, dx / distance, dy / distance, dz / distance, distance) >= distance - 1
+end function
