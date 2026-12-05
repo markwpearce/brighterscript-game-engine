@@ -76,8 +76,23 @@ namespace BGE
     private faceClipRect as BGE.RendererHelpers.ClipRect = invalid
     private modelCanvasFaces as BGE.Model3dFace[] = []
 
-    ' The transform version as of the last draw, to tell whether the model has moved or turned since
+    ' Bumped when the world faces are rebuilt for a new turn, scale or mesh, not a move: a
+    ' model that only moves looks to a capture as if the camera had moved instead (#915)
+    private orientationVersion as integer = 0
+    ' The orientation version as of the last draw, to tell whether the model has turned since
+    private lastDrawOrientationVersion as integer = -1
+    ' The transform version as of the last draw, to tell whether the model has moved since
     private lastDrawTransformVersion as integer = -1
+    ' Whether a capture can follow the model moving: only a Camera3d's can (see
+    ' projectImpostorSamples()). Set each updateCanvasPosition().
+    private impostorFollowsMoves as boolean = false
+    ' The transform's upper 3x3 (row by row) the mesh's world vertices were last built with,
+    ' and each vertex and the bounds before translation, so a move only adds the translation
+    private meshLinear = [] as float[]
+    private meshLinX = [] as float[]
+    private meshLinY = [] as float[]
+    private meshLinZ = [] as float[]
+    private meshLinBounds = [] as float[]
 
     ' Each face's shaded color as of its last projection, by faceIndex - lets a light
     ' change that didn't alter any face's color skip the redraw.
@@ -275,11 +290,17 @@ namespace BGE
     end function
 
     ' While moving, a model draws straight to the canvas: textured faces as columns, solid
-    ' ones as plain fills (#452). With an impostor, only while the model itself moves or
-    ' turns, which no capture can follow; while just the camera moves, it draws into its
-    ' temp bitmap to capture it.
+    ' ones as plain fills (#452). With an impostor, only while the model itself turns or is
+    ' scaled, which no capture can follow; while just the camera or the model moves, it draws
+    ' into its temp bitmap to capture it.
     protected override function canDrawAsColumns(drawMode as SceneObjectDrawMode) as boolean
-      return (not m.drawable.useImpostor or m.impostorTooNear or m.transformVersion <> m.lastDrawTransformVersion) and m.isFlatQuadColumnMode(drawMode)
+      if not m.isFlatQuadColumnMode(drawMode)
+        return false
+      end if
+      if not m.drawable.useImpostor or m.impostorTooNear or m.orientationVersion <> m.lastDrawOrientationVersion
+        return true
+      end if
+      return not m.impostorFollowsMoves and m.transformVersion <> m.lastDrawTransformVersion
     end function
 
     ' How far past each canvas edge the temp bitmap holds: MODEL_CLIP_MARGIN_FRACTION of the
@@ -342,7 +363,11 @@ namespace BGE
       end if
       samples.originX = origin.x
       samples.originY = origin.y
-      samples.transformVersion = m.transformVersion
+      samples.orientationVersion = m.orientationVersion
+      translation = m.transformationMatrix[3]
+      samples.tx = translation[0]
+      samples.ty = translation[1]
+      samples.tz = translation[2]
       samples.geometryVersion = m.drawable.geometryVersion
       samples.drawMode = drawMode
       samples.triangleSkipSize = rendererObj.qualitySettings.triangleSkipSize
@@ -356,8 +381,10 @@ namespace BGE
       if m.drawable.impostorRedrawOnNewFace and not isBackFaceDrawMode(drawMode)
         samples.hiddenPlanes = m.captureHiddenPlanes(rendererObj.camera.position)
       end if
-      ' no hints while backing off: no strip attempt will use them
-      if m.drawable.useImpostorStrips and m.stripBackoff = 0
+      ' no hints while backing off, or while the model moves (only the single blit follows a
+      ' moved model): no strip attempt will use them
+      samples.movingCapture = m.transformVersion <> m.lastDrawTransformVersion
+      if m.drawable.useImpostorStrips and m.stripBackoff = 0 and not samples.movingCapture
         start = 0
         if rendererObj.profileStages
           start = rendererObj.getProfileClockMs()
@@ -1038,10 +1065,28 @@ namespace BGE
         return m.missImpostor("noCapture")
       end if
       ' the box fit only follows the camera - a model turning in place can keep the same box
-      if capture.transformVersion <> m.transformVersion or capture.geometryVersion <> m.drawable.geometryVersion or capture.drawMode <> drawMode
+      if capture.orientationVersion <> m.orientationVersion or capture.geometryVersion <> m.drawable.geometryVersion or capture.drawMode <> drawMode
         return m.missImpostor("changed")
       end if
-      if m.drawable.impostorRedrawOnNewFace and invalid <> capture.hiddenPlanes and m.hiddenPlaneInView(renderObj.camera.position, capture.hiddenPlanes, m.drawable.impostorNewFaceMinArea)
+      ' A model that only moved is seen as if the camera had moved the other way (#915), from
+      ' `eye` in the capture's frame, though the light reaching it changed.
+      translation = m.transformationMatrix[3]
+      dx = translation[0] - capture.tx
+      dy = translation[1] - capture.ty
+      dz = translation[2] - capture.tz
+      moved = dx <> 0 or dy <> 0 or dz <> 0
+      camPos = renderObj.camera.position
+      eye = camPos
+      if moved
+        eye = BGE.Math.VectorOps.create(camPos.x - dx, camPos.y - dy, camPos.z - dz)
+        if m.drawable.isShaded and invalid <> capture.lights and renderObj.getPreparedLights().count() > 0
+          settings = renderObj.qualitySettings
+          if not BGE.Lighting.lightSnapshotsFit(capture.lights, m.snapshotLights(renderObj), settings.modelImpostorMaxAngleDegrees, settings.modelImpostorMaxLightChange)
+            return m.missImpostor("light")
+          end if
+        end if
+      end if
+      if m.drawable.impostorRedrawOnNewFace and invalid <> capture.hiddenPlanes and m.hiddenPlaneInView(eye, capture.hiddenPlanes, m.drawable.impostorNewFaceMinArea)
         return m.missImpostor("newFace")
       end if
       samples = m.projectImpostorSamples(renderObj)
@@ -1052,8 +1097,10 @@ namespace BGE
       ' which faces show, and their shading, depend on the direction the model is seen from
       cosine = BGE.Math.VectorOps.dotProduct(samples.direction, capture.direction)
       diagonal = m.getVisibleDiagonal(renderObj, samples.xs, samples.ys)
-      ' with strips as the middle tier, the single blit may hand over to them sooner
-      useStrips = m.drawable.useImpostorStrips
+      ' with strips as the middle tier, the single blit may hand over to them sooner; their
+      ' hints are where the model was, so a model that moved takes the single blit or a redraw
+      ' (and one captured while moving has none, till a redraw once it stops)
+      useStrips = m.drawable.useImpostorStrips and not moved and not capture.movingCapture
       blitAngle = settings.modelImpostorMaxAngleDegrees
       blitError = m.getImpostorAllowedError(settings.modelImpostorError, diagonal, drawMode)
       if useStrips
@@ -1156,8 +1203,10 @@ namespace BGE
       if m.impostorDepthRatio > settings.modelImpostorMaxDepthRatio
         return true
       end if
-      ' without strips, nothing can reuse a capture of a model too deep for the single blit
-      return not m.drawable.useImpostorStrips and m.impostorDepthRatio > m.getImpostorBlitMaxDepthRatio(settings)
+      ' without strips, nothing can reuse a capture of a model too deep for the single blit; nor
+      ' while the model itself moves, which only the single blit follows
+      stripsFollow = m.drawable.useImpostorStrips and m.transformVersion = m.lastDrawTransformVersion
+      return not stripsFollow and m.impostorDepthRatio > m.getImpostorBlitMaxDepthRatio(settings)
     end function
 
     ' Whether strip fits are backing off for a model only strips could reuse a capture of.
@@ -1225,8 +1274,14 @@ namespace BGE
         m.buildMesh(faces)
       end if
       if not m.meshUsable
+        m.orientationVersion++
         return m.updateWorldFacesEach(faces)
       end if
+
+      if m.moveMeshWorld()
+        return true
+      end if
+      m.orientationVersion++
 
       ' Matrix44.multVecMatrix(), inlined over the distinct vertices
       mat = m.transformationMatrix
@@ -1261,14 +1316,35 @@ namespace BGE
       hiX = 0.0
       hiY = 0.0
       hiZ = 0.0
+      ' an affine transform's vertices are kept untranslated too, for moveMeshWorld()
+      affine = a03 = 0 and a13 = 0 and a23 = 0 and a33 = 1
+      linX = m.meshLinX
+      linY = m.meshLinY
+      linZ = m.meshLinZ
+      linX.Clear()
+      linY.Clear()
+      linZ.Clear()
       for u = 0 to count - 1
         x = mx[u]
         y = my[u]
         z = mz[u]
-        w = x * a03 + y * a13 + z * a23 + a33
-        wx = (x * a00 + y * a10 + z * a20 + a30) / w
-        wy = (x * a01 + y * a11 + z * a21 + a31) / w
-        wz = (x * a02 + y * a12 + z * a22 + a32) / w
+        if affine
+          ' the same sums as below with w = 1, so a later move gives identical vertices
+          lx = x * a00 + y * a10 + z * a20
+          ly = x * a01 + y * a11 + z * a21
+          lz = x * a02 + y * a12 + z * a22
+          linX.push(lx)
+          linY.push(ly)
+          linZ.push(lz)
+          wx = lx + a30
+          wy = ly + a31
+          wz = lz + a32
+        else
+          w = x * a03 + y * a13 + z * a23 + a33
+          wx = (x * a00 + y * a10 + z * a20 + a30) / w
+          wy = (x * a01 + y * a11 + z * a21 + a31) / w
+          wz = (x * a02 + y * a12 + z * a22 + a32) / w
+        end if
         v = world[u]
         v.x = wx
         v.y = wy
@@ -1301,8 +1377,14 @@ namespace BGE
       m.modelWorldBounds = []
       m.boundsCubePoints = invalid
       m.boundsSphere = invalid
+      m.meshLinear = []
       if count > 0
         m.modelWorldBounds = [{x: loX, y: loY, z: loZ}, {x: hiX, y: hiY, z: hiZ}]
+        if affine
+          ' to a rounding error of the vertices' own bounds: only the frustum and fits read them
+          m.meshLinear = [a00, a01, a02, a10, a11, a12, a20, a21, a22]
+          m.meshLinBounds = [loX - a30, loY - a31, loZ - a32, hiX - a30, hiY - a31, hiZ - a32]
+        end if
       end if
 
       ' each face's normal as Model3dFaceOps.resetNormal() makes it; texture and color may
@@ -1341,6 +1423,55 @@ namespace BGE
       return true
     end function
 
+    ' Moves the world vertices by the transform's translation alone, when its 3x3 is the one
+    ' they were built with: no multiplies, and the face normals stay as they are.
+    '
+    ' @return {boolean} false if the model turned, was scaled or reshaped since
+    private function moveMeshWorld() as boolean
+      lin = m.meshLinear
+      if lin.count() <> 9
+        return false
+      end if
+      mat = m.transformationMatrix
+      r0 = mat[0]
+      r1 = mat[1]
+      r2 = mat[2]
+      r3 = mat[3]
+      if r0[0] <> lin[0] or r0[1] <> lin[1] or r0[2] <> lin[2] or r1[0] <> lin[3] or r1[1] <> lin[4] or r1[2] <> lin[5] or r2[0] <> lin[6] or r2[1] <> lin[7] or r2[2] <> lin[8]
+        return false
+      end if
+      if r0[3] <> 0 or r1[3] <> 0 or r2[3] <> 0 or r3[3] <> 1
+        return false
+      end if
+      tx = r3[0]
+      ty = r3[1]
+      tz = r3[2]
+      linX = m.meshLinX
+      linY = m.meshLinY
+      linZ = m.meshLinZ
+      world = m.meshWorld
+      for u = 0 to world.count() - 1
+        v = world[u]
+        v.x = linX[u] + tx
+        v.y = linY[u] + ty
+        v.z = linZ[u] + tz
+      end for
+      b = m.meshLinBounds
+      m.modelWorldBounds = [{x: b[0] + tx, y: b[1] + ty, z: b[2] + tz}, {x: b[3] + tx, y: b[4] + ty, z: b[5] + tz}]
+      m.boundsCubePoints = invalid
+      m.boundsSphere = invalid
+      ' texture and color may be set on the model's faces after loading
+      faces = m.drawable.model.faces
+      worldFaces = m.modelWorldFaces
+      for f = 0 to worldFaces.count() - 1
+        face = worldFaces[f]
+        src = faces[f]
+        face.Texture = src.Texture
+        face.color = src.color
+      end for
+      return true
+    end function
+
     ' Lists the distinct vertices of the first 1201 faces (as many as are drawn) and makes
     ' one world face per model face sharing them.
     private sub buildMesh(faces as BGE.Model3dFace[])
@@ -1353,6 +1484,7 @@ namespace BGE
       m.meshWorld = []
       m.modelWorldFaces = []
       m.meshUsable = true
+      m.meshLinear = []
       ' the kept camera-space positions index the old vertices
       m.meshCameraValid = false
       index = {}
@@ -1575,6 +1707,7 @@ namespace BGE
       keptThroughLightChange = m.keepImpostorThroughSmallLightChange(rendererObj)
       m.impostorTooNear = false
       m.impostorDepthRatio = 0.0
+      m.impostorFollowsMoves = rendererObj.camera.name = "Camera3d"
       if m.drawable.useImpostor and m.objMovedInRelationToCamera(rendererObj.camera)
         m.impostorTooNear = m.isTooNearForImpostor(rendererObj)
       end if
@@ -1653,6 +1786,7 @@ namespace BGE
     protected override function performDraw(rendererObj as BGE.Renderer, drawMode as SceneObjectDrawMode) as boolean
       if m.isOffCanvasThisFrame()
         ' skipped without dropping the cached temp bitmap
+        m.lastDrawOrientationVersion = m.orientationVersion
         m.lastDrawTransformVersion = m.transformVersion
         return false
       end if
@@ -1661,6 +1795,7 @@ namespace BGE
         m.projectCanvasFaces(rendererObj, drawMode)
       end if
       drawn = super.performDraw(rendererObj, drawMode)
+      m.lastDrawOrientationVersion = m.orientationVersion
       m.lastDrawTransformVersion = m.transformVersion
       return drawn
     end function

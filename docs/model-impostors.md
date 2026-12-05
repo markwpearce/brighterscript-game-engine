@@ -32,7 +32,11 @@ Each frame the model's capture is still usable, the engine tries these in order:
    as the camera turns. It costs more than one blit, but far less than a redraw.
 3. **Redraw.** The model is drawn in full and the capture is refreshed.
 
-A redraw also happens when the model itself moves or turns, when its lighting changes by more
+A model that only moves (no turn or scale change) is treated as if the camera had moved the
+other way, so it keeps its capture through the single blit (not strips) for as long as that
+fits; a lit one also redraws once the light reaching it changes past the limits below.
+
+A redraw also happens when the model itself turns or is scaled, when its lighting changes by more
 than `modelImpostorMaxLightChange` or a light's direction turns more than
 `modelImpostorMaxAngleDegrees`, when the render quality level goes up (a drop keeps the
 capture), and when a side that faced away at capture turns into view
