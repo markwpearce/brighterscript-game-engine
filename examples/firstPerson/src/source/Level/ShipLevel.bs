@@ -1,0 +1,433 @@
+' BrighterScript Game Engine example project.
+' Copyright (c) 2020-2026 Mark Pearce. Licensed under examples/LICENSE (not MIT):
+' learn from it and reuse snippets freely, but don't publish this example, or a
+' reskin of it, to the Roku Channel Store or any other game store.
+
+' Where the player starts: world units, heading in degrees (0 faces -z, 90 faces -x).
+interface ShipPlayerStart
+  x as float
+  z as float
+  heading as float
+end interface
+
+' A drone's spawn point in world units, and the room it starts in (-1 when the file names none).
+interface ShipDroneSpawn
+  x as float
+  y as float
+  z as float
+  room as integer
+end interface
+
+' ship.json's "player", as read (metres; checked before use).
+interface ShipPlayerData extends roAssociativeArray
+  optional x as float
+  optional z as float
+  optional heading as float
+end interface
+
+' One of ship.json's "drones", as read (metres; checked before use).
+interface ShipDroneData extends roAssociativeArray
+  optional x as float
+  optional y as float
+  optional z as float
+  optional room as string
+end interface
+
+' One of ship.json's "lights", as read (metres, color "RRGGBB"; checked before use).
+interface ShipLightData extends roAssociativeArray
+  optional x as float
+  optional y as float
+  optional z as float
+  optional radius as float
+  optional color as string
+  optional intensity as float
+end interface
+
+' ship.json's "ambient", as read (color "RRGGBB"; checked before use).
+interface ShipAmbientData extends roAssociativeArray
+  optional color as string
+  optional intensity as float
+end interface
+
+' The spaceship level, from pkg:/levels/ship.json: the rooms (through BGE.roomsFromData), its
+' textures, and the game's own keys in the file (all in metres there, scaled by its
+' "unitsPerMetre"):
+' - "player": {x, z, heading}
+' - "drones": [{x, y, z, room?}] (y is height above the ship's base, room a room's name)
+' - "lights": [{x, y, z, radius, color, intensity}] (color as "RRGGBB")
+' - "ambient": {color, intensity}
+' A room marked "space": true is open space outside the hull (no textures, so the skybox shows
+' through it); game code shouldn't walk into one.
+'
+' Any problem in the file is printed and stops in the debugger; `ok` is false after one.
+class ShipLevel
+
+  ' World units per metre (the file's unitsPerMetre)
+  metre = 32.0
+  level as BGE.DrawableRoomLevel
+  playerStart as ShipPlayerStart
+  droneSpawns = [] as ShipDroneSpawn[]
+  lights = [] as BGE.Light[]
+  ' per room: open space outside the ship
+  isSpace = [] as boolean[]
+  roomNames = [] as string[]
+  ok = false
+
+  ' Texture name in ship.json to file
+  private textureFiles = {
+    panels: "panels02b",
+    wall03: "wall03a",
+    wall06: "wall06-a",
+    panel04: "panel04-a",
+    tiles: "tile08-a",
+    treadplate: "tile09_treadplate",
+    concrete: "floor01",
+    lightPanel: "light05-a",
+    grate: "grate01-a",
+    blueMetal: "metal06_blue"
+  }
+  private colorPattern as roRegex = CreateObject("roRegex", "^[0-9A-Fa-f]{6}$", "")
+
+  ' @param {BGE.GameEntity} owner the scene or entity the level drawable belongs to
+  ' @param {BGE.WallTextureFitOptions} fit how wall textures fit
+  sub new(owner as BGE.GameEntity, fit as BGE.WallTextureFitOptions)
+    errors = [] as string[]
+    data = invalid
+    text = ReadAsciiFile("pkg:/levels/ship.json")
+    if text = ""
+      errors.push("pkg:/levels/ship.json is missing or empty")
+    else
+      data = ParseJson(text)
+      if type(data) <> "roAssociativeArray"
+        errors.push("isn't a JSON object (doesn't parse?)")
+      end if
+    end if
+    textures = {}
+    for each name in m.textureFiles
+      bmp = CreateObject("roBitmap", "pkg:/textures/" + m.textureFiles[name] + ".webp")
+      if invalid = bmp
+        errors.push("missing texture pkg:/textures/" + m.textureFiles[name] + ".webp")
+      else
+        textures[name] = CreateObject("roRegion", bmp, 0, 0, bmp.GetWidth(), bmp.GetHeight())
+      end if
+    end for
+    rooms = [] as BGE.Room[]
+    if errors.count() = 0
+      if BGE.RoomLevelData.isNumber(data.unitsPerMetre) and data.unitsPerMetre > 0
+        m.metre = data.unitsPerMetre
+      else
+        errors.push("needs a positive unitsPerMetre")
+      end if
+      rooms = BGE.roomsFromData(data, errors, textures)
+      if errors.count() = 0
+        index = 0
+        for each src in data.rooms
+          ' a string or number compared with true is a Type Mismatch, so check the type first
+          space = false
+          if type(src.space) = "Boolean" or type(src.space) = "roBoolean"
+            space = src.space
+          else if src.doesExist("space")
+            errors.push("room " + index.toStr() + ": space must be true or false")
+          end if
+          m.isSpace.push(space)
+          index++
+          name = ""
+          if type(src.name) = "String" or type(src.name) = "roString"
+            name = src.name
+          end if
+          m.roomNames.push(name)
+        end for
+        m.readGameData(data, errors)
+      end if
+    end if
+    if errors.count() > 0
+      for each message in errors
+        print "[ShipLevel] ship.json: "; message
+      end for
+      ' bad level data is a bug: break into the debugger (ignored outside a dev channel)
+      stop
+      return
+    end if
+    m.level = new BGE.DrawableRoomLevel(owner, rooms, textures, {isShaded: true, wallTextureFit: fit})
+    m.ok = true
+  end sub
+
+  ' Lets go of the level and its textures (a restart builds the next one straight after).
+  ' Nothing may use this ship once released.
+  sub release()
+    m.level = invalid
+    m.lights = [] as BGE.Light[]
+    m.ok = false
+  end sub
+
+  ' The index of the room with this name, or -1.
+  '
+  ' @param {string} name
+  ' @return {integer}
+  function roomNamed(name as string) as integer
+    for i = 0 to m.roomNames.count() - 1
+      if m.roomNames[i] = name
+        return i
+      end if
+    end for
+    return -1
+  end function
+
+  ' Per room, the point light that's strongest at its middle at `height` over its floor (an index
+  ' into `lights`), or -1 if none reaches there. Rooms sharing one are lit alike: a stair step or
+  ' doorway takes its neighbours' light.
+  '
+  ' @param {float} height world units
+  ' @return {integer[]} indexed by room
+  function roomLightZones(height as float) as integer[]
+    level = m.level.level
+    zones = [] as integer[]
+    for r = 0 to level.roomFloor.count() - 1
+      first = level.roomFirstSegment[r]
+      count = level.roomSegmentCount[r]
+      cx = 0.0
+      cz = 0.0
+      for s = first to first + count - 1
+        cx += level.segments[s].ax
+        cz += level.segments[s].az
+      end for
+      if count > 0
+        cx /= count
+        cz /= count
+      end if
+      cy = level.roomFloor[r] + height
+      best = -1
+      bestStrength = 0.0
+      for i = 0 to m.lights.count() - 1
+        light = m.lights[i]
+        if light.type = BGE.LightType.point
+          point = light as BGE.PointLight
+          dx = point.position.x - cx
+          dy = point.position.y - cy
+          dz = point.position.z - cz
+          distance = sqr(dx * dx + dy * dy + dz * dz)
+          if distance < point.range
+            strength = point.intensity * (1 - distance / point.range)
+            if strength > bestStrength
+              bestStrength = strength
+              best = i
+            end if
+          end if
+        end if
+      end for
+      zones.push(best)
+    end for
+    return zones
+  end function
+
+  ' Per room, whether it's `room` or reached from it through at most `hops` openings; space
+  ' rooms never count. Openings lower than minHeight (world units) aren't followed.
+  '
+  ' @param {integer} room
+  ' @param {integer} hops
+  ' @param {float} minHeight
+  ' @return {boolean[]} indexed by room
+  function roomsNear(room as integer, hops as integer, minHeight as float) as boolean[]
+    level = m.level.level
+    near = [] as boolean[]
+    for r = 0 to level.rooms.count() - 1
+      near.push(false)
+    end for
+    if room < 0
+      return near
+    end if
+    near[room] = true
+    frontier = [room] as integer[]
+    for hop = 1 to hops
+      nextFrontier = [] as integer[]
+      for each r in frontier
+        first = level.roomFirstSegment[r]
+        for s = first to first + level.roomSegmentCount[r] - 1
+          target = level.segmentPortal[s]
+          if target >= 0
+            if not near[target] and not m.isSpace[target] and level.segmentOpenTop[s] - level.segmentOpenBottom[s] >= minHeight
+              near[target] = true
+              nextFrontier.push(target)
+            end if
+          end if
+        end for
+      end for
+      frontier = nextFrontier
+    end for
+    return near
+  end function
+
+  ' How far a shot from (ox, oy, oz) along the unit direction (dx, dy, dz) goes before it hits
+  ' a wall, floor or ceiling, up to maxDistance (world units). It walks room to room: in each
+  ' convex room it finds where the line leaves, and goes on only through an opening whose
+  ' height range holds the line there. A shot into open space (a sky room's top, a space room)
+  ' goes the whole way.
+  '
+  ' @param {integer} room the room the origin is in (-1 to look it up)
+  ' @return {float} the distance to the first solid surface, or maxDistance
+  function traceShot(room as integer, ox as float, oy as float, oz as float, dx as float, dy as float, dz as float, maxDistance as float) as float
+    level = m.level.level
+    if room < 0
+      room = level.findRoom(ox, oy, oz)
+    end if
+    if room < 0
+      return 0
+    end if
+    for hop = 0 to 39
+      if m.isSpace[room]
+        return maxDistance
+      end if
+      ' where the line leaves this room: the nearest crossing of a segment it heads out through
+      ' (segment normals face into the room)
+      first = level.roomFirstSegment[room]
+      last = first + level.roomSegmentCount[room] - 1
+      exitT = maxDistance
+      for s = first to last
+        seg = level.segments[s]
+        if dx * seg.normalX + dz * seg.normalZ < 0
+          qx = seg.bx - seg.ax
+          qz = seg.bz - seg.az
+          denom = dx * qz - dz * qx
+          if denom <> 0
+            wx = seg.ax - ox
+            wz = seg.az - oz
+            u = (wx * dz - wz * dx) / denom
+            if u >= -0.001 and u <= 1.001
+              t = (wx * qz - wz * qx) / denom
+              if t < exitT
+                exitT = t
+              end if
+            end if
+          end if
+        end if
+      end for
+      ' the floor or ceiling before that
+      floor = level.roomFloor[room]
+      ceiling = level.roomCeiling[room]
+      y = oy + dy * exitT
+      if dy < 0 and y < floor
+        return (floor - oy) / dy
+      end if
+      if dy > 0 and y > ceiling
+        if level.roomSky[room]
+          return maxDistance
+        end if
+        return (ceiling - oy) / dy
+      end if
+      if exitT >= maxDistance
+        return maxDistance
+      end if
+      ' through an opening on that edge whose height holds the line, else it's a wall
+      nextRoom = -1
+      for s = first to last
+        target = level.segmentPortal[s]
+        if target >= 0 and target <> room
+          if y >= level.segmentOpenBottom[s] and y <= level.segmentOpenTop[s]
+            seg = level.segments[s]
+            qx = seg.bx - seg.ax
+            qz = seg.bz - seg.az
+            denom = dx * qz - dz * qx
+            if denom <> 0
+              wx = seg.ax - ox
+              wz = seg.az - oz
+              u = (wx * dz - wz * dx) / denom
+              t = (wx * qz - wz * qx) / denom
+              if u >= -0.001 and u <= 1.001 and abs(t - exitT) < 0.5
+                nextRoom = target
+              end if
+            end if
+          end if
+        end if
+      end for
+      if nextRoom < 0
+        return exitT
+      end if
+      room = nextRoom
+    end for
+    return maxDistance
+  end function
+
+  ' Reads player, drones, lights and ambient, adding an error per problem.
+  private sub readGameData(data as roAssociativeArray, errors as string[])
+    u = m.metre
+    if m.hasNumbers(data.player, ["x", "z", "heading"])
+      startData = data.player as ShipPlayerData
+      m.playerStart = {x: startData.x * u, z: startData.z * u, heading: startData.heading}
+    else
+      errors.push("needs player {x, z, heading} numbers")
+    end if
+
+    if type(data.drones) = "roArray"
+      index = 0
+      for each src in data.drones
+        label = "drone " + index.toStr()
+        if m.hasNumbers(src, ["x", "y", "z"])
+          droneData = src as ShipDroneData
+          room = -1
+          if droneData.doesExist("room")
+            if type(droneData.room) = "String" or type(droneData.room) = "roString"
+              room = m.roomNamed(droneData.room)
+            end if
+            if room < 0
+              errors.push(label + ": unknown room " + FormatJson(droneData.room))
+            end if
+          end if
+          m.droneSpawns.push({x: droneData.x * u, y: droneData.y * u, z: droneData.z * u, room: room})
+        else
+          errors.push(label + ": needs x, y, z numbers")
+        end if
+        index++
+      end for
+    else if data.doesExist("drones")
+      errors.push("drones must be an array")
+    end if
+
+    if data.doesExist("ambient")
+      if m.hasNumbers(data.ambient, ["intensity"]) and m.isColor(data.ambient.color)
+        ambient = data.ambient as ShipAmbientData
+        m.lights.push(new BGE.AmbientLight(val(ambient.color, 16), ambient.intensity))
+      else
+        errors.push("ambient needs color ""RRGGBB"" and intensity")
+      end if
+    end if
+
+    if type(data.lights) = "roArray"
+      index = 0
+      for each src in data.lights
+        ' radius 0 would light everything but no room's light zone (roomLightZones())
+        if m.hasNumbers(src, ["x", "y", "z", "radius", "intensity"]) and m.isColor(src.color) and src.radius > 0
+          light = src as ShipLightData
+          position = BGE.Math.VectorOps.create(light.x * u, light.y * u, light.z * u)
+          m.lights.push(new BGE.PointLight(position, light.radius * u, val(light.color, 16), light.intensity))
+        else
+          errors.push("light " + index.toStr() + ": needs x, y, z, radius (above 0), intensity numbers and color ""RRGGBB""")
+        end if
+        index++
+      end for
+    else if data.doesExist("lights")
+      errors.push("lights must be an array")
+    end if
+  end sub
+
+  ' Whether value is an object with a number in each field.
+  private function hasNumbers(value as dynamic, fields as string[]) as boolean
+    if type(value) <> "roAssociativeArray"
+      return false
+    end if
+    for each field in fields
+      if not BGE.RoomLevelData.isNumber(value[field])
+        return false
+      end if
+    end for
+    return true
+  end function
+
+  ' Whether value is a "RRGGBB" string.
+  private function isColor(value as dynamic) as boolean
+    if type(value) <> "String" and type(value) <> "roString"
+      return false
+    end if
+    return m.colorPattern.IsMatch(value)
+  end function
+
+end class
