@@ -203,8 +203,12 @@ What it does:
   `magnetismRadius`. With no input it does nothing, so it never aims for the player. It
   restarts after a frame without look input (resting sticks, the remote), so it never makes
   up for motion the player didn't follow.
+- **Pull.** Magnetism only follows motion, so it does nothing for a target hovering still.
+  While the look stick moves, `pull` (2) also closes that fraction of the angle to the target
+  per second, at full strength at its center and fading to nothing at `magnetismRadius`. It
+  needs look input: walking alone never steers the view.
 - **Pulling away.** When the look stick pushes away from the target, magnetism stops on that
-  axis and friction halves, so the player can always pull off.
+  axis (and so does pull) and friction halves, so the player can always pull off.
 - **Shot bending.** `shotDirection()` bends a shot onto the target's center if it's within
   `bendAngle` (0.06 rad) or the shot passes through its bubble. The camera doesn't move.
   It returns the direction you passed in when nothing qualifies.
