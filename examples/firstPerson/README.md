@@ -1,0 +1,89 @@
+# First Person
+
+A first-person spaceship shooter on BGE room levels (#477): walk a ship, shoot the drones
+(three hits each), clear them all to win. The design is in
+`specs/2026-12-04-first-person-shooter-design.md`.
+
+## Run it
+
+From the repo root, `npm run run-example -- firstPerson [key=value ...]` builds, sideloads and
+launches it on your Roku (see the `rokubot-examples` skill). It runs at about 25 fps on a Roku Ultra at
+Medium quality, 13-14 fps on an Express.
+
+## Controls
+
+| | Remote | Gamepad / browser controller |
+| --- | --- | --- |
+| Walk | Up / down | Left stick |
+| Turn | Left / right | Right stick |
+| Fire | OK (hold to repeat) | R2 |
+| Reload | Replay | X |
+| Pause menu | Back or `*` | Back |
+
+Pause offers Resume, Quality (steps through the render quality levels) and Quit, and shows the
+phone/browser controller's address, `http://<roku ip>:8888`. Open that page in a browser on
+the same network to play with its two sticks and Fire / Reload / Back buttons. On the win and
+death screens OK restarts and Back quits.
+
+## Launch params
+
+`at=<x>,<z>,<headingDeg>[,<floorY>[,<pitchDeg>]]` (metres) starts there; `tour=1` walks a loop
+through every deck (no damage, ignores input); `spin=1` turns on the spot; `fly=1` swaps in a
+free camera with no collision (fast-forward/rewind or R1/L1 raise and lower it, replay or Y
+resets, and replay also reloads); `where=1` prints the room and position each second;
+`drones=<n>` places only the first n drones (0 for none) and `drone=<i>` only drone i (from 0); `assist=0` turns aim assist off; `gun=0` hides the gun and `gun=model` draws the live model instead of
+the baked sprite; `gunShade=1` / `gunLight=0` light it with the ship's lights / bake it unlit;
+`quality=<0-4>` (default Medium); `debug=1` FPS panel; `perf=1` PERF console lines and gun
+bake times; `restart=<s>` restarts every s seconds (to check a restart frees the last visit's
+bitmaps, with `rokubot textures`); `fit=stretch`; `splash=0`.
+
+## How it works
+
+Assets are rebuilt with `tools/prepare-assets.sh` (needs ImageMagick; set `TEXTURES_DIR` and
+`GUNS_DIR` to the downloaded packs). The skybox alone: `tools/make-skybox.sh`.
+
+The ship is `src/levels/ship.json` (metres, 32 world units each): rooms for
+`BGE.roomsFromData()`, plus the game's own `player`, `drones`, `lights` and `ambient` keys
+(`src/source/Level/ShipLevel.bs`). Rooms marked `"space": true` are untextured sky rooms outside
+the hull, so the skybox shows past the launch pad's railing.
+
+You walk the ship as `Player` (`src/source/Entities/Player.bs`): 0.35 m radius, eye at 1.6 m,
+steps up to 0.6 m, gravity for bigger drops. It moves room to room only through openings it fits
+(sill no higher than a step, head clear), never into a space room, and slides along walls and
+round door jambs. Left stick or d-pad up/down walks, right stick or d-pad left/right turns.
+
+The gun (`src/source/Entities/Gun.bs`) is the `gun.obj` model (46 faces) in the engine's view
+layer, bottom right. It's drawn once into an image, lit by the ship's lights as they fall on the
+eye, and drawn again (about 40 ms on a Roku Ultra) once you've been 0.3 s in a room whose
+strongest light is another one (stair steps and doorways share their neighbours'), so it takes
+on each area's light; turning on the spot doesn't relight it. It bobs while
+walking, kicks with a 60 ms muzzle flash on each shot and dips while reloading. R2 or OK fires
+(hold for 5 rounds a second), X or replay reloads (1.2 s; firing empty reloads too), 30 rounds
+a magazine. Shots are hitscan from the eye: the nearest `ShotTarget`
+(the drones extend it and register with `Gun.addTarget()`) whose sphere the ray crosses before a
+wall, floor or ceiling (`ShipLevel.traceShot()`, a walk through the rooms the ray passes). The HUD
+(`src/source/Hud.bs`, drawn on the UI canvas inside the title-safe area) shows a crosshair (red
+for a moment on a hit), the drones left, health and ammo.
+
+Aim assist is `BGE.AimAssist` (see `docs/controller-input.md`), set up in `Gun.bs` and attached to
+the player's `FirstPersonControls`. Each frame, before the player's controls update, the scene
+calls `Gun.updateAim()`, which hands it the drones still standing and the eye. With a controller's
+sticks, the view slows over a drone near the crosshair and follows it a little while you turn.
+A shot within a few degrees of a drone bends onto it. With the remote, which has no look up or
+down, the shot also picks the pitch that hits it (DOOM-style vertical auto-aim), so drones above
+or below the eye can be hit. Walls block it by the same `ShipLevel.traceShot()` the shots use,
+passed as its `lineOfSight` callback: the drones have no colliders for its raycast to find.
+
+Drones (`src/source/Entities/Drone.bs`, one shared 14-triangle mesh from `DroneModel.bs`, unlit:
+lighting them cost more than it gave) hover at the spawns in `ship.json`. While the player is in
+another part of the ship they don't move at all. Once the player is within two openings of a
+drone's room, it bobs while on screen; within 15 m and in sight, or once shot, it turns alert,
+closes to 6-8 m, strafes, and fires a slow glowing bolt (`DroneShot.bs`, 6 m/s, 10 damage) every
+1.5-2.5 s. A drone keeps to its room and the rooms joined to it, clear of the walls. Three hits bring one down in a burst of sparks. Down every drone to win; health 0 is death;
+either way OK restarts. On the tour (`tour=1`) the player takes no damage.
+
+The ship's point lights set each area's mood: a dim cargo bay, cool halls, a warm engine room
+and mess, a red bridge, over a low ambient. Lights reach through floors, so the bridge's red
+tints the top of the cargo bay below it.
+
+Credits: see `CREDITS.md`.

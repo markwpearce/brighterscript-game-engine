@@ -1,0 +1,405 @@
+' BrighterScript Game Engine example project.
+' Copyright (c) 2020-2026 Mark Pearce. Licensed under examples/LICENSE (not MIT):
+' learn from it and reuse snippets freely, but don't publish this example, or a
+' reskin of it, to the Roku Channel Store or any other game store.
+
+import "../Level/ShipLevel.bs"
+
+' What MainScene hands the player when it adds it.
+interface PlayerArgs extends roAssociativeArray
+  ship as ShipLevel
+  controls as BGE.FirstPersonControls
+  camera as BGE.Camera3d
+  ' world units; feetY is the floor to start on (the room is the one there)
+  x as float
+  z as float
+  feetY as float
+  ' radians (0 faces -z)
+  yaw as float
+end interface
+
+' The player: walks the ship's rooms with FirstPersonControls and carries the camera at eye
+' height.
+'
+' Moves go room to room through openings: a move into another room must cross an opening of
+' the room it's in whose sill is at most stepUp over the feet and whose head clears the
+' player, and never into open space. The body is a circle: walls of the rooms it touches that
+' reach between stepUp and head height push it out, so it slides along walls and round door
+' jambs. The centre and four points radius out on x and z must all get through, so the eye
+' never ends up in a wall; a move that can't settle tries x only, then z only.
+' Up a step the eye eases up; down one it eases down; any bigger drop falls with gravity.
+class Player extends BGE.GameEntity
+
+  ' all in metres, scaled by the ship's unitsPerMetre in onCreate
+  radius = 0.35
+  eyeHeight = 1.6
+  ' head clearance an opening needs over the feet
+  headHeight = 1.75
+  stepUp = 0.6
+  gravity = 20.0
+
+  health = 100.0
+  maxHealth = 100.0
+  ' seconds since the last hit (large when never hit), for the HUD's damage flash
+  sinceHurt = 99.0
+
+  ' The room the player stands in
+  room = -1
+  feetY = 0.0
+  ' Set each frame (setTourPose()) to walk the tour instead of taking input
+  touring = false
+  ' debug: print the room and position once a second
+  logPosition = false
+
+  private ship as ShipLevel
+  private level as BGE.RoomLevel
+  private controls as BGE.FirstPersonControls
+  private camera as BGE.Camera3d
+  private eye as BGE.Math.Vector
+  private fallSpeed = 0.0
+  private grounded = true
+  private logSeconds = 0.0
+  ' the move being settled (tryMove()), and the rooms its body touches
+  private moveX = 0.0
+  private moveZ = 0.0
+  private nearRooms = [-1, -1, -1, -1, -1] as integer[]
+  private nearCount = 0
+
+  sub new(game as BGE.Game)
+    super(game)
+    m.name = "Player"
+  end sub
+
+  override sub onCreate(args as roAssociativeArray)
+    start = args as PlayerArgs
+    m.ship = start.ship
+    m.level = start.ship.level.level
+    m.controls = start.controls
+    m.camera = start.camera
+    u = start.ship.metre
+    m.radius *= u
+    m.eyeHeight *= u
+    m.headHeight *= u
+    m.stepUp *= u
+    m.gravity *= u
+    m.controls.yaw = start.yaw
+    m.position.x = start.x
+    m.position.z = start.z
+    m.feetY = start.feetY
+    m.room = m.level.findRoom(start.x, start.feetY + m.stepUp, start.z)
+    if m.room >= 0 and m.ship.isSpace[m.room]
+      m.room = -1
+    end if
+    if m.room >= 0
+      m.feetY = m.level.roomFloor[m.room]
+    else
+      print "[Player] start "; start.x / u; ","; start.z / u; " is in no room: can't move"
+    end if
+    m.position.y = m.feetY
+    m.eye = BGE.Math.VectorOps.create(start.x, m.feetY + m.eyeHeight, start.z)
+    m.controls.applyToCamera(m.camera, m.eye)
+  end sub
+
+  ' Puts the player at x, z facing yaw for this frame (the tour), ignoring input and walls.
+  ' Out of every room, or in open space, it keeps the last room and its floor.
+  '
+  ' @param {float} x world units
+  ' @param {float} z world units
+  ' @param {float} yaw radians
+  sub setTourPose(x as float, z as float, yaw as float)
+    m.touring = true
+    m.position.x = x
+    m.position.z = z
+    m.controls.yaw = yaw
+    m.controls.pitch = 0
+    found = m.level.findRoom(x, m.feetY + m.stepUp, z, m.room)
+    if found >= 0
+      if not m.ship.isSpace[found]
+        m.room = found
+      end if
+    end if
+  end sub
+
+  ' A drone's shot hit it. Ignored on the tour (for fps runs), and once dead.
+  '
+  ' @param {float} amount
+  sub takeDamage(amount as float)
+    if m.touring or m.health <= 0
+      return
+    end if
+    m.health -= amount
+    if m.health < 0
+      m.health = 0
+    end if
+    m.sinceHurt = 0
+  end sub
+
+  override sub onUpdate(dt as float)
+    m.sinceHurt += dt
+    if m.room < 0
+      return
+    end if
+    if not m.touring
+      m.controls.update(dt)
+      move = m.controls.getWantedMove()
+      m.walk(move.x, move.z)
+    end if
+    m.fall(dt)
+    m.position.y = m.feetY
+    m.eye.x = m.position.x
+    m.eye.z = m.position.z
+    m.controls.applyToCamera(m.camera, m.eye)
+    if m.logPosition
+      m.logSeconds += dt
+      if m.logSeconds >= 1
+        m.logSeconds = 0
+        u = m.ship.metre
+        print "[Player] room="; m.ship.roomNames[m.room]; " x="; m.position.x / u; " z="; m.position.z / u; " feet="; m.feetY / u; " yawDeg="; m.controls.yaw * 180 / BGE.Math.PI
+      end if
+    end if
+  end sub
+
+  ' Moves by dx, dz if it can, else slides along x only, then z only.
+  private sub walk(dx as float, dz as float)
+    if dx = 0 and dz = 0
+      return
+    end if
+    x = m.position.x
+    z = m.position.z
+    if m.tryMove(x, z, x + dx, z + dz)
+      return
+    end if
+    if dx <> 0
+      if m.tryMove(x, z, x + dx, z)
+        return
+      end if
+    end if
+    if dz <> 0
+      m.tryMove(x, z, x, z + dz)
+    end if
+  end sub
+
+  ' Moves to nx, nz, pushed out of walls, if the centre gets there from x, z and each radius
+  ' point from the new centre; true if it moved.
+  private function tryMove(x as float, z as float, nx as float, nz as float) as boolean
+    m.moveX = nx
+    m.moveZ = nz
+    centre = -1
+    reached = 0
+    settled = false
+    for pass = 0 to 2
+      centre = m.reach(m.room, x, z, m.moveX, m.moveZ)
+      if centre < 0
+        return false
+      end if
+      reached = m.findNearRooms(centre)
+      if not m.pushOutOfWalls(true)
+        ' nothing pushed: centre and near rooms are already those of the final spot
+        settled = true
+        exit for
+      end if
+    end for
+    if not settled
+      centre = m.reach(m.room, x, z, m.moveX, m.moveZ)
+      if centre < 0
+        return false
+      end if
+      reached = m.findNearRooms(centre)
+      ' still in a wall after the passes (a tight corner): stay
+      if m.pushOutOfWalls(false)
+        return false
+      end if
+    end if
+    if reached < 4
+      return false
+    end if
+    m.room = centre
+    m.position.x = m.moveX
+    m.position.z = m.moveZ
+    return true
+  end function
+
+  ' Lists the centre's room and the rooms the four radius points reach (nearRooms) and
+  ' returns how many of those points got through.
+  private function findNearRooms(centre as integer) as integer
+    m.nearRooms[0] = centre
+    m.nearCount = 1
+    reached = 0
+    r = m.radius
+    x = m.moveX
+    z = m.moveZ
+    for i = 0 to 3
+      px = x
+      pz = z
+      if i = 0
+        px = x + r
+      else if i = 1
+        px = x - r
+      else if i = 2
+        pz = z + r
+      else
+        pz = z - r
+      end if
+      found = m.reach(centre, x, z, px, pz)
+      if found >= 0
+        reached++
+        known = false
+        for k = 0 to m.nearCount - 1
+          if m.nearRooms[k] = found
+            known = true
+          end if
+        end for
+        if not known
+          m.nearRooms[m.nearCount] = found
+          m.nearCount++
+        end if
+      end if
+    end for
+    return reached
+  end function
+
+  ' Pushes moveX, moveZ out of the near rooms' walls that reach between stepUp and head
+  ' height (or, with push false, only checks); true if any wall was inside the radius (by more
+  ' than a unit when only checking).
+  private function pushOutOfWalls(push as boolean) as boolean
+    level = m.level
+    r = m.radius
+    low = m.feetY + m.stepUp
+    high = m.feetY + m.headHeight
+    limit = r * r
+    if not push
+      limit = (r - 1) * (r - 1)
+    end if
+    hit = false
+    for k = 0 to m.nearCount - 1
+      room = m.nearRooms[k]
+      first = level.roomFirstSegment[room]
+      for s = first to first + level.roomSegmentCount[room] - 1
+        if level.segmentPortal[s] < 0
+          seg = level.segments[s]
+          if seg.top > low and seg.bottom < high and seg.length > 0
+            qx = seg.bx - seg.ax
+            qz = seg.bz - seg.az
+            t = ((m.moveX - seg.ax) * qx + (m.moveZ - seg.az) * qz) / (qx * qx + qz * qz)
+            if t < 0
+              t = 0
+            else if t > 1
+              t = 1
+            end if
+            dx = m.moveX - (seg.ax + qx * t)
+            dz = m.moveZ - (seg.az + qz * t)
+            d2 = dx * dx + dz * dz
+            if d2 < limit
+              hit = true
+              if push
+                dist = sqr(d2)
+                if dist > 0.01
+                  m.moveX += dx / dist * (r - dist)
+                  m.moveZ += dz / dist * (r - dist)
+                else
+                  m.moveX += seg.normalX * r
+                  m.moveZ += seg.normalZ * r
+                end if
+              end if
+            end if
+          end if
+        end if
+      end for
+    end for
+    return hit
+  end function
+
+  ' The room the line from (ox, oz) in room `from` to (px, pz) ends in, going through
+  ' openings the player fits (at most three), or -1 if a wall, a sill too high, a lintel too
+  ' low or open space stops it.
+  private function reach(from as integer, ox as float, oz as float, px as float, pz as float) as integer
+    level = m.level
+    room = from
+    rx = px - ox
+    rz = pz - oz
+    feet = m.feetY
+    ' where along o->p the last crossing was, and the room it left
+    lastT = -0.001
+    previous = -1
+    for hop = 0 to 3
+      if level.containsPoint(room, px, pz)
+        return room
+      end if
+      nextRoom = -1
+      nextT = 2.0
+      first = level.roomFirstSegment[room]
+      for s = first to first + level.roomSegmentCount[room] - 1
+        target = level.segmentPortal[s]
+        if target >= 0 and target <> room and target <> previous
+          if not m.ship.isSpace[target] and level.segmentOpenBottom[s] <= feet + m.stepUp
+            standY = feet
+            targetFloor = level.roomFloor[target]
+            if targetFloor > standY
+              standY = targetFloor
+            end if
+            if level.segmentOpenTop[s] >= standY + m.headHeight
+              seg = level.segments[s]
+              ' o + t r = a + u q: crosses if t and u are both in 0..1; the first crossing
+              ' after the last one is the way on
+              qx = seg.bx - seg.ax
+              qz = seg.bz - seg.az
+              wx = seg.ax - ox
+              wz = seg.az - oz
+              denom = rx * qz - rz * qx
+              if denom <> 0
+                t = (wx * qz - wz * qx) / denom
+                u = (wx * rz - wz * rx) / denom
+                if t >= lastT and t < nextT and t <= 1.001 and u >= -0.001 and u <= 1.001
+                  nextRoom = target
+                  nextT = t
+                end if
+              end if
+            end if
+          end if
+        end if
+      end for
+      if nextRoom < 0
+        return -1
+      end if
+      previous = room
+      room = nextRoom
+      lastT = nextT
+    end for
+    return -1
+  end function
+
+  ' Settles the feet on the room's floor: steps up and down (to stepUp) at once with the eye
+  ' easing after them; bigger drops fall with gravity.
+  private sub fall(dt as float)
+    floor = m.level.roomFloor[m.room]
+    if m.feetY < floor
+      m.feetY = floor
+      m.fallSpeed = 0
+      m.grounded = true
+    else if m.feetY > floor
+      if m.grounded and m.feetY - floor <= m.stepUp
+        m.feetY = floor
+      else
+        m.grounded = false
+        m.fallSpeed += m.gravity * dt
+        m.feetY -= m.fallSpeed * dt
+        if m.feetY <= floor
+          m.feetY = floor
+          m.fallSpeed = 0
+          m.grounded = true
+        end if
+      end if
+    end if
+    target = m.feetY + m.eyeHeight
+    if m.grounded
+      ease = dt * 8
+      if ease > 1
+        ease = 1
+      end if
+      m.eye.y += (target - m.eye.y) * ease
+    else
+      m.eye.y = target
+    end if
+  end sub
+
+end class

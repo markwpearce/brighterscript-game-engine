@@ -1,0 +1,531 @@
+import "pkg:/source/engine/controllers/AimAssist.bs"
+import "pkg:/source/engine/controllers/FirstPersonControls.bs"
+
+namespace tests
+
+  interface AimFixture
+    id as string
+    position as BGE.Math.Vector
+  end interface
+
+  interface SightLog extends roAssociativeArray
+    calls as integer
+    blockId as string
+  end interface
+
+  ' Line-of-sight callback for the tests: counts calls, blocks the candidate named in context
+  function aimAssistSight(eye as BGE.Math.Vector, aimPoint as BGE.Math.Vector, candidate as BGE.AimCandidate, context as tests.SightLog) as boolean
+    context.calls += 1
+    return (candidate as tests.AimFixture).id <> context.blockId
+  end function
+
+  @suite("BGE.AimAssist")
+  class AimAssistTests extends rooibos.BaseTestSuite
+
+    origin as BGE.Math.Vector
+
+    protected override function beforeEach()
+      m.origin = BGE.Math.VectorOps.create()
+    end function
+
+    private sub assertNear(actual as float, expected as float)
+      m.assertTrue(abs(actual - expected) < 0.001, "expected " + expected.toStr() + ", got " + actual.toStr())
+    end sub
+
+    function at(id as string, x as float, y as float, z as float) as tests.AimFixture
+      return {id: id, position: BGE.Math.VectorOps.create(x, y, z)}
+    end function
+
+    function idOf(target as BGE.AimCandidate) as string
+      if invalid = target
+        return "invalid"
+      end if
+      return (target as tests.AimFixture).id
+    end function
+
+    ' Instant fade, so one frame shows the full effect
+    function newAssist(options = {} as BGE.AimAssistOptions) as BGE.AimAssist
+      assist = new BGE.AimAssist({fadeTime: 0})
+      for each key in options.Keys()
+        assist[key] = options[key]
+      end for
+      return assist
+    end function
+
+    @describe("selectTarget")
+
+    @it("picks the candidate nearest the crosshair, skipping ones behind, out of range or outside the cone")
+    function _()
+      assist = m.newAssist({range: 500})
+      candidates = [m.at("behind", 0, 0, 100), m.at("far", 0, 0, -600), m.at("wide", 100, 0, -100), m.at("off", 10, 0, -200), m.at("near", 2, 0, -100)]
+      assist.setCandidates(candidates, m.origin)
+      m.assertEqual(m.idOf(assist.selectTarget(0, 0, 0.016)), "near")
+      m.assertEqual(m.idOf(assist.getTarget()), "near")
+    end function
+
+    @it("picks nothing when every candidate is outside the cone")
+    function _()
+      assist = m.newAssist({coneAngle: 0.1, magnetismRadius: 10})
+      assist.setCandidates([m.at("wide", 50, 0, -100)], m.origin)
+      m.assertInvalid(assist.selectTarget(0, 0, 0.016))
+    end function
+
+    @it("takes pitch into account")
+    function _()
+      assist = m.newAssist()
+      candidates = [m.at("level", 0, 0, -100), m.at("above", 0, 40, -100)]
+      assist.setCandidates(candidates, m.origin)
+      m.assertEqual(m.idOf(assist.selectTarget(0, 0.38, 0.016)), "above")
+    end function
+
+    @it("aims at aimHeight above a candidate's position")
+    function _()
+      assist = m.newAssist({aimHeight: 40, magnetismRadius: 10})
+      candidates = [m.at("chest", 0, 0, -100), m.at("feet", 0, 40, -100)]
+      ' Eye at height 40 looking level sees "chest" at its aim point
+      assist.setCandidates(candidates, BGE.Math.VectorOps.create(0, 40, 0))
+      m.assertEqual(m.idOf(assist.selectTarget(0, 0, 0.016)), "chest")
+    end function
+
+    @it("sticks to the current target until another is clearly closer to the crosshair")
+    function _()
+      assist = m.newAssist()
+      a = m.at("a", 5, 0, -100)
+      b = m.at("b", -5.5, 0, -100)
+      assist.setCandidates([a, b], m.origin)
+      m.assertEqual(m.idOf(assist.selectTarget(0, 0, 0.016)), "a")
+      ' b drifts slightly closer to the crosshair than a: a stays
+      b.position.x = -4.5
+      m.assertEqual(m.idOf(assist.selectTarget(0, 0, 0.016)), "a")
+      ' now clearly closer: switch
+      b.position.x = -1
+      m.assertEqual(m.idOf(assist.selectTarget(0, 0, 0.016)), "b")
+    end function
+
+    @it("switches freely with stickiness 1")
+    function _()
+      assist = m.newAssist({stickiness: 1.0})
+      a = m.at("a", 5, 0, -100)
+      b = m.at("b", -5.5, 0, -100)
+      assist.setCandidates([a, b], m.origin)
+      assist.selectTarget(0, 0, 0.016)
+      b.position.x = -4.5
+      m.assertEqual(m.idOf(assist.selectTarget(0, 0, 0.016)), "b")
+    end function
+
+    @it("skips a target without line of sight and takes the next best in the same frame")
+    function _()
+      log = {calls: 0, blockId: "front"} as tests.SightLog
+      assist = m.newAssist({lineOfSight: tests.aimAssistSight, lineOfSightContext: log})
+      assist.setCandidates([m.at("front", 1, 0, -100), m.at("next", 8, 0, -100)], m.origin)
+      m.assertEqual(m.idOf(assist.selectTarget(0, 0, 0.016)), "next")
+      m.assertEqual(log.calls, 2)
+    end function
+
+    @it("keeps a visible target while a hidden one nearer the crosshair stays hidden")
+    function _()
+      for each interval in [0.1, 0.0]
+        log = {calls: 0, blockId: "hidden"} as tests.SightLog
+        assist = m.newAssist({friction: 0.5, lineOfSight: tests.aimAssistSight, lineOfSightContext: log, lineOfSightInterval: interval})
+        assist.setCandidates([m.at("hidden", 1, 0, -100), m.at("seen", 8, 0, -100)], m.origin)
+        for frame = 1 to 20
+          m.assertEqual(m.idOf(assist.selectTarget(0, 0, 0.016)), "seen", "frame " + frame.toStr() + ", interval " + interval.toStr())
+        end for
+      end for
+    end function
+
+    @it("doesn't pick a close candidate far off the crosshair just because it's within magnetismRadius")
+    function _()
+      assist = m.newAssist({radius: 24, magnetismRadius: 48})
+      ' 25 off the ray at 30 ahead: about 40 degrees, past the cone and outside the bubble
+      assist.setCandidates([m.at("side", 25, 0, -30)], m.origin)
+      m.assertInvalid(assist.selectTarget(0, 0, 0.016))
+    end function
+
+    @it("skips candidates whose id is gone (a destroyed entity)")
+    function _()
+      log = {calls: 0, blockId: "a"} as tests.SightLog
+      assist = m.newAssist({radius: 1, bendAngle: 0.1, lineOfSight: tests.aimAssistSight, lineOfSightContext: log})
+      dead = m.at("dead", 0, 0, -100)
+      ' A destroyed GameEntity sets its id to invalid
+      (dead as roAssociativeArray).Delete("id")
+      assist.setCandidates([dead, m.at("a", 1, 0, -100), m.at("b", 3, 0, -100)], m.origin)
+      m.assertEqual(m.idOf(assist.selectTarget(0, 0, 0.016)), "b")
+      m.assertEqual(m.idOf(assist.selectTarget(0, 0, 0.016)), "b")
+      dir = assist.shotDirection(m.origin, BGE.Math.VectorOps.create(0, 0, -1))
+      m.assertNear(dir.x, 3 / sqr(10009))
+      assist.plane = BGE.SeparationPlane.xz
+      dir2d = assist.aim2d(BGE.Math.VectorOps.create(0, 0, -1), m.origin)
+      m.assertNotInvalid(dir2d)
+    end function
+
+    @it("checks a visible target's line of sight again only after lineOfSightInterval")
+    function _()
+      log = {calls: 0, blockId: ""} as tests.SightLog
+      assist = m.newAssist({lineOfSight: tests.aimAssistSight, lineOfSightContext: log, lineOfSightInterval: 0.1})
+      assist.setCandidates([m.at("a", 1, 0, -100)], m.origin)
+      assist.selectTarget(0, 0, 0.04)
+      assist.selectTarget(0, 0, 0.04)
+      assist.selectTarget(0, 0, 0.04)
+      m.assertEqual(log.calls, 1)
+      assist.selectTarget(0, 0, 0.04)
+      m.assertEqual(log.calls, 2)
+    end function
+
+    @it("tries a blocked target again once lineOfSightInterval has passed")
+    function _()
+      log = {calls: 0, blockId: "a"} as tests.SightLog
+      assist = m.newAssist({lineOfSight: tests.aimAssistSight, lineOfSightContext: log, lineOfSightInterval: 0.1})
+      assist.setCandidates([m.at("a", 1, 0, -100)], m.origin)
+      m.assertInvalid(assist.selectTarget(0, 0, 0.04))
+      log.blockId = ""
+      m.assertInvalid(assist.selectTarget(0, 0, 0.04))
+      m.assertEqual(log.calls, 1)
+      assist.selectTarget(0, 0, 0.04)
+      m.assertEqual(m.idOf(assist.selectTarget(0, 0, 0.04)), "a")
+    end function
+
+    @it("raycasts line of sight in the game, past the shooter's own collider")
+    function _()
+      game = new BGE.Game(320, 240)
+      player = game.addEntity(new BGE.GameEntity(game, {name: "player"}))
+      player.addSphereCollider3d("body", 10)
+      foe = game.addEntity(new BGE.GameEntity(game, {name: "foe"}))
+      foe.position = BGE.Math.VectorOps.create(0, 0, -100)
+      foe.addSphereCollider3d("body", 5)
+      assist = m.newAssist({game: game, ignoreEntity: player, lineOfSightInterval: 0})
+      assist.setCandidates([foe], m.origin)
+      m.assertEqual((assist.selectTarget(0, 0, 0.016) as BGE.GameEntity).name, "foe")
+
+      wall = game.addEntity(new BGE.GameEntity(game, {name: "wall"}))
+      wall.position = BGE.Math.VectorOps.create(0, 0, -50)
+      wall.addSphereCollider3d("body", 5)
+      m.assertInvalid(assist.selectTarget(0, 0, 0.016))
+    end function
+
+    @it("counts a blocker just in front of the target as blocking")
+    function _()
+      game = new BGE.Game(320, 240)
+      foe = game.addEntity(new BGE.GameEntity(game, {name: "foe"}))
+      foe.position = BGE.Math.VectorOps.create(0, 0, -100)
+      foe.addSphereCollider3d("body", 5)
+      wall = game.addEntity(new BGE.GameEntity(game, {name: "wall"}))
+      wall.position = BGE.Math.VectorOps.create(0, 0, -88)
+      wall.addSphereCollider3d("body", 5)
+      assist = m.newAssist({game: game, lineOfSightInterval: 0})
+      assist.setCandidates([foe], m.origin)
+      ' assertTrue, not assertInvalid: a failure message would try to print the entity
+      m.assertTrue(invalid = assist.selectTarget(0, 0, 0.016), "the wall should block the foe")
+    end function
+
+    @it("picks nothing with strength 0")
+    function _()
+      assist = m.newAssist({strength: 0.0})
+      assist.setCandidates([m.at("a", 0, 0, -100)], m.origin)
+      m.assertInvalid(assist.selectTarget(0, 0, 0.016))
+    end function
+
+    @describe("friction")
+
+    @it("slows look by the friction amount at the center of the bubble")
+    function _()
+      assist = m.newAssist({friction: 0.5})
+      assist.setCandidates([m.at("a", 0, 0, -100)], m.origin)
+      out = assist.assistLook(0, 0, 0.02, 0.01, true, 0.016)
+      m.assertNear(out.x, 0.01)
+      m.assertNear(out.y, 0.005)
+    end function
+
+    @it("falls off toward the edge of the bubble and is gone outside it")
+    function _()
+      assist = m.newAssist({friction: 0.5, radius: 20})
+      assist.setCandidates([m.at("a", 10, 0, -100)], m.origin)
+      ' 10 off the ray, half the radius: friction 0.25 (pushing toward the target)
+      out = assist.assistLook(0, 0, -0.02, 0, false, 0.016)
+      m.assertNear(out.x, -0.015)
+      assist.setCandidates([m.at("a", 30, 0, -100)], m.origin)
+      out = assist.assistLook(0, 0, -0.02, 0, false, 0.016)
+      m.assertNear(out.x, -0.02)
+    end function
+
+    @it("fades out with distance past falloffStart")
+    function _()
+      assist = m.newAssist({friction: 0.5, range: 1000, falloffStart: 0.5})
+      assist.setCandidates([m.at("a", 0, 0, -750)], m.origin)
+      out = assist.assistLook(0, 0, 0.02, 0, false, 0.016)
+      ' half way through the fade: friction 0.25
+      m.assertNear(out.x, 0.015)
+    end function
+
+    @it("scales with strength")
+    function _()
+      assist = m.newAssist({friction: 0.5, strength: 0.5})
+      assist.setCandidates([m.at("a", 0, 0, -100)], m.origin)
+      out = assist.assistLook(0, 0, 0.02, 0, false, 0.016)
+      m.assertNear(out.x, 0.015)
+    end function
+
+    @it("fades in over fadeTime on a new target")
+    function _()
+      assist = m.newAssist({friction: 0.5, fadeTime: 0.1})
+      assist.setCandidates([m.at("a", 0, 0, -100)], m.origin)
+      out = assist.assistLook(0, 0, 0.02, 0, false, 0.05)
+      m.assertNear(out.x, 0.015)
+      out = assist.assistLook(0, 0, 0.02, 0, false, 0.05)
+      m.assertNear(out.x, 0.01)
+    end function
+
+    @it("halves when the stick pushes away from the target")
+    function _()
+      assist = m.newAssist({friction: 0.5, radius: 20})
+      ' target slightly left (+yaw); pushing right (negative yaw delta) is away
+      assist.setCandidates([m.at("a", -2, 0, -100)], m.origin)
+      ' friction 0.45 at 2 off the ray, halved
+      out = assist.assistLook(0, 0, -0.02, 0, true, 0.016)
+      m.assertNear(out.x, -0.0155)
+    end function
+
+    @it("leaves look alone with strength 0")
+    function _()
+      assist = m.newAssist({strength: 0.0})
+      assist.setCandidates([m.at("a", 0, 0, -100)], m.origin)
+      out = assist.assistLook(0, 0, 0.02, 0.01, true, 0.016)
+      m.assertNear(out.x, 0.02)
+      m.assertNear(out.y, 0.01)
+    end function
+
+    @describe("magnetism")
+
+    @it("follows a target moving across the view while the player gives input")
+    function _()
+      assist = m.newAssist({friction: 0.0, magnetism: 0.5, magnetismRadius: 100000})
+      target = m.at("a", 0, 0, -100)
+      assist.setCandidates([target], m.origin)
+      assist.assistLook(0, 0, 0, 0, true, 0.016)
+      ' moves left (+yaw) by atan(2/100)
+      target.position.x = -2
+      out = assist.assistLook(0, 0, 0, 0, true, 0.016)
+      m.assertNear(out.x, 0.5 * BGE.Math.Atan2(2, 100))
+    end function
+
+    @it("does nothing without input")
+    function _()
+      assist = m.newAssist({friction: 0.0, magnetism: 0.5})
+      target = m.at("a", 0, 0, -100)
+      assist.setCandidates([target], m.origin)
+      assist.assistLook(0, 0, 0, 0, false, 0.016)
+      target.position.x = -2
+      out = assist.assistLook(0, 0, 0, 0, false, 0.016)
+      m.assertNear(out.x, 0.0)
+      m.assertNear(out.y, 0.0)
+    end function
+
+    @it("yields when the look stick pushes away from the target")
+    function _()
+      assist = m.newAssist({friction: 0.0, magnetism: 0.5})
+      target = m.at("a", -1, 0, -100)
+      assist.setCandidates([target], m.origin)
+      assist.assistLook(0, 0, -0.01, 0, true, 0.016)
+      target.position.x = -3
+      out = assist.assistLook(0, 0, -0.01, 0, true, 0.016)
+      m.assertNear(out.x, -0.01)
+    end function
+
+    @it("doesn't jump after frames that only selected the target (resting sticks, remote)")
+    function _()
+      assist = m.newAssist({friction: 0.0, magnetism: 0.5, magnetismRadius: 100000})
+      target = m.at("a", 0, 0, -100)
+      assist.setCandidates([target], m.origin)
+      assist.assistLook(0, 0, 0, 0, true, 0.016)
+      target.position.x = -10
+      assist.selectTarget(0, 0, 0.016)
+      out = assist.assistLook(0, 0, 0, 0, true, 0.016)
+      m.assertNear(out.x, 0.0)
+    end function
+
+    @it("doesn't jump on the first frame of a new target")
+    function _()
+      assist = m.newAssist({friction: 0.0, magnetism: 0.5})
+      assist.setCandidates([m.at("a", -3, 0, -100)], m.origin)
+      out = assist.assistLook(0, 0, 0, 0, true, 0.016)
+      m.assertNear(out.x, 0.0)
+    end function
+
+    @it("tracks a strafing target through FirstPersonControls while the player walks")
+    function _()
+      registry = new BGE.Controller.ControllerRegistry()
+      registry.assignPlayerIndex()
+      controls = new BGE.Controller.ControlMap(registry)
+      fps = new BGE.FirstPersonControls(controls, {walkSpeed: 0.0})
+      fps.bindDefaults()
+      assist = m.newAssist({friction: 0.0, magnetism: 1.0, magnetismRadius: 100000})
+      fps.setAimAssist(assist)
+      target = m.at("a", 0, 0, -200)
+      registry.updateFromMessage(0, {}, {"1": {x: 0, y: 1}, "2": {x: 0, y: 0}}, {})
+      for frame = 1 to 10
+        target.position.x = -2.0 * frame
+        assist.setCandidates([target], m.origin)
+        fps.update(0.016)
+      end for
+      ' magnetism 1 keeps the crosshair on the target (from the 2nd frame on)
+      expected = BGE.Math.Atan2(20, 200) - BGE.Math.Atan2(2, 200)
+      m.assertTrue(abs(fps.yaw - expected) < 0.001, "got " + fps.yaw.toStr() + ", expected " + expected.toStr())
+    end function
+
+    @describe("shotDirection")
+
+    @it("bends a shot within bendAngle onto the target's center")
+    function _()
+      assist = m.newAssist({bendAngle: 0.06, radius: 1})
+      assist.hasPitchControl = true
+      assist.setCandidates([m.at("a", 5, 0, -100)], m.origin)
+      dir = assist.shotDirection(m.origin, BGE.Math.VectorOps.create(0, 0, -1))
+      m.assertNear(dir.x, 5 / sqr(10025))
+      m.assertNear(dir.z, -100 / sqr(10025))
+    end function
+
+    @it("bends a shot that passes through the bubble even past bendAngle")
+    function _()
+      assist = m.newAssist({bendAngle: 0.01, radius: 10})
+      assist.hasPitchControl = true
+      assist.setCandidates([m.at("a", 5, 0, -100)], m.origin)
+      dir = assist.shotDirection(m.origin, BGE.Math.VectorOps.create(0, 0, -1))
+      m.assertTrue(dir.x > 0.04, "got " + dir.x.toStr())
+    end function
+
+    @it("leaves a shot alone past bendAngle and the bubble")
+    function _()
+      assist = m.newAssist({bendAngle: 0.06, radius: 1})
+      assist.hasPitchControl = true
+      assist.setCandidates([m.at("a", 10, 0, -100)], m.origin)
+      aim = BGE.Math.VectorOps.create(0, 0, -1)
+      dir = assist.shotDirection(m.origin, aim)
+      m.assertNear(dir.x, 0.0)
+      m.assertNear(dir.z, -1.0)
+    end function
+
+    @it("leaves a shot alone with strength 0")
+    function _()
+      assist = m.newAssist({strength: 0.0})
+      assist.setCandidates([m.at("a", 1, 0, -100)], m.origin)
+      dir = assist.shotDirection(m.origin, BGE.Math.VectorOps.create(0, 0, -1))
+      m.assertNear(dir.x, 0.0)
+    end function
+
+    @it("picks the pitch that hits a target below in remote mode (vertical auto-aim)")
+    function _()
+      assist = m.newAssist({radius: 1})
+      assist.setCandidates([m.at("a", 0, -40, -100)], m.origin)
+      dir = assist.shotDirection(m.origin, BGE.Math.VectorOps.create(0, 0, -1))
+      m.assertNear(dir.y, -40 / sqr(11600))
+      m.assertNear(dir.z, -100 / sqr(11600))
+    end function
+
+    @it("skips vertical auto-aim while the player has pitch control, unless always")
+    function _()
+      assist = m.newAssist({radius: 1})
+      assist.hasPitchControl = true
+      assist.setCandidates([m.at("a", 0, -40, -100)], m.origin)
+      dir = assist.shotDirection(m.origin, BGE.Math.VectorOps.create(0, 0, -1))
+      m.assertNear(dir.y, 0.0)
+      assist.verticalAutoAim = BGE.VerticalAutoAim.always
+      dir = assist.shotDirection(m.origin, BGE.Math.VectorOps.create(0, 0, -1))
+      m.assertTrue(dir.y < -0.3, "got " + dir.y.toStr())
+    end function
+
+    @it("limits vertical auto-aim to maxAutoAimPitch and to targets in line horizontally")
+    function _()
+      assist = m.newAssist({radius: 1, maxAutoAimPitch: 0.3})
+      aim = BGE.Math.VectorOps.create(0, 0, -1)
+      assist.setCandidates([m.at("steep", 0, -40, -100)], m.origin)
+      m.assertNear(assist.shotDirection(m.origin, aim).y, 0.0)
+      assist.setCandidates([m.at("beside", 20, -20, -100)], m.origin)
+      m.assertNear(assist.shotDirection(m.origin, aim).y, 0.0)
+    end function
+
+    @it("doesn't vertical auto-aim with VerticalAutoAim.off")
+    function _()
+      assist = m.newAssist({radius: 1, verticalAutoAim: BGE.VerticalAutoAim.off})
+      assist.setCandidates([m.at("a", 0, -40, -100)], m.origin)
+      m.assertNear(assist.shotDirection(m.origin, BGE.Math.VectorOps.create(0, 0, -1)).y, 0.0)
+    end function
+
+    @it("prefers the target in line horizontally over a nearer one beside it")
+    function _()
+      assist = m.newAssist({radius: 1, bendAngle: 0.1})
+      candidates = [m.at("beside", 8, 0, -100), m.at("below", 0, -30, -150)]
+      assist.setCandidates(candidates, m.origin)
+      dir = assist.shotDirection(m.origin, BGE.Math.VectorOps.create(0, 0, -1))
+      m.assertNear(dir.x, 0.0)
+      m.assertTrue(dir.y < 0, "got " + dir.y.toStr())
+    end function
+
+    @it("bends to the next best target when the best is out of sight")
+    function _()
+      log = {calls: 0, blockId: "below"} as tests.SightLog
+      assist = m.newAssist({radius: 1, bendAngle: 0.1, lineOfSight: tests.aimAssistSight, lineOfSightContext: log})
+      candidates = [m.at("beside", 8, 0, -100), m.at("below", 0, -30, -150)]
+      assist.setCandidates(candidates, m.origin)
+      dir = assist.shotDirection(m.origin, BGE.Math.VectorOps.create(0, 0, -1))
+      m.assertNear(dir.x, 8 / sqr(10064))
+      m.assertNear(dir.y, 0.0)
+    end function
+
+    @describe("snapDirection")
+
+    @it("snaps to a target within snapAngle, and not past it")
+    function _()
+      assist = m.newAssist({snapAngle: 0.12, radius: 1})
+      aim = BGE.Math.VectorOps.create(0, 0, -1)
+      assist.setCandidates([m.at("a", 0, 10, -100)], m.origin)
+      dir = assist.snapDirection(m.origin, aim)
+      m.assertNear(dir.y, 10 / sqr(10100))
+      assist.setCandidates([m.at("a", 0, 20, -100)], m.origin)
+      m.assertInvalid(assist.snapDirection(m.origin, aim))
+    end function
+
+    @describe("aim2d")
+
+    @it("bends a stick direction onto a target within aim2dAngle on xy")
+    function _()
+      assist = m.newAssist({aim2dAngle: 0.15})
+      assist.setCandidates([m.at("a", 100, 10, 0), m.at("out", 100, -40, 0)], m.origin)
+      dir = assist.aim2d(BGE.Math.VectorOps.create(1, 0), m.origin)
+      m.assertNear(dir.x, 100 / sqr(10100))
+      m.assertNear(dir.y, 10 / sqr(10100))
+      m.assertNear(dir.z, 0.0)
+    end function
+
+    @it("normalises the direction when nothing is close")
+    function _()
+      assist = m.newAssist({aim2dAngle: 0.15})
+      assist.setCandidates([m.at("out", 100, -40, 0)], m.origin)
+      dir = assist.aim2d(BGE.Math.VectorOps.create(0.5, 0), m.origin)
+      m.assertNear(dir.x, 1.0)
+      m.assertNear(dir.y, 0.0)
+    end function
+
+    @it("works on xz for top-down 3D")
+    function _()
+      assist = m.newAssist({aim2dAngle: 0.15, plane: BGE.SeparationPlane.xz})
+      assist.setCandidates([m.at("a", 10, 50, -100)], m.origin)
+      dir = assist.aim2d(BGE.Math.VectorOps.create(0, 0, -1), m.origin)
+      m.assertNear(dir.x, 10 / sqr(10100))
+      m.assertNear(dir.y, 0.0)
+      m.assertNear(dir.z, -100 / sqr(10100))
+    end function
+
+    @it("sticks to the last target")
+    function _()
+      assist = m.newAssist({aim2dAngle: 0.15})
+      a = m.at("a", 100, 4, 0)
+      b = m.at("b", 100, -4.5, 0)
+      assist.setCandidates([a, b], m.origin)
+      m.assertTrue(assist.aim2d(BGE.Math.VectorOps.create(1, 0), m.origin).y > 0)
+      b.position.y = -3.5
+      m.assertTrue(assist.aim2d(BGE.Math.VectorOps.create(1, 0), m.origin).y > 0)
+    end function
+
+  end class
+
+end namespace
