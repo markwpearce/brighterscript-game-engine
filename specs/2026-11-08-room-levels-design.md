@@ -243,6 +243,23 @@ device tier like a ground plane.
   take the old sorted pass with wall hiding.
 - Clustered objects (`computeOverlapClusters`) stay in the sorted pass.
 
+#### Phase 4 (#477): firstPerson numbers
+
+`examples/firstPerson`, `tour=1 perf=1` (a ~95 s loop through all three decks; 3 s windows
+2-31), Medium. The ≥30 fps goal was relaxed to ≥25 for now.
+
+- **Roku Ultra: 25.0-25.1 fps** (41.3 ms; 15-40), from 23.8 at the start of the perf pass.
+  Walls ~24 ms (walk 10, strips 10, shade 3.5, plus object draws in rooms); 13 drones ~9 ms.
+  With no drones the same tour runs 31.6 fps.
+- Cheap in-game savings, each measured: idle drones only bob while on screen and skip the wall
+  check (+0.1), unseen alert drones step every 0.1 s (+0.7), HUD text kept in bitmaps (+0.1 lit,
+  +0.6 unlit), unlit drones (+0.8). No gain: draw distance 40 → 30 m, stretched wall textures.
+- **Roku Express (HD, 64 MB): 13.6 fps** (8-24), walls ~50 ms. Texture memory peaked at
+  55.2 MB of 64 (8.8 MB free); no exhaustion, no blank frames. Gun re-bake ~79 ms there
+  (~42 ms on the Ultra).
+- Engine-side costs left: the walls stage, and per moved entity, the transform rebuild and
+  model update for each moving drone.
+
 ## Phases (one issue and PR each)
 
 1. **Floor benchmark** (#474) (`rendererTest`): a throwaway demo drawing textured floor/ceiling slices
