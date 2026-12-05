@@ -24,8 +24,14 @@ namespace BGE
     raysLastFrame as integer = 0
     stripsDrawnLastFrame as integer = 0
     fogStripsDrawnLastFrame as integer = 0
+    ' Microseconds the last draw spent walking, shading and drawing strips (with floors,
+    ' ceilings and room objects for a room level), while Renderer.profileStages is on
+    walkUsLastFrame as integer = 0
+    shadeUsLastFrame as integer = 0
+    stripsUsLastFrame as integer = 0
 
     protected rendererObj as Renderer
+    protected profileTimer as roTimespan
     private warnedCamera2d as boolean = false
     private castRequested as boolean = true
     ' Bumped on each view update; the shade cache keys off it.
@@ -319,8 +325,17 @@ namespace BGE
       camera = rendererObj.camera as Camera3d
       profile = rendererObj.profileStages
       lap = 0
+      lapUs = 0
       if profile
         lap = rendererObj.getProfileClockMs()
+        if invalid = m.profileTimer
+          m.profileTimer = CreateObject("roTimespan")
+        end if
+        lapUs = m.profileTimer.TotalMicroseconds()
+        ' a draw that stops early reports nothing rather than the last one's
+        m.walkUsLastFrame = 0
+        m.shadeUsLastFrame = 0
+        m.stripsUsLastFrame = 0
       end if
       if m.castRequested or m.viewStamp = 0 or camera.farDistanceChangedThisFrame() or not m.walkSettingsMatch(rendererObj, camera)
         m.castRequested = false
@@ -333,15 +348,22 @@ namespace BGE
       end if
       if profile
         lap = m.lapStage(rendererObj, "wallsWalk", lap)
+        now = m.profileTimer.TotalMicroseconds()
+        m.walkUsLastFrame = now - lapUs
+        lapUs = now
       end if
       m.raysLastFrame = m.view.rayCount
       m.shadePieces(rendererObj, camera)
       if profile
         lap = m.lapStage(rendererObj, "wallsShade", lap)
+        now = m.profileTimer.TotalMicroseconds()
+        m.shadeUsLastFrame = now - lapUs
+        lapUs = now
       end if
       m.stripsDrawnLastFrame = m.drawPieces(rendererObj)
       if profile
         m.lapStage(rendererObj, "wallsStrips", lap)
+        m.stripsUsLastFrame = m.profileTimer.TotalMicroseconds() - lapUs
       end if
       return true
     end function
@@ -588,6 +610,7 @@ namespace BGE
       tiles = 0.0
       tileOffset = 0.0
       invHeight = 1.0
+      fullCount = 0
       for k = 0 to pieceCount - 1
         n = pSeg[k]
         u = pAlong[k]
@@ -599,6 +622,10 @@ namespace BGE
             lastLevel = segLevels.count() - 1
           end if
           texels = segTexels[n]
+          fullCount = 0
+          if lastLevel >= 0
+            fullCount = segLevels[0].count()
+          end if
           dudx = 0.0
           tiles = segTiles[n]
           tileOffset = segTileOffsets[n]
@@ -608,9 +635,10 @@ namespace BGE
             lastBucket = shades.count() - 1
           end if
         end if
-        shade = base
         if shaded
           shade = shades[int(u * lastBucket + 0.5)]
+        else
+          shade = base
         end if
         depth = pDepth[k]
         if fogs
@@ -657,17 +685,32 @@ namespace BGE
             ' the coarsest level that still has a column or more per strip, so no column is
             ' skipped outright
             span = Abs(dudx) * width * texels
+            ' (unrolled: halving span until it's under 1.5 cost a statement per level)
             level = 0
-            while span >= 1.5 and level < lastLevel
-              span *= 0.5
-              level++
-            end while
+            if span >= 1.5
+              if span < 3
+                level = 1
+              else if span < 6
+                level = 2
+              else if span < 12
+                level = 3
+              else
+                level = 4
+                span *= 0.0625
+                while span >= 1.5 and level < lastLevel
+                  span *= 0.5
+                  level++
+                end while
+              end if
+              if level > lastLevel
+                level = lastLevel
+              end if
+            end if
             if tiles > 0
               along = u * tiles + tileOffset
               u = along - int(along)
             end if
             ' via the full-size column, as a level with an odd count's last column covers fewer
-            fullCount = segLevels[0].count()
             ci = int(u * fullCount)
             if ci >= fullCount
               ci = fullCount - 1
