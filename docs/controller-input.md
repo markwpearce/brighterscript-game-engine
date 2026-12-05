@@ -118,14 +118,20 @@ Pass options as the second argument (`walkSpeed`, `strafeSpeed`, `turnSpeed`, `p
 `moveAxis`/`lookAxis`). `yaw` and `pitch` are readable and writable; yaw 0 faces -z.
 `getAimDirection()` is the unit vector the view faces, and `aimAt(direction)` turns to face one.
 
-A few stick-shaping options help thumbstick aim. All are off by default:
+The defaults are tuned so small stick pushes make small turns:
 
-- `outerDeadZone`: a stick at or past this counts as full. Worn sticks never quite reach 1.0,
-  so 0.95 suits most pads.
-- `edgeTurnSpeed`: extra turn rate (rad/s) once the look stick has been held at the edge
+- `deadZone` 0.08: the same as the controller registry's, under which sticks already read as
+  centred. A resting gamepad drifts about 0.01-0.04.
+- `lookExponent` 1: a linear response. A curve (say 1.5) slows small pushes further, which
+  made fine aim feel dead on a gamepad.
+- `turnSpeed` 2.0 rad/s at full stick, or a held d-pad.
+- `outerDeadZone` 0.95: a stick at or past this counts as full, since worn sticks never quite
+  reach 1.0. 1 turns it off.
+- `edgeTurnSpeed` 2.0: extra turn rate (rad/s) once the look stick has been held at the edge
   (`edgeThreshold`, default 0.95) for `edgeTurnDelay` seconds (0.25), ramped in over
-  `edgeTurnRampTime` (0.35). Fine aim stays slow, and you can still turn round quickly.
-- Pitch already has its own rate, `pitchSpeed`, which is slower than `turnSpeed` by default.
+  `edgeTurnRampTime` (0.35). Fine aim stays slow, and you can still turn round quickly. 0
+  turns it off.
+- Pitch has its own rate, `pitchSpeed` (1.6), slower than `turnSpeed`.
 
 | Action | Remote | Controller |
 | --- | --- | --- |
