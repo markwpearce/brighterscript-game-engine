@@ -58,7 +58,9 @@ button bound to the action, since `isActionPressed()` only updates once a frame.
 
 The recommended way to read bound state each frame is `onControls()`, a
 `GameEntity` lifecycle hook called once per frame with the game's
-`ControlMap` (the same object as `m.game.controls`):
+`ControlMap` (the same object as `m.game.controls`). Controller sticks under 0.08 read as
+centred, so a resting gamepad's drift never hides the remote d-pad that `getAxis()` falls
+back to:
 
 ```brighterscript
 override sub onControls(controls as BGE.Controller.ControlMap)
@@ -116,14 +118,20 @@ Pass options as the second argument (`walkSpeed`, `strafeSpeed`, `turnSpeed`, `p
 `moveAxis`/`lookAxis`). `yaw` and `pitch` are readable and writable; yaw 0 faces -z.
 `getAimDirection()` is the unit vector the view faces, and `aimAt(direction)` turns to face one.
 
-A few stick-shaping options help thumbstick aim. All are off by default:
+The defaults are tuned so small stick pushes make small turns:
 
-- `outerDeadZone`: a stick at or past this counts as full. Worn sticks never quite reach 1.0,
-  so 0.95 suits most pads.
-- `edgeTurnSpeed`: extra turn rate (rad/s) once the look stick has been held at the edge
+- `deadZone` 0.08: the same as the controller registry's, under which sticks already read as
+  centred. A resting gamepad drifts about 0.01-0.04.
+- `lookExponent` 1: a linear response. A curve (say 1.5) slows small pushes further, which
+  made fine aim feel dead on a gamepad.
+- `turnSpeed` 2.0 rad/s at full stick, or a held d-pad.
+- `outerDeadZone` 0.95: a stick at or past this counts as full, since worn sticks never quite
+  reach 1.0. 1 turns it off.
+- `edgeTurnSpeed` 2.0: extra turn rate (rad/s) once the look stick has been held at the edge
   (`edgeThreshold`, default 0.95) for `edgeTurnDelay` seconds (0.25), ramped in over
-  `edgeTurnRampTime` (0.35). Fine aim stays slow, and you can still turn round quickly.
-- Pitch already has its own rate, `pitchSpeed`, which is slower than `turnSpeed` by default.
+  `edgeTurnRampTime` (0.35). Fine aim stays slow, and you can still turn round quickly. 0
+  turns it off.
+- Pitch has its own rate, `pitchSpeed` (1.6), slower than `turnSpeed`.
 
 | Action | Remote | Controller |
 | --- | --- | --- |
@@ -195,8 +203,12 @@ What it does:
   `magnetismRadius`. With no input it does nothing, so it never aims for the player. It
   restarts after a frame without look input (resting sticks, the remote), so it never makes
   up for motion the player didn't follow.
+- **Pull.** Magnetism only follows motion, so it does nothing for a target hovering still.
+  While the look stick moves, `pull` (2) also closes that fraction of the angle to the target
+  per second, at full strength at its center and fading to nothing at `magnetismRadius`. It
+  needs look input: walking alone never steers the view.
 - **Pulling away.** When the look stick pushes away from the target, magnetism stops on that
-  axis and friction halves, so the player can always pull off.
+  axis (and so does pull) and friction halves, so the player can always pull off.
 - **Shot bending.** `shotDirection()` bends a shot onto the target's center if it's within
   `bendAngle` (0.06 rad) or the shot passes through its bubble. The camera doesn't move.
   It returns the direction you passed in when nothing qualifies.
@@ -210,6 +222,15 @@ What it does:
   or invalid. It's strong and some players dislike it, so it only happens if your game calls it.
 - **Fading.** Friction and magnetism fade in over `fadeTime` seconds (0.1) on a new target,
   and fade linearly from `falloffStart` (0.5) of `range` out to `range`.
+- **Projectile homing.** For shots that fly rather than hit at once, call
+  `homingVelocity(position, velocity, dt)` each frame. It turns the velocity toward the
+  nearest target within `homingAngle` (0.25 rad) of its heading, by at most `homingTurnRate`
+  (0.6 rad/s), and keeps its speed. There's no line-of-sight check: a shot can curve toward a
+  target behind a wall, but it still hits the wall.
+
+  ```brighterscript
+  m.velocity = assist.homingVelocity(m.position, m.velocity, dt)
+  ```
 
 `strength` (0 to 1) scales friction, magnetism and the bend, snap and 2D angles; 0 turns every
 assist off. It makes a good accessibility or difficulty setting.
@@ -221,6 +242,16 @@ Cost: with an assist attached, `update()` loops over the candidates once (square
 two `Sqr` calls for each one in the cone, no trig per candidate) plus a few trig calls for the
 chosen target. `shotDirection()` and `snapDirection()` loop again, but only when called. Keep
 the list to what's alive and nearby.
+
+To see the assist while tuning it, call `debugDraw(renderer)` from an entity's `onDrawEnd()`
+with the game renderer. It draws a ring round each candidate's aim point for the friction
+`radius`, and on the current target a second ring for `magnetismRadius`, in red.
+
+```brighterscript
+override sub onDrawEnd(gameRenderer as BGE.Renderer, uiRenderer as BGE.Renderer)
+  m.assist.debugDraw(gameRenderer)
+end sub
+```
 
 ### Twin-stick aim
 
@@ -440,6 +471,19 @@ Every controller button press also flows through the normal `onInput`
 callback as a `BGE.GameInput`, with `playerIndex` set and `button` equal to
 the raw name the browser sent. Most games won't need this - `ControlMap`
 above is the intended way to consume controller input.
+
+## Measuring input lag
+
+Open the controller page with `?lag=1` (e.g. `http://<roku ip>:8888/?lag=1`). The page then
+stamps every message it sends, and the game echoes the stamp back once the frame that read it
+is on screen. The page shows the median round trip and how much of it the engine spent between
+reading the message and swapping the buffers. Lag from a stick moving to the frame showing it
+is roughly the engine time plus half the rest, plus the TV's own display lag. Nothing is
+measured unless the page asks: a game doesn't need to do anything to support it.
+
+On an Ultra, in `examples/firstPerson` with drones in view, the round trip was about 55 ms,
+with about 40 ms (one frame) in the engine. A gamepad on the page sends as soon as its state
+changes, at most once per animation frame.
 
 ## Limitations
 
