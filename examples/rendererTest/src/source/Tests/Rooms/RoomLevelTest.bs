@@ -13,6 +13,11 @@
 ' up with the world, across doorways and lintels; default stretched). Prints a ROOMS timing line
 ' every 2 s.
 '
+' bench=1 (#913): steps the tour by a fixed step=<s> a frame (default 1/15), so every run draws
+' the same frames, after warmup=<frames> (default 45) of the tour's end; times each frame's
+' render and walls stages in µs and prints a `ROOMSBENCH leg=<n>` line per tour leg and a
+' `ROOMSBENCH total` line per pass, passes=<n> times (default 2), then `ROOMSBENCH done`.
+'
 ' OK: tour / drive by hand. By hand: up/down walk, left/right turn. *: quality level.
 class RoomLevelTest extends RendererTest
 
@@ -82,6 +87,21 @@ class RoomLevelTest extends RendererTest
   private reportStats = ""
   private renderTimer as roTimespan
 
+  ' bench=1: fixed-step tour timing (see the header)
+  private bench = false
+  private benchStep = 1.0 / 15
+  private benchWarmup = 45
+  private benchPasses = 2
+  private benchPass = 0
+  private benchFrame = 0
+  private benchTick = 0
+  private benchTourFrames = 0
+  private benchLeg = -1
+  ' per leg then the pass total (last slot): frames, then µs render, walk, shade, strips,
+  ' surfaces, objects, and counts strips, pieces, visits
+  private benchSums = [] as dynamic[]
+  private benchFields = ["frames", "render", "walk", "shade", "strips", "surfaces", "objects", "nStrips", "nPieces", "nVisits"]
+
   sub new()
     super("Room Level (two storeys)")
   end sub
@@ -149,8 +169,101 @@ class RoomLevelTest extends RendererTest
     if params.manual = "1"
       m.touring = false
     end if
+    if params.bench = "1"
+      m.setupBench(params)
+    end if
     m.applyQuality()
     m.placeCamera(0, true)
+  end sub
+
+  private sub setupBench(params as roAssociativeArray)
+    m.bench = true
+    m.touring = true
+    m.holdView = -1
+    if invalid <> params.step
+      m.benchStep = val(params.step)
+    end if
+    if invalid <> params.warmup
+      m.benchWarmup = val(params.warmup)
+    end if
+    if invalid <> params.passes
+      m.benchPasses = val(params.passes)
+    end if
+    ' warm up on the tour's last frames, so the first counted frame follows on from them
+    m.benchTourFrames = cint(m.tourSeconds() / m.benchStep)
+    m.benchTick = m.benchTourFrames - m.benchWarmup - 1
+    m.tourTime = m.benchTick * m.benchStep
+    m.advanceTour(0)
+    m.resetBenchSums()
+  end sub
+
+  private function tourSeconds() as float
+    total = 0.0
+    for each pose in m.tour
+      total += pose[3]
+    end for
+    return total
+  end function
+
+  private sub resetBenchSums()
+    m.benchSums = []
+    for i = 0 to m.tour.count()
+      sums = [] as integer[]
+      for each field in m.benchFields
+        sums.push(0)
+      end for
+      m.benchSums.push(sums)
+    end for
+  end sub
+
+  ' The tour leg (index of the pose being walked to) at tour time t.
+  private function tourLegAt(t as float) as integer
+    for i = 1 to m.tour.count() - 1
+      if t <= m.tour[i][3]
+        return i
+      end if
+      t -= m.tour[i][3]
+    end for
+    return m.tour.count() - 1
+  end function
+
+  ' Adds this frame to its leg's and the pass's sums; after a whole tour prints them.
+  private sub recordBenchFrame(renderUs as integer)
+    if m.benchFrame < m.benchWarmup
+      m.benchFrame++
+      return
+    end if
+    m.benchFrame++
+    rooms = m.rooms
+    values = [1, renderUs, rooms.walkUsLastFrame, rooms.shadeUsLastFrame, rooms.stripsUsLastFrame, rooms.surfacesUsLastFrame, rooms.objectsUsLastFrame, rooms.stripsDrawnLastFrame, rooms.view.pieceCount, rooms.roomsVisitedLastFrame]
+    legSums = m.benchSums[m.benchLeg] as integer[]
+    totals = m.benchSums[m.tour.count()] as integer[]
+    for i = 0 to values.count() - 1
+      legSums[i] += values[i]
+      totals[i] += values[i]
+    end for
+  end sub
+
+  private sub printBenchPass()
+    levelName = BGE.getRenderQualityLevelName(m.quality)
+    for i = 1 to m.tour.count()
+      sums = m.benchSums[i] as integer[]
+      label = "leg=" + i.toStr()
+      if i = m.tour.count()
+        label = "total"
+      end if
+      if sums[0] > 0
+        line = `ROOMSBENCH pass=${m.benchPass} ${label} level=${levelName} frames=${sums[0]}`
+        for f = 1 to 6
+          line += ` ${m.benchFields[f]}Us=${cint(sums[f] / sums[0])}`
+        end for
+        line += ` walls=${cint((sums[2] + sums[3] + sums[4]) / sums[0])}`
+        for f = 7 to 9
+          line += ` ${m.benchFields[f]}=${m.format(sums[f] / sums[0])}`
+        end for
+        print line
+      end if
+    end for
   end sub
 
   ' Figures and crates round the building (metres; heights are floors they stand on).
@@ -274,6 +387,27 @@ class RoomLevelTest extends RendererTest
   end sub
 
   override sub update(dt as float)
+    if m.bench
+      dt = m.benchStep
+      m.benchTick++
+      if m.benchTick >= m.benchTourFrames
+        m.benchTick = 0
+        if m.benchSums[m.tour.count()][0] > 0
+          ' a whole tour since the warmup: report it, and start the next pass
+          m.printBenchPass()
+          m.benchPass++
+          m.resetBenchSums()
+          if m.benchPass >= m.benchPasses
+            print "ROOMSBENCH done"
+            m.bench = false
+            m.touring = false
+            return
+          end if
+        end if
+      end if
+      ' advanceTour() adds dt back
+      m.tourTime = m.benchTick * m.benchStep - dt
+    end if
     ' the pacer walks from the hall out to the courtyard and back, 12 s a round
     m.paceTime += dt
     phase = (m.paceTime - int(m.paceTime / 12) * 12) / 6
@@ -295,6 +429,9 @@ class RoomLevelTest extends RendererTest
       m.z += -cos(h) * speed
     end if
     m.placeCamera(dt, false)
+    if m.bench
+      m.benchLeg = m.tourLegAt(m.benchTick * m.benchStep)
+    end if
     m.windowSeconds += dt
     if m.windowSeconds >= m.reportSeconds and m.windowFrames > 0
       m.reportTiming()
@@ -380,7 +517,11 @@ class RoomLevelTest extends RendererTest
     m.renderTimer.Mark()
     m.skybox.renderNow(renderer)
     renderer.render()
-    m.windowRenderUs += m.renderTimer.TotalMicroseconds()
+    renderUs = m.renderTimer.TotalMicroseconds()
+    m.windowRenderUs += renderUs
+    if m.bench and m.benchLeg >= 0
+      m.recordBenchFrame(renderUs)
+    end if
     stages = renderer.getStageMsLastFrame()
     m.windowWalkMs += m.stageMs(stages, ["wallsWalk", "wallsShade"])
     m.windowStripMs += m.stageMs(stages, ["wallsStrips"])
