@@ -1496,6 +1496,20 @@ else
 end if
 ```
 
+A texture of `""` or `null` means none, so a room can drop a default (`"floorTexture": ""` for
+untextured space past a launch pad). `wallTextureFit` (see **Wall textures** below) works per
+room and in `defaults`, with the enum values as strings; a room's fields override the
+default's one by one, and a `null` field, or a room's `"wallTextureFit": null`, drops the
+default's. The result is each room's own `wallTextureFit`, so it beats a fit passed to the level
+drawable, field by field, and a dropped field falls back to the level's:
+
+```json
+{
+  "defaults": {"wallTextureFit": {"verticalFit": "repeat", "verticalAnchor": "world", "horizontalFit": "repeat", "horizontalAnchor": "world"}},
+  "rooms": [{"outline": [[0, 0], [4, 0], [4, -4], [0, -4]], "floor": 0, "ceiling": 3, "wallTextureFit": {"verticalFit": "stretch"}}]
+}
+```
+
 `outline` points are `[x, z]` or `{x, z}`; a repeated closing point is dropped. Bad data gives
 `[]` and a message per problem, including when `ParseJson` failed and `data` is `invalid`. The third argument (the textures, or an array of names) is
 optional and checks texture names.
@@ -1508,6 +1522,16 @@ walls facing inwards (an outline listed the other way is reversed for you). A co
 several convex rooms sharing open edges, which costs nothing. Per edge (`edges[i]`, for the edge
 from `outline[i]` to `outline[i + 1]`) you can force a wall (`{solid: true}`) or narrow the
 opening to a window (`{openingBottom: 60, openingTop: 140}`, on both sides).
+
+**Outdoor rooms.** A `sky: true` room draws no ceiling, so a skybox shows, and its `ceiling` is
+the height of the walls round it. That height still decides which rooms it joins (only one
+whose floor is below it; an edge narrowed to a window may still put the window above it), but
+the sky has no lintel, so it never caps an opening: a doorway from a 3 m hall onto a yard ringed by a
+1 m railing is 3 m tall, the railing either side of it, and an opening between two outdoor rooms
+is open upwards. A courtyard whose walls are taller than the room beside it still draws them
+above the doorway: they're the building's outside wall. For a lower doorway, narrow the edge
+with `openingTop`. Its walls are one height all round, so from a railed terrace the building
+beside it isn't drawn above the railing.
 
 **Wall textures.** Walls stretch their texture up and repeat it along from each wall's start, as
 with `DrawableWalls`, so a lintel or step squashes a whole copy and the pattern restarts either

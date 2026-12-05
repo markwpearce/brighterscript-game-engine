@@ -1,4 +1,5 @@
 import "RoomLevel.bs"
+import "../walls/WallSegment.bs"
 import "../../../math/vector.bs"
 
 ' Lives in its own file (not RoomLevel.bs): a function returning a class from the same file
@@ -9,8 +10,13 @@ namespace BGE
   ' `new BGE.RoomLevel(rooms)` or `new BGE.DrawableRoomLevel(invalid, rooms, textures, options)`.
   '
   ' Positions, heights and tile sizes in the data are metres, multiplied by `unitsPerMetre`
-  ' (default 1). `defaults` fills any texture or tile size a room leaves out. A room's
-  ' `outline` is `[[x, z], ...]` or `[{x, z}, ...]`; a repeated closing point is dropped.
+  ' (default 1). `defaults` fills any texture, tile size or `wallTextureFit` a room leaves out.
+  ' A texture of `""` or `null` means none (a room's overrides the default). `wallTextureFit` is
+  ' `{verticalFit, verticalAnchor, horizontalFit, horizontalAnchor}` with the enum values as
+  ' strings (e.g. `"repeat"`, `"world"`, case as written); a room's fields override the
+  ' default's one by one, and a `null` field, or a room's `null` fit, drops the default's. The
+  ' result is `Room.wallTextureFit`, so it beats the level's `wallTextureFit` option field by
+  ' field, and a dropped field falls back to the level's. A room's `outline` is `[[x, z], ...]` or `[{x, z}, ...]`; a repeated closing point is dropped.
   ' `edges` is `[{index, solid, openingBottom, openingTop}, ...]` and becomes `Room.edges` by
   ' index. Other top-level keys are ignored.
   '
@@ -50,9 +56,14 @@ namespace BGE
     end if
     known = BGE.RoomLevelData.nameSet(textureNames)
     errorCount = errors.count()
+    defaultFit = invalid
+    if defaults.wallTextureFit <> invalid
+      ' on errors the rooms are still checked, so one load reports every problem
+      defaultFit = BGE.RoomLevelData.readFit(defaults.wallTextureFit, {}, "room data's defaults", errors)
+    end if
     index = 0
     for each src in data.rooms
-      room = BGE.RoomLevelData.buildRoom(src, index, scale, defaults, known, errors)
+      room = BGE.RoomLevelData.buildRoom(src, index, scale, defaults, defaultFit, known, errors)
       if room <> invalid
         rooms.push(room)
       end if
@@ -205,8 +216,72 @@ namespace BGE.RoomLevelData
     end if
   end sub
 
+  ' Each WallTextureFitOptions field by name: {name, values}, values mapping each allowed
+  ' string to itself (AA lookups ignore case, so matches are checked against these exactly).
+  function fitFields() as roAssociativeArray
+    fits = {}
+    for each value in [BGE.WallTextureFit.stretch, BGE.WallTextureFit.repeat]
+      fits[value] = value
+    end for
+    vertical = {}
+    for each value in [BGE.WallVerticalAnchor.bottom, BGE.WallVerticalAnchor.top, BGE.WallVerticalAnchor.world]
+      vertical[value] = value
+    end for
+    horizontal = {}
+    for each value in [BGE.WallHorizontalAnchor.start, BGE.WallHorizontalAnchor.finish, BGE.WallHorizontalAnchor.world]
+      horizontal[value] = value
+    end for
+    fields = {}
+    fields["verticalFit"] = {name: "verticalFit", values: fits}
+    fields["verticalAnchor"] = {name: "verticalAnchor", values: vertical}
+    fields["horizontalFit"] = {name: "horizontalFit", values: fits}
+    fields["horizontalAnchor"] = {name: "horizontalAnchor", values: horizontal}
+    return fields
+  end function
+
+  ' A copy of base with a wallTextureFit's fields applied (a null field removes base's), values
+  ' unboxed; adds an error per bad key or value. Keys and values must match case exactly.
+  function readFit(src as dynamic, base as roAssociativeArray, label as string, errors as string[]) as BGE.WallTextureFitOptions
+    fit = {}
+    fit.append(base)
+    if type(src) <> "roAssociativeArray"
+      errors.push(label + ": wallTextureFit must be an object")
+      return fit as BGE.WallTextureFitOptions
+    end if
+    fields = BGE.RoomLevelData.fitFields()
+    for each key in src.keys()
+      value = src[key]
+      field = fields[key]
+      known = false
+      if field <> invalid
+        known = key = field.name
+      end if
+      if not known
+        errors.push(label + ": unknown wallTextureFit field """ + key + """")
+      else if value = invalid
+        fit.delete(key)
+      else if not BGE.RoomLevelData.isString(value)
+        errors.push(label + ": wallTextureFit." + key + " must be a string")
+      else
+        ' unboxed, so consumers get an intrinsic string
+        name = "" + value
+        allowed = field.values[name]
+        valid = false
+        if allowed <> invalid
+          valid = name = allowed
+        end if
+        if valid
+          fit[key] = name
+        else
+          errors.push(label + ": unknown wallTextureFit." + key + " """ + name + """")
+        end if
+      end if
+    end for
+    return fit as BGE.WallTextureFitOptions
+  end function
+
   ' One room from its data, or invalid (with errors added).
-  function buildRoom(src as dynamic, index as integer, scale as float, defaults as roAssociativeArray, known as dynamic, errors as string[]) as dynamic
+  function buildRoom(src as dynamic, index as integer, scale as float, defaults as roAssociativeArray, defaultFit as dynamic, known as dynamic, errors as string[]) as dynamic
     label = "room " + index.toStr()
     if type(src) <> "roAssociativeArray"
       errors.push(label + ": not an object")
@@ -271,15 +346,32 @@ namespace BGE.RoomLevelData
 
     for each field in ["wallTexture", "floorTexture", "ceilingTexture"]
       value = BGE.RoomLevelData.pick(src, defaults, field)
-      if value <> invalid
-        if BGE.RoomLevelData.isString(value)
-          ' unboxed, so consumers get an intrinsic string
-          value = "" + value
+      if BGE.RoomLevelData.isString(value)
+        ' unboxed, so consumers get an intrinsic string
+        value = "" + value
+        ' "" means no texture, like null (invalid), even over a default
+        if value = ""
+          value = invalid
         end if
+      end if
+      if value <> invalid
         room[field] = value
         BGE.RoomLevelData.checkTexture(room, field, known, label, errors)
       end if
     end for
+    if src.doesExist("wallTextureFit")
+      ' a room's null fit drops the default's
+      if src.wallTextureFit <> invalid
+        base = {}
+        if defaultFit <> invalid
+          base = defaultFit
+        end if
+        room.wallTextureFit = BGE.RoomLevelData.readFit(src.wallTextureFit, base, label, errors)
+      end if
+    else if defaultFit <> invalid
+      ' a copy each, so changing one room's fit leaves the others alone
+      room.wallTextureFit = BGE.RoomLevelData.readFit({}, defaultFit, label, errors)
+    end if
     for each field in ["wallTileWidth", "wallTileHeight", "floorTileSize", "ceilingTileSize"]
       value = BGE.RoomLevelData.pick(src, defaults, field)
       if BGE.RoomLevelData.isNumber(value)
