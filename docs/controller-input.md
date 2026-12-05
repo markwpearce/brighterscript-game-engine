@@ -147,7 +147,7 @@ corrections overshoot. `BGE.AimAssist` adds the small, stackable assists console
 Nothing runs unless you create one.
 
 ```brighterscript
-assist = new BGE.AimAssist({strength: 1.0, range: 1200, aimHeight: 40, game: game})
+assist = new BGE.AimAssist({strength: 1.0, range: 1200, aimHeight: 40, game: game, ignoreEntity: player})
 fps.setAimAssist(assist)   ' fps.update() now applies friction and magnetism
 
 ' each frame, after filtering the targets (alive, hostile)
@@ -166,8 +166,8 @@ if game.controls.isActionPressed("alt")
 end if
 ```
 
-Candidates are entities, or anything with a `position`; give them an `id` (entities have one)
-so the assist can stick to the target it has. The point aimed at is `aimHeight` above
+Candidates are entities, or AAs with a `position` and a unique string `id` (the assist uses
+it to stick to the target it has). The point aimed at is `aimHeight` above
 `position`.
 
 What it does:
@@ -177,11 +177,12 @@ What it does:
   (`distanceWeight`). The current target's score is multiplied by `stickiness` (0.7), so
   another has to be clearly closer before it switches. `getTarget()` returns it (e.g. for a
   HUD marker).
-- **Line of sight.** With `game` set, the chosen target gets one `game.raycast()` (only
-  colliders matching `collidableFlags` block), repeated every `lineOfSightInterval` seconds
-  (0.1). Or pass a `lineOfSight` callback, `function(eye, aimPoint, candidate, context) as
+- **Line of sight.** With `game` set, the chosen target gets one ray cast (only colliders
+  matching `collidableFlags` block, and never `ignoreEntity`'s: pass the player, whose collider
+  usually holds the eye), repeated every `lineOfSightInterval` seconds (0.1). Or pass a `lineOfSight` callback, `function(eye, aimPoint, candidate, context) as
   boolean`, with `lineOfSightContext`. A blocked target is skipped for that interval, so the
   next best gets its check on the next frame. With neither, everything counts as visible.
+  `shotDirection()` and `snapDirection()` try up to three candidates when the best is hidden.
 - **Friction.** Look speed drops by up to `friction` (0.5) while the crosshair is inside the
   target's bubble: `radius` world units round its aim point, so the bubble looks smaller the
   further away it is. Strongest at the center, gone at the edge. It never moves the view on
@@ -197,7 +198,8 @@ What it does:
 - **Vertical auto-aim.** Like classic DOOM: a target roughly in line horizontally gets the
   shot's pitch, up to `maxAutoAimPitch` (0.6 rad) up or down. With the default
   `verticalAutoAim: BGE.VerticalAutoAim.remote` this only happens while the player has no
-  pitch control, which is how `FirstPersonControls` plays with just a remote; `always` and
+  pitch control: `FirstPersonControls` clears `hasPitchControl` when the remote turns or walks,
+  and sets it again when a controller stick moves (resting sticks don't count); `always` and
   `off` are the other choices. A target below beats a nearer one off to the side.
 - **Aim snap.** `snapDirection()` is the direction to the target within `snapAngle` (0.12 rad),
   or invalid. It's strong and some players dislike it, so it only happens if your game calls it.

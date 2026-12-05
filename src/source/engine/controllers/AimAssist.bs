@@ -18,11 +18,11 @@ namespace BGE
     always = "always"
   end enum
 
-  ' Anything BGE.AimAssist can aim at: an entity (or subclass), or an AA with a `position`.
-  ' Give it an `id` (entities have one) so the assist can stick to the target it already has.
+  ' Anything BGE.AimAssist can aim at: an entity (or subclass), or an AA with a `position` and
+  ' a unique string `id`, which the assist uses to stick to the target it already has.
   interface AimCandidate
     position as BGE.Math.Vector
-    optional id as dynamic
+    id as string
   end interface
 
   ' Options for BGE.AimAssist. Every field is optional; see the class for what each does.
@@ -71,6 +71,8 @@ namespace BGE
     optional game as BGE.Game
     ' Only colliders whose memberFlags overlap this mask block line of sight. Default all.
     optional collidableFlags as integer
+    ' The shooter, e.g. the player entity: its own colliders never block line of sight.
+    optional ignoreEntity as BGE.GameEntity
     ' Line of sight by callback: function(eye, aimPoint, candidate, context) as boolean,
     ' true when the candidate can be seen. Used instead of `game` when set.
     optional lineOfSight as function
@@ -95,7 +97,7 @@ namespace BGE
   ' positive pitch looks up.
   '
   ' @example
-  ' assist = new BGE.AimAssist({strength: 1.0, range: 1200, aimHeight: 40, game: game})
+  ' assist = new BGE.AimAssist({strength: 1.0, range: 1200, aimHeight: 40, game: game, ignoreEntity: player})
   ' fps.setAimAssist(assist)
   ' ' per frame:
   ' assist.setCandidates(living, eye)
@@ -125,6 +127,7 @@ namespace BGE
     fadeTime = 0.1
     game as BGE.Game = invalid
     collidableFlags = &hFFFFFFFF
+    ignoreEntity as BGE.GameEntity = invalid
     lineOfSight as function = invalid
     lineOfSightContext as dynamic = invalid
     lineOfSightInterval = 0.1
@@ -147,14 +150,19 @@ namespace BGE
     private lastTargetPitch = 0.0
     private trackingId as dynamic = invalid
     private visibleId as dynamic = invalid
-    private blockedId as dynamic = invalid
     private sightTimer = 0.0
+    ' Candidate id -> the clock time its failed sight check runs out
+    private blocked as roAssociativeArray
+    private clock = 0.0
+    ' Set by pickVisibleDirection() when its best candidate was out of sight
+    private pickBlockedId as dynamic = invalid
     ' Reused for assistLook()'s result, so it allocates nothing per frame
     private lookOut as BGE.Math.Vector
 
     ' @param {BGE.AimAssistOptions} [options={}]
     sub new(options = {} as BGE.AimAssistOptions)
       m.candidates = []
+      m.blocked = {}
       m.eye = BGE.Math.VectorOps.create()
       m.lookOut = BGE.Math.VectorOps.create()
       for each key in options.Keys()
@@ -203,7 +211,10 @@ namespace BGE
       coneTanSq = coneTan * coneTan
       magnetismSq = m.magnetismRadius * m.magnetismRadius
       currentId = m.targetId
-      blockedId = m.blockedId
+      m.clock += dt
+      clock = m.clock
+      blocked = m.blocked
+      anyBlocked = blocked.Count() > 0
       weight = m.distanceWeight / range
 
       best = invalid
@@ -226,7 +237,12 @@ namespace BGE
           id = candidate.id
           if perpSq <= coneTanSq * along * along or perpSq <= magnetismSq
             ' Remembered as blocked for a moment, so the next best gets its sight check
-            if invalid = blockedId or id <> blockedId
+            skip = false
+            if anyBlocked
+              expiry = blocked[id]
+              skip = invalid <> expiry and expiry > clock
+            end if
+            if not skip
               score = (Sqr(perpSq) / along) * (1 + weight * Sqr(distSq))
               if invalid <> currentId and id = currentId
                 score *= m.stickiness
@@ -249,22 +265,21 @@ namespace BGE
         return invalid
       end if
       bestId = best.id
-      if invalid = bestId or bestId <> m.visibleId or m.sightTimer <= 0
+      if bestId <> m.visibleId or m.sightTimer <= 0
         p = best.position
         aimPoint = BGE.Math.VectorOps.create(p.x, p.y + m.aimHeight, p.z)
         if not m.canSee(m.eye, aimPoint, best)
-          m.blockedId = bestId
+          m.block(bestId)
           m.visibleId = invalid
-          m.sightTimer = m.lineOfSightInterval
           m.dropTarget()
           return invalid
         end if
         m.visibleId = bestId
-        m.blockedId = invalid
+        m.blocked.Delete(bestId)
         m.sightTimer = m.lineOfSightInterval
       end if
 
-      if invalid = currentId or bestId <> currentId
+      if bestId <> currentId
         m.blend = 0.0
       end if
       if m.fadeTime <= 0
@@ -332,7 +347,7 @@ namespace BGE
 
       ' Magnetism follows the target's motion relative to the eye since last frame
       targetId = m.targetId
-      if hasInput and m.targetPerp < m.magnetismRadius and invalid <> targetId and targetId = m.trackingId
+      if hasInput and m.targetPerp < m.magnetismRadius and targetId = m.trackingId
         pull = m.magnetism * fade * (1 - m.targetPerp / m.magnetismRadius)
         if not awayYaw
           out.x += BGE.Math.wrapAngle(targetYaw - m.lastTargetYaw) * pull
@@ -466,6 +481,15 @@ namespace BGE
       return (m.range - m.targetDistance) / (m.range - start)
     end function
 
+    ' Skips a candidate that failed its sight check until lineOfSightInterval has passed.
+    private sub block(id as string)
+      ' Ids of long-gone candidates would pile up otherwise
+      if m.blocked.Count() >= 16
+        m.blocked.Clear()
+      end if
+      m.blocked[id] = m.clock + m.lineOfSightInterval
+    end sub
+
     private sub dropTarget()
       m.target = invalid
       m.targetId = invalid
@@ -475,6 +499,22 @@ namespace BGE
 
     ' The best candidate for a shot or snap, as a unit vector from eye to its aim point.
     private function pickDirection(eye as BGE.Math.Vector, aimDirection as BGE.Math.Vector, maxAngle as float, vertical as boolean) as BGE.Math.Vector
+      ' A hidden best candidate shouldn't cost the shot a visible one: try the next few
+      excluded = {}
+      for attempt = 1 to 3
+        m.pickBlockedId = invalid
+        result = m.pickVisibleDirection(eye, aimDirection, maxAngle, vertical, excluded)
+        if invalid <> result or invalid = m.pickBlockedId
+          return result
+        end if
+        excluded[m.pickBlockedId] = true
+      end for
+      return invalid
+    end function
+
+    ' One pass of pickDirection(): a unit vector, or invalid, with pickBlockedId set when the
+    ' best one was out of sight.
+    private function pickVisibleDirection(eye as BGE.Math.Vector, aimDirection as BGE.Math.Vector, maxAngle as float, vertical as boolean, excluded as roAssociativeArray) as BGE.Math.Vector
       length = Sqr(aimDirection.x * aimDirection.x + aimDirection.y * aimDirection.y + aimDirection.z * aimDirection.z)
       if length < 0.000001 or m.candidates.count() = 0
         return invalid
@@ -534,9 +574,9 @@ namespace BGE
               end if
             end if
           end if
-          if score >= 0
+          id = candidate.id
+          if score >= 0 and not excluded.DoesExist(id)
             score = (score + 0.000001) * (1 + weight * distSq)
-            id = candidate.id
             if invalid <> currentId and id = currentId
               score *= m.stickiness * m.stickiness
             end if
@@ -555,6 +595,7 @@ namespace BGE
       end if
       aimPoint = BGE.Math.VectorOps.create(ex + bestX, ey + bestY + m.aimHeight, ez + bestZ)
       if not m.canSee(eye, aimPoint, best)
+        m.pickBlockedId = best.id
         return invalid
       end if
       bestLength = Sqr(bestX * bestX + bestY * bestY + bestZ * bestZ)
@@ -581,16 +622,25 @@ namespace BGE
       if distance < 0.000001
         return true
       end if
-      hit = m.game.raycast(eye, BGE.Math.VectorOps.create(dx, dy, dz), distance, m.collidableFlags)
-      if invalid = hit
-        return true
+      ignoreId = invalid
+      if invalid <> m.ignoreEntity
+        ignoreId = m.ignoreEntity.id
       end if
       id = candidate.id
-      if invalid <> id and invalid <> hit.entity and hit.entity.id = id
-        return true
-      end if
-      ' Something in front of the target that isn't it
-      return hit.distance >= distance - m.radius
+      for each hit in m.game.raycastAll(eye, BGE.Math.VectorOps.create(dx, dy, dz), distance, m.collidableFlags)
+        hitId = invalid
+        if invalid <> hit.entity
+          hitId = hit.entity.id
+        end if
+        if invalid <> hitId and hitId = id
+          return true
+        end if
+        if invalid = ignoreId or hitId <> ignoreId
+          ' Something in front of the target that isn't it, unless it's just behind its aim point
+          return hit.distance >= distance - m.radius
+        end if
+      end for
+      return true
     end function
 
   end class
