@@ -1,0 +1,443 @@
+' BrighterScript Game Engine example project.
+' Copyright (c) 2020-2026 Mark Pearce. Licensed under examples/LICENSE (not MIT):
+' learn from it and reuse snippets freely, but don't publish this example, or a
+' reskin of it, to the Roku Channel Store or any other game store.
+
+import "../Entities/Gun.bs"
+import "../Entities/Player.bs"
+import "../Entities/Drone.bs"
+import "../Entities/DroneModel.bs"
+import "../Entities/DroneShot.bs"
+import "../Hud.bs"
+import "../Level/ShipLevel.bs"
+import "../ShipPauseMenu.bs"
+
+' The ship, walked by the Player.
+'
+' Scene args (launch params): at=<x>,<z>,<headingDeg>[,<floorY>[,<pitchDeg>]] (metres) starts
+' the player there, on the floor of the room at floorY (default the player start);
+' fit=stretch stretches wall textures instead of tiling them true size; tour=1 walks a loop
+' through every deck (for measuring fps), spin=1 turns on the spot; fly=1 swaps the player for
+' a free camera with no collision (for inspecting the level); where=1 prints the player's room
+' and position each second; gun=0 hides the gun (it still fires), gun=model draws the live model
+' instead of its baked image and gunShade=1 then lights it with the ship's lights, gunLight=0
+' bakes it unlit; perf=1 prints each gun bake's ms; restart=<s> restarts the scene every s
+' seconds (for checking a restart frees the last visit's bitmaps);
+' drones=<n> places only the first n drone spawns (0: none; they need the player, so fly=1 has
+' none either), drone=<i> only spawn i (from 0).
+'
+' Shoot every drone to win; health 0 is death. Either way OK (fire) restarts the scene.
+'
+' Controls: FirstPersonControls (left stick / d-pad walk, right stick / left-right turn). Back
+' (remote or phone controller) pauses (ShipPauseMenu).
+' Flying, the eye follows the floor of the room it's over; fast-forward/R1 raises it,
+' rewind/L1 lowers it (held), replay resets that. Fire: R2 / OK (held for automatic); reload: X /
+' replay.
+class MainScene extends BGE.GameScene
+
+  private ship as ShipLevel
+  private camera as BGE.Camera3d
+  private fps as BGE.FirstPersonControls
+  private player as Player
+  private gun as Gun
+  private hud as Hud
+  private hudState as HudState
+  private sceneArgs as roAssociativeArray
+  ' drones placed; "" while playing, else "won" or "dead", and seconds since
+  private droneCount = 0
+  private endState = ""
+  private endSeconds = 0.0
+  private titleFont as roFont
+  private messageFont as roFont
+  ' pooled drone shots, enough for every drone near the player to have one in flight
+  private shotPoolSize = 8
+  ' debug: the free camera instead of the player
+  private flying = false
+  ' world units per metre and the eye's height over the floor, from the ship's file
+  private metre = 1.0
+  private eyeHeight = 1.6
+  private eye as BGE.Math.Vector
+  ' the floor the eye is over, and the manual raise on top of it
+  private floorY = 0.0
+  private lift = 0.0
+  private roomHint = -1
+  ' debug: walking the tour, or turning on the spot
+  private touring = false
+  private spinning = false
+  private tourTime = 0.0
+  ' one loop's length, worked out on the first frame
+  private tourSeconds = 0.0
+  ' where the tour is this frame: world units, radians
+  private tourX = 0.0
+  private tourZ = 0.0
+  private tourYaw = 0.0
+  ' debug: seconds between restarts (0: never), and seconds into this visit
+  private restartSeconds = 0.0
+  private visitSeconds = 0.0
+  ' tour stops: x, z (metres), heading (degrees), seconds to get there from the last
+  private tour = [
+    [8.6, -5, 90, 0], [5, -5, 90, 1.5], [0, -4, 90, 2], [0, -4, 0, 1.5], [0, -10.5, 0, 2.5],
+    [0, -18, 0, 3], [0, -18, 180, 2], [0, -6, 180, 4], [4, -1, 180, 2.5], [4, 2.8, 180, 2],
+    [4, 2.8, -90, 1], [8, 2.8, -90, 1.5], [12, 4, -90, 1.5], [12, 4, 90, 2], [4, 2.8, 90, 3],
+    [4, 4.8, 90, 1], [-4.8, 4.8, 90, 4], [-4.8, 4.8, 180, 1], [-4.8, 10.8, 180, 4],
+    [-4.8, 10.8, -90, 1], [0, 10.8, -90, 2], [0, 10.8, 180, 1], [0, 15, 180, 2.5],
+    [0, 15, 0, 2], [-0.8, 10.8, 0, 2], [-0.8, 7.5, 0, 2], [-0.8, 7.5, 180, 2], [-0.8, 10.8, 180, 2],
+    [-0.8, 10.8, -90, 1], [4, 10.8, -90, 2], [7, 10.8, -90, 1.5], [10, 12, -90, 2], [10, 12, 90, 2],
+    [4, 10.8, 90, 3], [4, 10.8, 0, 1], [4, 8, 0, 1.5], [4, 3, 0, 3], [4, -3, 0, 3], [0, -6, 45, 2.5],
+    [0, -8, 0, 2], [0, -8, 0, 3]
+  ]
+
+  sub new(game as BGE.Game)
+    super(game)
+    m.name = "MainScene"
+  end sub
+
+  override sub onCreate(args as roAssociativeArray)
+    ' entered again to restart: start clean
+    m.sceneArgs = args
+    m.player = invalid
+    m.droneCount = 0
+    m.endState = ""
+    m.endSeconds = 0
+    m.tourTime = 0
+    m.lift = 0
+    m.roomHint = -1
+    m.visitSeconds = 0
+    params = new BGE.LaunchParams(args)
+    skyBmp = m.game.getBitmap("sky")
+    skyRegion = CreateObject("roRegion", skyBmp, 0, 0, skyBmp.GetWidth(), skyBmp.GetHeight())
+    m.addDrawable("sky", new BGE.DrawableSkybox(m, skyRegion))
+
+    fit = {
+      verticalFit: BGE.WallTextureFit.repeat,
+      verticalAnchor: BGE.WallVerticalAnchor.world,
+      horizontalFit: BGE.WallTextureFit.repeat,
+      horizontalAnchor: BGE.WallHorizontalAnchor.world
+    } as BGE.WallTextureFitOptions
+    if params.getString("fit") = "stretch"
+      fit = {} as BGE.WallTextureFitOptions
+    end if
+    m.ship = new ShipLevel(m, fit)
+    if not m.ship.ok
+      return
+    end if
+    m.metre = m.ship.metre
+    m.eyeHeight = 1.6 * m.metre
+    m.addDrawable("ship", m.ship.level)
+    for each light in m.ship.lights
+      m.addLight(light)
+    end for
+
+    m.camera = m.game.canvas.renderer.camera as BGE.Camera3d
+    m.camera.maxDrawDistance = 40 * m.metre
+    m.fps = new BGE.FirstPersonControls(m.game.controls)
+    m.fps.bindDefaults()
+    m.game.controls.bindAction("flyUp", "fastforward", "r1")
+    m.game.controls.bindAction("flyDown", "rewind", "l1")
+    m.game.controls.bindAction("flyReset", "replay", "y")
+    ' Back pauses, as on the phone controller
+    m.game.controls.bindAction("menu", "back", "back")
+    pause = new ShipPauseMenu(m.game)
+    m.game.addEntity(pause)
+
+    start = m.ship.playerStart
+    x = start.x
+    z = start.z
+    heading = start.heading
+    m.floorY = 0
+    at = params.getString("at")
+    if at <> ""
+      parts = at.split(",")
+      if parts.count() >= 2
+        x = val(parts[0]) * m.metre
+        z = val(parts[1]) * m.metre
+      end if
+      if parts.count() >= 3
+        heading = val(parts[2])
+      end if
+      if parts.count() >= 4
+        m.floorY = val(parts[3]) * m.metre
+      end if
+      if parts.count() >= 5
+        m.fps.pitch = BGE.Math.Clamp(val(parts[4]) * BGE.Math.PI / 180, m.fps.minPitch, m.fps.maxPitch)
+      end if
+    end if
+    m.touring = params.getString("tour") = "1"
+    m.spinning = params.getString("spin") = "1"
+    m.flying = params.getString("fly") = "1"
+    m.restartSeconds = params.getFloat("restart")
+    if m.flying
+      m.fps.yaw = heading * BGE.Math.PI / 180
+      m.eye = BGE.Math.VectorOps.create(x, m.floorY + m.eyeHeight, z)
+      m.followFloor(0, true)
+      m.fps.applyToCamera(m.camera, m.eye)
+    else
+      walker = new Player(m.game)
+      m.game.addEntity(walker, {ship: m.ship, controls: m.fps, camera: m.camera, x: x, z: z, feetY: m.floorY, yaw: heading * BGE.Math.PI / 180} as PlayerArgs)
+      walker.logPosition = params.getString("where") = "1"
+      m.player = walker
+    end if
+
+    weapon = new Gun(m.game)
+    eyeRoom = -1
+    if invalid <> m.player
+      eyeRoom = m.player.room
+    end if
+    m.game.addEntity(weapon, {ship: m.ship, controls: m.fps, camera: m.camera, look: m.gunLook(params.getString("gun")), shaded: params.getString("gunShade") = "1", lit: params.getString("gunLight") <> "0", room: eyeRoom, logBakes: params.getString("perf") = "1"} as GunArgs)
+    m.gun = weapon
+    if invalid <> m.player
+      m.addDrones(weapon, params.getInt("drones", m.ship.droneSpawns.count(), 0), params.getInt("drone", -1))
+    end if
+    fonts = CreateObject("roFontRegistry")
+    uiScale = m.game.uiCanvas.getHeight() / 720
+    m.titleFont = fonts.GetDefaultFont(Int(56 * uiScale), true, false)
+    m.messageFont = fonts.GetDefaultFont(Int(24 * uiScale), false, false)
+    m.hud = new Hud(m.game)
+    m.hudState = {health: 100, maxHealth: 100, ammo: 0, magazineSize: 0, reloading: false, dronesLeft: 0, hitMarker: false} as HudState
+    m.hud.resetHealth(100, 100)
+  end sub
+
+  ' The visit is over (a restart included): lets go of this visit's ship, gun and HUD now, so
+  ' their bitmaps are freed before onCreate() builds the next ones, not after.
+  override sub onDestroy()
+    m.ship = invalid
+    m.gun = invalid
+    m.hud = invalid
+    m.hudState = invalid
+    m.player = invalid
+    m.fps = invalid
+    m.camera = invalid
+  end sub
+
+  override sub onUpdate(dt as float)
+    if invalid = m.fps
+      return
+    end if
+    if m.restartSeconds > 0
+      m.visitSeconds += dt
+      if m.visitSeconds >= m.restartSeconds
+        m.game.changeScene(m.name, m.sceneArgs)
+        return
+      end if
+    end if
+    m.updateHud(dt)
+    if not m.flying
+      m.updateEnd(dt)
+      ' the gun traces shots from the eye's room
+      m.gun.room = m.player.room
+      ' the player moves itself (it updates after the scene)
+      if m.touring
+        m.advanceTour(dt)
+        m.player.setTourPose(m.tourX, m.tourZ, m.tourYaw)
+      else if m.spinning
+        m.fps.yaw = BGE.Math.wrapAngle(m.fps.yaw + dt * 0.5)
+      end if
+      return
+    end if
+    if m.touring
+      m.advanceTour(dt)
+      m.eye.x = m.tourX
+      m.eye.z = m.tourZ
+      m.fps.yaw = m.tourYaw
+      m.fps.pitch = 0
+    else
+      m.fps.update(dt)
+      move = m.fps.getWantedMove()
+      m.eye.x += move.x
+      m.eye.z += move.z
+      if m.spinning
+        m.fps.yaw = BGE.Math.wrapAngle(m.fps.yaw + dt * 0.5)
+      end if
+    end if
+    controls = m.game.controls
+    if controls.isActionHeld("flyUp")
+      m.lift += 2 * m.metre * dt
+    else if controls.isActionHeld("flyDown")
+      m.lift -= 2 * m.metre * dt
+    end if
+    if controls.isActionPressed("flyReset")
+      m.lift = 0
+    end if
+    m.followFloor(dt, false)
+    m.fps.applyToCamera(m.camera, m.eye)
+    m.gun.room = m.roomHint
+  end sub
+
+  ' Puts a drone at each of the ship's first `count` spawns (or only spawn `only`, if 0 or more),
+  ' with the shot pool and burst pool they share.
+  private sub addDrones(weapon as Gun, count as integer, only as integer)
+    if count <= 0 and only < 0
+      return
+    end if
+    bursts = new BGE.ParticleBurstPool(m.game)
+    m.game.addEntity(bursts)
+    glow = makeDroneShotGlow()
+    shots = [] as DroneShot[]
+    for i = 1 to m.shotPoolSize
+      shot = new DroneShot(m.game)
+      m.game.addEntity(shot, {ship: m.ship, player: m.player, glow: glow} as DroneShotArgs)
+      shots.push(shot)
+    end for
+    model = m.game.get3dModel("drone")
+    spawns = m.ship.droneSpawns
+    for i = 0 to spawns.count() - 1
+      if (only < 0 and i < count) or i = only
+        spawn = spawns[i]
+        enemy = new Drone(m.game)
+        m.game.addEntity(enemy, {ship: m.ship, player: m.player, model: model, x: spawn.x, y: spawn.y, z: spawn.z, room: spawn.room, shots: shots, bursts: bursts} as DroneArgs)
+        weapon.addTarget(enemy)
+        m.droneCount++
+      end if
+    end for
+  end sub
+
+  ' Watches for the end (every drone down, or the player dead), then OK restarts.
+  private sub updateEnd(dt as float)
+    if m.endState = ""
+      if m.player.health <= 0
+        m.endState = "dead"
+      else if m.droneCount > 0 and m.gun.targetsLeft() = 0
+        m.endState = "won"
+      end if
+      if m.endState <> ""
+        ' dead, the player and gun stop; won, the player can still walk about
+        m.gun.canFire = false
+        if m.endState = "dead"
+          m.player.enabled = false
+        end if
+      end if
+      return
+    end if
+    m.endSeconds += dt
+    ' Back quits from the end screens (it pauses while playing), once the prompt shows
+    if m.endSeconds > 1 and m.game.controls.isActionPressed("menu")
+      m.game.End()
+      return
+    end if
+    if m.endSeconds > 1 and m.game.controls.isActionPressed("fire")
+      m.game.changeScene(m.name, m.sceneArgs)
+    end if
+  end sub
+
+  ' The gun= launch param as a Gun look: 0 none, model the live model, else the baked sprite.
+  private function gunLook(param as string) as string
+    if param = "0"
+      return "none"
+    else if param = "model"
+      return "model"
+    end if
+    return "sprite"
+  end function
+
+  private sub updateHud(dt as float)
+    state = m.hudState
+    if not m.flying
+      state.health = m.player.health
+      state.maxHealth = m.player.maxHealth
+    end if
+    weapon = m.gun
+    state.ammo = weapon.ammo
+    state.magazineSize = weapon.magazineSize
+    state.reloading = weapon.isReloading()
+    state.dronesLeft = weapon.targetsLeft()
+    state.hitMarker = weapon.hitMarkerSeconds > 0
+    m.hud.update(dt, state)
+  end sub
+
+  override sub onDrawEnd(renderObj as BGE.Renderer, uiRenderObj as BGE.Renderer)
+    if invalid = m.hud
+      return
+    end if
+    if invalid <> m.player
+      ' a red flash for a moment on each hit; dead, a steady red
+      alpha = 0
+      if m.endState = "dead"
+        alpha = 90
+      else if m.player.sinceHurt < 0.3
+        alpha = Int(110 * (1 - m.player.sinceHurt / 0.3))
+      end if
+      if alpha > 0
+        center = uiRenderObj.getCanvasCenter()
+        uiRenderObj.drawRectangle(0, 0, center.x * 2, center.y * 2, &hFF200000 + alpha)
+      end if
+    end if
+    m.hud.draw(uiRenderObj, m.hudState)
+    if m.endState <> ""
+      m.drawEndMessage(uiRenderObj)
+    end if
+  end sub
+
+  ' The win or death message, centred (well inside the title-safe area).
+  private sub drawEndMessage(ui as BGE.Renderer)
+    center = ui.getCanvasCenter()
+    title = "SHIP CLEARED"
+    titleColor = &h9CE8FFFF
+    if m.endState = "dead"
+      title = "YOU DIED"
+      titleColor = &hFF5040FF
+    end if
+    titleHeight = m.titleFont.GetOneLineHeight()
+    ' above the crosshair, prompt included
+    top = center.y - titleHeight - m.messageFont.GetOneLineHeight() - Int(40 * center.y / 360)
+    shadow = BGE.Math.Max(1, Int(2 * center.y / 360))
+    ui.drawText(title, center.x + shadow, top + shadow, &h000000C0, m.titleFont, "center")
+    ui.drawText(title, center.x, top, titleColor, m.titleFont, "center")
+    if m.endSeconds > 1
+      prompt = "Press OK to restart, Back to quit"
+      promptTop = top + titleHeight + Int(8 * center.y / 360)
+      ui.drawText(prompt, center.x + shadow, promptTop + shadow, &h000000C0, m.messageFont, "center")
+      ui.drawText(prompt, center.x, promptTop, &hFFFFFFE0, m.messageFont, "center")
+    end if
+  end sub
+
+  ' Eases the eye to eyeHeight (plus the lift) over the floor of the room it's in; out of every
+  ' room, or over open space, it stays at the last floor.
+  private sub followFloor(dt as float, snap as boolean)
+    probe = BGE.Math.VectorOps.create(m.eye.x, m.floorY + m.metre, m.eye.z)
+    room = m.ship.level.findRoom(probe, m.roomHint)
+    if room >= 0 and not m.ship.isSpace[room]
+      m.roomHint = room
+      m.floorY = m.ship.level.getRoomFloor(room)
+    end if
+    target = m.floorY + m.eyeHeight + m.lift
+    if snap
+      m.eye.y = target
+    else
+      m.eye.y += (target - m.eye.y) * BGE.Math.Min(1, dt * 8)
+    end if
+  end sub
+
+  ' Works out where the tour is (looping), easing heading by the short way round.
+  private sub advanceTour(dt as float)
+    m.tourTime += dt
+    total = m.tourSeconds
+    if total <= 0
+      for each pose in m.tour
+        total += pose[3]
+      end for
+      m.tourSeconds = total
+    end if
+    t = m.tourTime - int(m.tourTime / total) * total
+    prev = m.tour[0]
+    for i = 1 to m.tour.count() - 1
+      pose = m.tour[i]
+      if t <= pose[3]
+        f = t / pose[3]
+        m.tourX = (prev[0] + (pose[0] - prev[0]) * f) * m.metre
+        m.tourZ = (prev[1] + (pose[1] - prev[1]) * f) * m.metre
+        dh = pose[2] - prev[2]
+        while dh > 180
+          dh -= 360
+        end while
+        while dh < -180
+          dh += 360
+        end while
+        m.tourYaw = (prev[2] + dh * f) * BGE.Math.PI / 180
+        return
+      end if
+      t -= pose[3]
+      prev = pose
+    end for
+  end sub
+
+end class
