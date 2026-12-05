@@ -83,6 +83,12 @@ namespace BGE
     private lastDrawOrientationVersion as integer = -1
     ' The transform version as of the last draw, to tell whether the model has moved since
     private lastDrawTransformVersion as integer = -1
+    ' The transform's translation as of the last draw: the version also bumps on a recompute
+    ' that didn't move it (enabling, unparking, settling), so movedSinceLastDraw() checks this
+    private hasLastDrawTranslation as boolean = false
+    private lastDrawTx as float = 0
+    private lastDrawTy as float = 0
+    private lastDrawTz as float = 0
     ' Whether a capture can follow the model moving: only a Camera3d's can (see
     ' projectImpostorSamples()). Set each updateCanvasPosition().
     private impostorFollowsMoves as boolean = false
@@ -383,7 +389,7 @@ namespace BGE
       end if
       ' no hints while backing off, or while the model moves (only the single blit follows a
       ' moved model): no strip attempt will use them
-      samples.movingCapture = m.transformVersion <> m.lastDrawTransformVersion
+      samples.movingCapture = m.movedSinceLastDraw()
       if m.drawable.useImpostorStrips and m.stripBackoff = 0 and not samples.movingCapture
         start = 0
         if rendererObj.profileStages
@@ -1182,12 +1188,22 @@ namespace BGE
       forward = camera.getViewForward()
       fx = forward.x
       fy = forward.y
-      fz = forward.z ?? 0
+      fz = forward.z
+      if invalid = fz
+        fz = 0.0
+      end if
+      eyeX = eye.x
+      eyeY = eye.y
+      eyeZ = eye.z
+      if invalid = eyeZ
+        eyeZ = 0.0
+      end if
+      ' the bounding box's corners are made 3D
       nearest = 0.0
       farthest = 0.0
       for i = 0 to points.count() - 1
         p = points[i]
-        depth = (p.x - eye.x) * fx + (p.y - eye.y) * fy + ((p.z ?? 0) - (eye.z ?? 0)) * fz
+        depth = (p.x - eyeX) * fx + (p.y - eyeY) * fy + (p.z - eyeZ) * fz
         if depth <= 0
           return true
         end if
@@ -1205,7 +1221,7 @@ namespace BGE
       end if
       ' without strips, nothing can reuse a capture of a model too deep for the single blit; nor
       ' while the model itself moves, which only the single blit follows
-      stripsFollow = m.drawable.useImpostorStrips and m.transformVersion = m.lastDrawTransformVersion
+      stripsFollow = m.drawable.useImpostorStrips and not m.movedSinceLastDraw()
       return not stripsFollow and m.impostorDepthRatio > m.getImpostorBlitMaxDepthRatio(settings)
     end function
 
@@ -1339,38 +1355,46 @@ namespace BGE
           wx = lx + a30
           wy = ly + a31
           wz = lz + a32
+          ' bounds of the untranslated vertices: adding a translation keeps their order, so
+          ' they plus any translation are exactly the moved vertices' bounds
+          bx = lx
+          by = ly
+          bz = lz
         else
           w = x * a03 + y * a13 + z * a23 + a33
           wx = (x * a00 + y * a10 + z * a20 + a30) / w
           wy = (x * a01 + y * a11 + z * a21 + a31) / w
           wz = (x * a02 + y * a12 + z * a22 + a32) / w
+          bx = wx
+          by = wy
+          bz = wz
         end if
         v = world[u]
         v.x = wx
         v.y = wy
         v.z = wz
         if u = 0
-          loX = wx
-          loY = wy
-          loZ = wz
-          hiX = wx
-          hiY = wy
-          hiZ = wz
+          loX = bx
+          loY = by
+          loZ = bz
+          hiX = bx
+          hiY = by
+          hiZ = bz
         else
-          if wx < loX
-            loX = wx
-          else if wx > hiX
-            hiX = wx
+          if bx < loX
+            loX = bx
+          else if bx > hiX
+            hiX = bx
           end if
-          if wy < loY
-            loY = wy
-          else if wy > hiY
-            hiY = wy
+          if by < loY
+            loY = by
+          else if by > hiY
+            hiY = by
           end if
-          if wz < loZ
-            loZ = wz
-          else if wz > hiZ
-            hiZ = wz
+          if bz < loZ
+            loZ = bz
+          else if bz > hiZ
+            hiZ = bz
           end if
         end if
       end for
@@ -1379,11 +1403,12 @@ namespace BGE
       m.boundsSphere = invalid
       m.meshLinear = []
       if count > 0
-        m.modelWorldBounds = [{x: loX, y: loY, z: loZ}, {x: hiX, y: hiY, z: hiZ}]
         if affine
-          ' to a rounding error of the vertices' own bounds: only the frustum and fits read them
           m.meshLinear = [a00, a01, a02, a10, a11, a12, a20, a21, a22]
-          m.meshLinBounds = [loX - a30, loY - a31, loZ - a32, hiX - a30, hiY - a31, hiZ - a32]
+          m.meshLinBounds = [loX, loY, loZ, hiX, hiY, hiZ]
+          m.modelWorldBounds = [{x: loX + a30, y: loY + a31, z: loZ + a32}, {x: hiX + a30, y: hiY + a31, z: hiZ + a32}]
+        else
+          m.modelWorldBounds = [{x: loX, y: loY, z: loZ}, {x: hiX, y: hiY, z: hiZ}]
         end if
       end if
 
@@ -1707,7 +1732,8 @@ namespace BGE
       keptThroughLightChange = m.keepImpostorThroughSmallLightChange(rendererObj)
       m.impostorTooNear = false
       m.impostorDepthRatio = 0.0
-      m.impostorFollowsMoves = rendererObj.camera.name = "Camera3d"
+      ' columns while nothing will try the capture this frame (as before #915)
+      m.impostorFollowsMoves = rendererObj.camera.name = "Camera3d" and not rendererObj.computeOverlapClusters and not m.cachedDrawingInvalidated()
       if m.drawable.useImpostor and m.objMovedInRelationToCamera(rendererObj.camera)
         m.impostorTooNear = m.isTooNearForImpostor(rendererObj)
       end if
@@ -1786,8 +1812,7 @@ namespace BGE
     protected override function performDraw(rendererObj as BGE.Renderer, drawMode as SceneObjectDrawMode) as boolean
       if m.isOffCanvasThisFrame()
         ' skipped without dropping the cached temp bitmap
-        m.lastDrawOrientationVersion = m.orientationVersion
-        m.lastDrawTransformVersion = m.transformVersion
+        m.markDrawn()
         return false
       end if
       if m.canvasFacesStale and invalid = m.impostorThisFrame
@@ -1795,9 +1820,28 @@ namespace BGE
         m.projectCanvasFaces(rendererObj, drawMode)
       end if
       drawn = super.performDraw(rendererObj, drawMode)
+      m.markDrawn()
+      return drawn
+    end function
+
+    ' Records the transform this draw was made with, for movedSinceLastDraw() and canDrawAsColumns().
+    private sub markDrawn()
       m.lastDrawOrientationVersion = m.orientationVersion
       m.lastDrawTransformVersion = m.transformVersion
-      return drawn
+      translation = m.transformationMatrix[3]
+      m.lastDrawTx = translation[0]
+      m.lastDrawTy = translation[1]
+      m.lastDrawTz = translation[2]
+      m.hasLastDrawTranslation = true
+    end sub
+
+    ' Whether the model's translation changed since its last draw.
+    private function movedSinceLastDraw() as boolean
+      if m.transformVersion = m.lastDrawTransformVersion or not m.hasLastDrawTranslation
+        return false
+      end if
+      translation = m.transformationMatrix[3]
+      return translation[0] <> m.lastDrawTx or translation[1] <> m.lastDrawTy or translation[2] <> m.lastDrawTz
     end function
 
     protected override sub releaseCachedDrawings()
