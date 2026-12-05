@@ -971,27 +971,37 @@ namespace BGE
         m.worldPosition = m.drawable.getWorldPosition()
 
       else
-        ' All oriented draw modes
-        ' origin = BGE.Math.VectorOps.create()
-        ' Unscaled size/pretranslation - m.transformationMatrix (built from offset, rotation,
-        ' *and* scale) applies the drawable's scale when these corners are transformed below.
-        ' Using getDrawnSize()/a pre-scaled pretranslation here as well applied scale twice.
-        size = m.drawable.getSize()
-        width = size.width
-        height = size.height
-        pretrans = m.drawable.getPretranslation()
-        topLeft = BGE.Math.VectorOps.create(pretrans.x, -pretrans.y, 0)
-        topRight = BGE.Math.VectorOps.add(topLeft, BGE.Math.VectorOps.create(width, 0, 0))
-        bottomLeft = BGE.Math.VectorOps.add(topLeft, BGE.Math.VectorOps.create(0, -height, 0))
-        bottomRight = BGE.Math.VectorOps.add(topLeft, BGE.Math.VectorOps.create(width, -height, 0))
-
-        m.worldPoints.topLeft = BGE.Math.Matrix44.multVecMatrix(topLeft, m.transformationMatrix)
-        m.worldPoints.topRight = BGE.Math.Matrix44.multVecMatrix(topRight, m.transformationMatrix)
-        m.worldPoints.bottomLeft = BGE.Math.Matrix44.multVecMatrix(bottomLeft, m.transformationMatrix)
-        m.worldPoints.bottomRight = BGE.Math.Matrix44.multVecMatrix(bottomRight, m.transformationMatrix)
-        m.worldPosition = m.worldPoints.topLeft
-
-        m.surfaceNormal = m.worldPoints.getNormal()
+        ' All oriented draw modes. The same corners the bounding points and sphere use, so a
+        ' moved object finds them once (#922).
+        corners = m.computeBillboardWorldCorners()
+        topLeft = corners[0]
+        topRight = corners[1]
+        bottomLeft = corners[2]
+        points = m.worldPoints
+        points.topLeft = topLeft
+        points.topRight = topRight
+        points.bottomLeft = bottomLeft
+        points.bottomRight = corners[3]
+        m.worldPosition = topLeft
+        ' CornerPoints.getNormal(), inlined
+        ax = topRight.x - topLeft.x
+        ay = topRight.y - topLeft.y
+        az = topRight.z - topLeft.z
+        bx = bottomLeft.x - topLeft.x
+        by = bottomLeft.y - topLeft.y
+        bz = bottomLeft.z - topLeft.z
+        nx = ay * bz - az * by
+        ny = az * bx - ax * bz
+        nz = ax * by - ay * bx
+        ' the same arithmetic as VectorOps.normalize(), so it matches getNormal() bit for bit
+        lengthSquared = nx * nx + ny * ny + nz * nz
+        if lengthSquared > 0
+          factor = 1 / Sqr(lengthSquared)
+          nx = nx * factor
+          ny = ny * factor
+          nz = nz * factor
+        end if
+        m.surfaceNormal = {x: nx, y: ny, z: nz}
       end if
       return true
     end function
@@ -1005,7 +1015,11 @@ namespace BGE
       if invalid <> sortPoint
         return BGE.Math.Matrix44.multVecMatrix(sortPoint, m.transformationMatrix)
       end if
-      return m.worldPoints.getCenter()
+      ' CornerPoints.getCenter(), inlined: oriented corners always have a z
+      points = m.worldPoints
+      a = points.topLeft
+      b = points.bottomRight
+      return {x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2}
     end function
 
     protected override function getPositionsForFrustumCheck(drawMode as SceneObjectDrawMode) as BGE.Math.Vector[]
@@ -1041,10 +1055,8 @@ namespace BGE
       return m.getCameraFacingQuadWorldCorners(cameraObj, drawMode)
     end function
 
-    ' Computes this object's 4 world-space corners unconditionally, regardless of draw
-    ' mode - the same pretranslation/size/transform math updateWorldPosition()'s
-    ' oriented-mode branch already does, duplicated here rather than factored out
-    ' since updateWorldPosition is a hot path best left alone.
+    ' Computes this object's 4 world-space corners (top left, top right, bottom left, bottom
+    ' right) regardless of draw mode, kept until the transform or size changes.
     '
     ' Not itself a getBoundingPoints() override: the base SceneObject.getBoundingPoints()
     ' wrapper around getPositionsForFrustumCheck() deliberately collapses to a single
@@ -1068,28 +1080,60 @@ namespace BGE
     '
     ' @return {BGE.Math.Vector[]} the object's 4 world-space corners
     protected function computeBillboardWorldCorners() as BGE.Math.Vector[]
-      size = m.drawable.getSize()
+      ' Unscaled size/pretranslation: the transform applies the drawable's scale
+      drawable = m.drawable
+      size = drawable.getSize()
       width = size.width
       height = size.height
-      pretrans = m.drawable.getPretranslation()
+      pretrans = drawable.getPretranslation()
+      x0 = pretrans.x
+      y0 = -pretrans.y
       ' they only depend on the transform and size, not the camera, so a still object's
       ' corners are reused while the camera moves
       cache = m.billboardCornersCache
-      if invalid <> cache and cache.transformVersion = m.transformVersion and cache.width = width and cache.height = height and cache.pretransX = pretrans.x and cache.pretransY = pretrans.y
-        return cache.corners
+      if invalid <> cache
+        if cache.transformVersion = m.transformVersion and cache.width = width and cache.height = height and cache.x0 = x0 and cache.y0 = y0
+          return cache.corners
+        end if
+      else
+        cache = {}
+        m.billboardCornersCache = cache
       end if
-      topLeft = BGE.Math.VectorOps.create(pretrans.x, -pretrans.y, 0)
-      topRight = BGE.Math.VectorOps.add(topLeft, BGE.Math.VectorOps.create(width, 0, 0))
-      bottomLeft = BGE.Math.VectorOps.add(topLeft, BGE.Math.VectorOps.create(0, -height, 0))
-      bottomRight = BGE.Math.VectorOps.add(topLeft, BGE.Math.VectorOps.create(width, -height, 0))
-
+      ' The local corners (x0, y0), + width along x, - height along y, through the affine
+      ' transform (its last column is 0, 0, 0, 1): the top left plus the two edge vectors.
+      ' Closed form rather than four multVecMatrix() calls, as every moved quad does it (#922).
+      mat = m.transformationMatrix
+      r0 = mat[0]
+      r1 = mat[1]
+      r3 = mat[3]
+      m00 = r0[0]
+      m01 = r0[1]
+      m02 = r0[2]
+      m10 = r1[0]
+      m11 = r1[1]
+      m12 = r1[2]
+      tlx = x0 * m00 + y0 * m10 + r3[0]
+      tly = x0 * m01 + y0 * m11 + r3[1]
+      tlz = x0 * m02 + y0 * m12 + r3[2]
+      ax = width * m00
+      ay = width * m01
+      az = width * m02
+      bx = -height * m10
+      by = -height * m11
+      bz = -height * m12
       corners = [
-        BGE.Math.Matrix44.multVecMatrix(topLeft, m.transformationMatrix),
-        BGE.Math.Matrix44.multVecMatrix(topRight, m.transformationMatrix),
-        BGE.Math.Matrix44.multVecMatrix(bottomLeft, m.transformationMatrix),
-        BGE.Math.Matrix44.multVecMatrix(bottomRight, m.transformationMatrix)
+        {x: tlx, y: tly, z: tlz},
+        {x: tlx + ax, y: tly + ay, z: tlz + az},
+        {x: tlx + bx, y: tly + by, z: tlz + bz},
+        {x: tlx + ax + bx, y: tly + ay + by, z: tlz + az + bz}
       ]
-      m.billboardCornersCache = {transformVersion: m.transformVersion, width: width, height: height, pretransX: pretrans.x, pretransY: pretrans.y, corners: corners, sphere: invalid}
+      cache.transformVersion = m.transformVersion
+      cache.width = width
+      cache.height = height
+      cache.x0 = x0
+      cache.y0 = y0
+      cache.corners = corners
+      cache.sphere = invalid
       return corners
     end function
 
@@ -1100,7 +1144,25 @@ namespace BGE
       corners = m.computeBillboardWorldCorners()
       cache = m.billboardCornersCache
       if invalid = cache.sphere
-        cache.sphere = BGE.Math.boundingSphereOfPoints(corners)
+        ' BGE.Math.boundingSphereOfPoints() in closed form: the corners are a parallelogram, so
+        ' the centre is the diagonals' midpoint and each corner is half a diagonal from it
+        tl = corners[0]
+        tr = corners[1]
+        bl = corners[2]
+        br = corners[3]
+        dx = br.x - tl.x
+        dy = br.y - tl.y
+        dz = br.z - tl.z
+        squared = dx * dx + dy * dy + dz * dz
+        dx = bl.x - tr.x
+        dy = bl.y - tr.y
+        dz = bl.z - tr.z
+        other = dx * dx + dy * dy + dz * dz
+        if other > squared
+          squared = other
+        end if
+        radius = Sqr(squared) / 2
+        cache.sphere = {x: (tl.x + br.x) / 2, y: (tl.y + br.y) / 2, z: (tl.z + br.z) / 2, radius: radius * 1.001 + 0.01}
       end if
       return cache.sphere
     end function
