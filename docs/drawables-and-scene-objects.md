@@ -1615,9 +1615,11 @@ or turns, since the world's lights move in camera space; set `isShaded = false` 
 doesn't need the world's lighting. Lights are followed only while something in the layer is shaded.
 
 A held model that bobs redraws in full every frame, and that adds up: examples/firstPerson's
-textured 100-face gun cost about 17 ms a frame on a Roku Ultra unshaded and 30 ms shaded. It bakes
-the model once instead (a `Renderer` on its own bitmap, then the cropped picture as an `Image` in
-the layer at the model's depth, scaled to cover the same pixels), which costs about 1.5 ms.
+textured gun, at 100 faces, cost about 17 ms a frame on a Roku Ultra unshaded and 30 ms shaded. It
+bakes the model instead (a `Renderer` on its own bitmap, then the cropped picture as an `Image` in
+the layer at the model's depth, scaled to cover the same pixels), lit by the world's lights, and
+bakes again only on entering another lighting area: a one-off ~40 ms hitch on an Ultra. A device
+runs bitmap draws later, so it keeps each replaced bake's bitmaps referenced for a few frames.
 
 ## Freestanding walls (`DrawableWall`)
 

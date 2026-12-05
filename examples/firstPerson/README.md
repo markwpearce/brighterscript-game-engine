@@ -29,12 +29,13 @@ death screens OK restarts and Back quits.
 
 `at=<x>,<z>,<headingDeg>[,<floorY>[,<pitchDeg>]]` (metres) starts there; `tour=1` walks a loop
 through every deck (no damage, ignores input); `spin=1` turns on the spot; `fly=1` swaps in a
-free camera with no collision (R1/L1 raise and lower it, Y resets); `where=1` prints the room
-and position each second; `drones=<n>` places only the first n drones (0 for none) and
-`drone=<i>` only drone i; `gun=0` hides the gun and `gun=model` draws the live model instead of
+free camera with no collision (fast-forward/rewind or R1/L1 raise and lower it, replay or Y
+resets, and replay also reloads); `where=1` prints the room and position each second;
+`drones=<n>` places only the first n drones (0 for none) and `drone=<i>` only drone i (from 0); `gun=0` hides the gun and `gun=model` draws the live model instead of
 the baked sprite; `gunShade=1` / `gunLight=0` light it with the ship's lights / bake it unlit;
 `quality=<0-4>` (default Medium); `debug=1` FPS panel; `perf=1` PERF console lines and gun
-bake times; `fit=stretch`; `splash=0`.
+bake times; `restart=<s>` restarts every s seconds (to check a restart frees the last visit's
+bitmaps, with `rokubot textures`); `fit=stretch`; `splash=0`.
 
 ## How it works
 
