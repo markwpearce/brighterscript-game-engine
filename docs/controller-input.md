@@ -173,15 +173,18 @@ it to stick to the target it has). The point aimed at is `aimHeight` above
 What it does:
 
 - **Target selection.** The candidate nearest the crosshair wins, within `range` and
-  `coneAngle` (radians), scored by angle with distance counting against it a little
+  `coneAngle` (radians) or with the crosshair inside its `radius` bubble, scored by angle with distance counting against it a little
   (`distanceWeight`). The current target's score is multiplied by `stickiness` (0.7), so
   another has to be clearly closer before it switches. `getTarget()` returns it (e.g. for a
   HUD marker).
 - **Line of sight.** With `game` set, the chosen target gets one ray cast (only colliders
   matching `collidableFlags` block, and never `ignoreEntity`'s: pass the player, whose collider
   usually holds the eye), repeated every `lineOfSightInterval` seconds (0.1). Or pass a `lineOfSight` callback, `function(eye, aimPoint, candidate, context) as
-  boolean`, with `lineOfSightContext`. A blocked target is skipped for that interval, so the
-  next best gets its check on the next frame. With neither, everything counts as visible.
+  boolean`, with `lineOfSightContext`. A blocked target is skipped for that interval, and the
+  next best gets its check in the same frame (up to three a frame), so a hidden target near
+  the crosshair doesn't take the assist off a visible one. Anything else the ray hits before
+  the aim point blocks it, so with `game`, pass entities (or objects whose `id` is their
+  collider's entity's) as candidates. With neither, everything counts as visible.
   `shotDirection()` and `snapDirection()` try up to three candidates when the best is hidden.
 - **Friction.** Look speed drops by up to `friction` (0.5) while the crosshair is inside the
   target's bubble: `radius` world units round its aim point, so the bubble looks smaller the
@@ -189,7 +192,9 @@ What it does:
   its own.
 - **Magnetism.** While the player moves or looks, the crosshair follows `magnetism` (0.3) of
   the target's motion across the view (from its movement and the player's), inside
-  `magnetismRadius`. With no input it does nothing, so it never aims for the player.
+  `magnetismRadius`. With no input it does nothing, so it never aims for the player. It
+  restarts after a frame without look input (resting sticks, the remote), so it never makes
+  up for motion the player didn't follow.
 - **Pulling away.** When the look stick pushes away from the target, magnetism stops on that
   axis and friction halves, so the player can always pull off.
 - **Shot bending.** `shotDirection()` bends a shot onto the target's center if it's within

@@ -40,7 +40,8 @@ namespace BGE
     optional radius as float
     ' Radius (world units) inside which magnetism tracks the target. Default 48.
     optional magnetismRadius as float
-    ' Largest angle (radians) off the crosshair a target can be picked at. Default 0.3.
+    ' Largest angle (radians) off the crosshair a target can be picked at, unless the crosshair
+    ' passes through its radius bubble. Default 0.3.
     optional coneAngle as float
     ' How much look speed drops at the center of the bubble, 0..1. Default 0.5.
     optional friction as float
@@ -132,8 +133,10 @@ namespace BGE
     lineOfSightContext as dynamic = invalid
     lineOfSightInterval = 0.1
 
-    ' Whether the player can pitch the view this frame. BGE.FirstPersonControls sets it each
-    ' update(); with VerticalAutoAim.remote, vertical auto-aim works only while it's false.
+    ' Whether the player can pitch the view. BGE.FirstPersonControls sets it true while a
+    ' controller's sticks drive the view and false on remote input; idle frames keep the last
+    ' value. Without one it stays false unless you set it. With VerticalAutoAim.remote, vertical
+    ' auto-aim works only while it's false.
     hasPitchControl = false
 
     private candidates as BGE.AimCandidate[]
@@ -194,6 +197,13 @@ namespace BGE
     ' @param {float} dt - seconds since the last frame
     ' @return {BGE.AimCandidate} the target, or invalid
     function selectTarget(yaw as float, pitch as float, dt as float) as BGE.AimCandidate
+      ' No assistLook() this frame, so magnetism must not follow motion from the last one
+      m.trackingId = invalid
+      return m.pickTarget(yaw, pitch, dt)
+    end function
+
+    ' selectTarget() without resetting magnetism's tracking, for assistLook().
+    private function pickTarget(yaw as float, pitch as float, dt as float) as BGE.AimCandidate
       if m.strength <= 0 or m.candidates.count() = 0
         m.dropTarget()
         return invalid
@@ -209,75 +219,92 @@ namespace BGE
       rangeSq = range * range
       coneTan = Sin(m.coneAngle) / Cos(m.coneAngle)
       coneTanSq = coneTan * coneTan
-      magnetismSq = m.magnetismRadius * m.magnetismRadius
+      radiusSq = m.radius * m.radius
       currentId = m.targetId
       m.clock += dt
       clock = m.clock
       blocked = m.blocked
-      anyBlocked = blocked.Count() > 0
       weight = m.distanceWeight / range
+      m.sightTimer -= dt
 
+      ' A hidden best candidate falls through to the next best in the same frame, so a
+      ' visible target isn't dropped each time the hidden one's block runs out
       best = invalid
-      bestScore = 0.0
       bestAlong = 0.0
       bestPerpSq = 0.0
       bestDistSq = 0.0
-      for each candidate in m.candidates
-        p = candidate.position
-        dx = p.x - ex
-        dy = p.y - ey
-        dz = p.z - ez
-        along = dx * fx + dy * fy + dz * fz
-        distSq = dx * dx + dy * dy + dz * dz
-        if along > 0 and distSq <= rangeSq
-          perpSq = distSq - along * along
-          if perpSq < 0
-            perpSq = 0
-          end if
+      attempts = 0
+      searching = true
+      while searching and attempts < 3
+        attempts += 1
+        anyBlocked = blocked.Count() > 0
+        best = invalid
+        bestScore = 0.0
+        for each candidate in m.candidates
+          p = candidate.position
+          dx = p.x - ex
+          dy = p.y - ey
+          dz = p.z - ez
+          along = dx * fx + dy * fy + dz * fz
+          distSq = dx * dx + dy * dy + dz * dz
           id = candidate.id
-          if perpSq <= coneTanSq * along * along or perpSq <= magnetismSq
-            ' Remembered as blocked for a moment, so the next best gets its sight check
-            skip = false
-            if anyBlocked
-              expiry = blocked[id]
-              skip = invalid <> expiry and expiry > clock
+          ' A destroyed entity's id is invalid
+          if along > 0 and distSq <= rangeSq and invalid <> id
+            perpSq = distSq - along * along
+            if perpSq < 0
+              perpSq = 0
             end if
-            if not skip
-              score = (Sqr(perpSq) / along) * (1 + weight * Sqr(distSq))
-              if invalid <> currentId and id = currentId
-                score *= m.stickiness
+            if perpSq <= coneTanSq * along * along or perpSq <= radiusSq
+              ' Remembered as blocked for a moment, so the next best gets its sight check
+              skip = false
+              if anyBlocked
+                expiry = blocked[id]
+                skip = invalid <> expiry and expiry >= clock
               end if
-              if invalid = best or score < bestScore
-                best = candidate
-                bestScore = score
-                bestAlong = along
-                bestPerpSq = perpSq
-                bestDistSq = distSq
+              if not skip
+                score = (Sqr(perpSq) / along) * (1 + weight * Sqr(distSq))
+                if invalid <> currentId and id = currentId
+                  score *= m.stickiness
+                end if
+                if invalid = best or score < bestScore
+                  best = candidate
+                  bestScore = score
+                  bestAlong = along
+                  bestPerpSq = perpSq
+                  bestDistSq = distSq
+                end if
               end if
+            end if
+          end if
+        end for
+
+        searching = false
+        if invalid <> best
+          bestId = best.id
+          if bestId <> m.visibleId or m.sightTimer <= 0
+            p = best.position
+            aimPoint = BGE.Math.VectorOps.create(p.x, p.y + m.aimHeight, p.z)
+            if m.canSee(m.eye, aimPoint, best)
+              m.visibleId = bestId
+              blocked.Delete(bestId)
+              m.sightTimer = m.lineOfSightInterval
+            else
+              m.block(bestId)
+              if bestId = m.visibleId
+                m.visibleId = invalid
+              end if
+              best = invalid
+              searching = true
             end if
           end if
         end if
-      end for
+      end while
 
-      m.sightTimer -= dt
       if invalid = best
         m.dropTarget()
         return invalid
       end if
       bestId = best.id
-      if bestId <> m.visibleId or m.sightTimer <= 0
-        p = best.position
-        aimPoint = BGE.Math.VectorOps.create(p.x, p.y + m.aimHeight, p.z)
-        if not m.canSee(m.eye, aimPoint, best)
-          m.block(bestId)
-          m.visibleId = invalid
-          m.dropTarget()
-          return invalid
-        end if
-        m.visibleId = bestId
-        m.blocked.Delete(bestId)
-        m.sightTimer = m.lineOfSightInterval
-      end if
 
       if bestId <> currentId
         m.blend = 0.0
@@ -312,7 +339,7 @@ namespace BGE
       out = m.lookOut
       out.x = yawDelta
       out.y = pitchDelta
-      target = m.selectTarget(yaw, pitch, dt)
+      target = m.pickTarget(yaw, pitch, dt)
       if invalid = target
         return out
       end if
@@ -436,13 +463,13 @@ namespace BGE
           end if
           along = cu * nu + cv * nv
           distSq = cu * cu + cv * cv
-          if along > 0 and distSq <= rangeSq
+          id = candidate.id
+          if along > 0 and distSq <= rangeSq and invalid <> id
             across = cu * nv - cv * nu
             acrossSq = across * across
             if acrossSq <= maxTanSq * along * along
               ' Squared tan and distance terms: same order as the 3D score, no Sqr per candidate
               score = (acrossSq / (along * along)) * (1 + weight * distSq)
-              id = candidate.id
               if invalid <> currentId and id = currentId
                 score *= m.stickiness * m.stickiness
               end if
@@ -575,7 +602,7 @@ namespace BGE
             end if
           end if
           id = candidate.id
-          if score >= 0 and not excluded.DoesExist(id)
+          if score >= 0 and invalid <> id and not excluded.DoesExist(id)
             score = (score + 0.000001) * (1 + weight * distSq)
             if invalid <> currentId and id = currentId
               score *= m.stickiness * m.stickiness
@@ -636,8 +663,8 @@ namespace BGE
           return true
         end if
         if invalid = ignoreId or hitId <> ignoreId
-          ' Something in front of the target that isn't it, unless it's just behind its aim point
-          return hit.distance >= distance - m.radius
+          ' Something between the eye and the target that isn't it (the ray stops at the aim point)
+          return false
         end if
       end for
       return true
