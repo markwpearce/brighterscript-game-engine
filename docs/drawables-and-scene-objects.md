@@ -1500,7 +1500,8 @@ A texture of `""` or `null` means none, so a room can drop a default (`"floorTex
 untextured space past a launch pad). `wallTextureFit` (see **Wall textures** below) works per
 room and in `defaults`, with the enum values as strings; a room's fields override the
 default's one by one, and a `null` field, or a room's `"wallTextureFit": null`, drops the
-default's:
+default's. The result is each room's own `wallTextureFit`, so it beats a fit passed to the level
+drawable, field by field, and a dropped field falls back to the level's:
 
 ```json
 {
