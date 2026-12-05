@@ -1496,6 +1496,19 @@ else
 end if
 ```
 
+A texture of `""` or `null` means none, so a room can drop a default (`"floorTexture": ""` for
+untextured space past a launch pad). `wallTextureFit` (see **Wall textures** below) works per
+room and in `defaults`, with the enum values as strings; a room's fields override the
+default's one by one, and a `null` field, or a room's `"wallTextureFit": null`, drops the
+default's:
+
+```json
+{
+  "defaults": {"wallTextureFit": {"verticalFit": "repeat", "verticalAnchor": "world", "horizontalFit": "repeat", "horizontalAnchor": "world"}},
+  "rooms": [{"outline": [[0, 0], [4, 0], [4, -4], [0, -4]], "floor": 0, "ceiling": 3, "wallTextureFit": {"verticalFit": "stretch"}}]
+}
+```
+
 `outline` points are `[x, z]` or `{x, z}`; a repeated closing point is dropped. Bad data gives
 `[]` and a message per problem, including when `ParseJson` failed and `data` is `invalid`. The third argument (the textures, or an array of names) is
 optional and checks texture names.
