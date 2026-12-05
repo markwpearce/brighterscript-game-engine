@@ -1523,6 +1523,16 @@ several convex rooms sharing open edges, which costs nothing. Per edge (`edges[i
 from `outline[i]` to `outline[i + 1]`) you can force a wall (`{solid: true}`) or narrow the
 opening to a window (`{openingBottom: 60, openingTop: 140}`, on both sides).
 
+**Outdoor rooms.** A `sky: true` room draws no ceiling, so a skybox shows, and its `ceiling` is
+the height of the walls round it. That height still decides which rooms it joins (only one
+whose floor is below it; an edge narrowed to a window may still put the window above it), but
+the sky has no lintel, so it never caps an opening: a doorway from a 3 m hall onto a yard ringed by a
+1 m railing is 3 m tall, the railing either side of it, and an opening between two outdoor rooms
+is open upwards. A courtyard whose walls are taller than the room beside it still draws them
+above the doorway: they're the building's outside wall. For a lower doorway, narrow the edge
+with `openingTop`. Its walls are one height all round, so from a railed terrace the building
+beside it isn't drawn above the railing.
+
 **Wall textures.** Walls stretch their texture up and repeat it along from each wall's start, as
 with `DrawableWalls`, so a lintel or step squashes a whole copy and the pattern restarts either
 side of a doorway. For true-size bricks that line up across lintels, steps and doorways, give
