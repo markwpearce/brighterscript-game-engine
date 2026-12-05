@@ -58,7 +58,7 @@ button bound to the action, since `isActionPressed()` only updates once a frame.
 
 The recommended way to read bound state each frame is `onControls()`, a
 `GameEntity` lifecycle hook called once per frame with the game's
-`ControlMap` (the same object as `m.game.controls`). Controller sticks under 0.15 read as
+`ControlMap` (the same object as `m.game.controls`). Controller sticks under 0.08 read as
 centred, so a resting gamepad's drift never hides the remote d-pad that `getAxis()` falls
 back to:
 
