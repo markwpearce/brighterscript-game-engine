@@ -1,0 +1,598 @@
+import "../../math/heading.bs"
+import "../../math/math.bs"
+import "../../math/vector.bs"
+import "../colliders/CircleSeparation.bs"
+import "../colliders/RaycastResult.bs"
+import "../Game.bs"
+
+namespace BGE
+
+  ' When BGE.AimAssist's shotDirection() picks the pitch that hits a target, as classic DOOM did.
+  enum VerticalAutoAim
+    ' Never: shots keep the pitch they were aimed at.
+    off = "off"
+    ' Only while the player has no pitch control: remote-only play with BGE.FirstPersonControls,
+    ' or a game that never attached the assist to it.
+    remote = "remote"
+    ' Every shot.
+    always = "always"
+  end enum
+
+  ' Anything BGE.AimAssist can aim at: an entity (or subclass), or an AA with a `position`.
+  ' Give it an `id` (entities have one) so the assist can stick to the target it already has.
+  interface AimCandidate
+    position as BGE.Math.Vector
+    optional id as dynamic
+  end interface
+
+  ' Options for BGE.AimAssist. Every field is optional; see the class for what each does.
+  interface AimAssistOptions extends roAssociativeArray
+    ' Overall strength, 0 (off) to 1. Scales friction, magnetism and the bend angles. Default 1.
+    optional strength as float
+    ' Targets further than this (world units) get no help. Default 1200.
+    optional range as float
+    ' Assists fade linearly from this fraction of range out to range. Default 0.5.
+    optional falloffStart as float
+    ' Height added to a candidate's position to get the point to aim at (e.g. its chest). Default 0.
+    optional aimHeight as float
+    ' Radius (world units) of the friction bubble round the aim point, a bit bigger than the
+    ' hitbox. Shots within it bend to the center too. Default 24.
+    optional radius as float
+    ' Radius (world units) inside which magnetism tracks the target. Default 48.
+    optional magnetismRadius as float
+    ' Largest angle (radians) off the crosshair a target can be picked at. Default 0.3.
+    optional coneAngle as float
+    ' How much look speed drops at the center of the bubble, 0..1. Default 0.5.
+    optional friction as float
+    ' Fraction of the target's motion across the view the crosshair follows, 0..1. Default 0.3.
+    optional magnetism as float
+    ' Largest angle (radians) a shot bends toward a target. Default 0.06.
+    optional bendAngle as float
+    ' When shots pick the pitch that hits a target. Default remote.
+    optional verticalAutoAim as BGE.VerticalAutoAim
+    ' Steepest a vertical auto-aimed shot goes, radians up or down. Default 0.6.
+    optional maxAutoAimPitch as float
+    ' Largest angle (radians) snapDirection() snaps across. Default 0.12.
+    optional snapAngle as float
+    ' Largest angle (radians) aim2d() bends a direction. Default 0.15.
+    optional aim2dAngle as float
+    ' Which axes aim2d() works on: xy (default) for a 2D game, xz for top-down 3D.
+    optional plane as BGE.SeparationPlane
+    ' How much distance counts against a target when picking: score = angle * (1 +
+    ' distanceWeight * distance / range), lowest wins. Default 0.5.
+    optional distanceWeight as float
+    ' The current target's score is multiplied by this, so another must beat it clearly
+    ' before the assist switches. 1 turns stickiness off. Default 0.7.
+    optional stickiness as float
+    ' Seconds for friction and magnetism to fade in on a new target. Default 0.1.
+    optional fadeTime as float
+    ' Line of sight by raycast: the game to cast in. A ray that reaches the target (or hits it
+    ' first) counts as clear.
+    optional game as BGE.Game
+    ' Only colliders whose memberFlags overlap this mask block line of sight. Default all.
+    optional collidableFlags as integer
+    ' Line of sight by callback: function(eye, aimPoint, candidate, context) as boolean,
+    ' true when the candidate can be seen. Used instead of `game` when set.
+    optional lineOfSight as function
+    ' Passed to lineOfSight as its last argument.
+    optional lineOfSightContext as dynamic
+    ' Seconds before a target's line of sight is checked again. 0 checks every frame. Default 0.1.
+    optional lineOfSightInterval as float
+  end interface
+
+  ' Optional aim assist for shooters: target selection with stickiness, friction (look slows
+  ' over a target), magnetism (the crosshair follows a target's motion while the player gives
+  ' input), shot bending, DOOM-style vertical auto-aim for remote-only play, an aim snap, and a
+  ' twin-stick 2D helper.
+  '
+  ' Nothing runs unless a game uses it. Attach it to BGE.FirstPersonControls with
+  ' setAimAssist() and update() applies friction and magnetism; hand it this frame's targets
+  ' (already filtered: alive, hostile) with setCandidates() first. Friction and magnetism only
+  ' act while the player moves or looks, and ease off when the look stick pushes away from the
+  ' target, so the view never moves on its own and the player can always pull off.
+  '
+  ' Directions use the first-person convention: yaw 0 faces -z, positive yaw turns toward -x,
+  ' positive pitch looks up.
+  '
+  ' @example
+  ' assist = new BGE.AimAssist({strength: 1.0, range: 1200, aimHeight: 40, game: game})
+  ' fps.setAimAssist(assist)
+  ' ' per frame:
+  ' assist.setCandidates(living, eye)
+  ' fps.update(dt)
+  ' if game.controls.isActionPressed("fire")
+  '   hit = game.raycast(eye, assist.shotDirection(eye, fps.getAimDirection()))
+  ' end if
+  class AimAssist
+
+    strength = 1.0
+    range = 1200.0
+    falloffStart = 0.5
+    aimHeight = 0.0
+    radius = 24.0
+    magnetismRadius = 48.0
+    coneAngle = 0.3
+    friction = 0.5
+    magnetism = 0.3
+    bendAngle = 0.06
+    verticalAutoAim = BGE.VerticalAutoAim.remote
+    maxAutoAimPitch = 0.6
+    snapAngle = 0.12
+    aim2dAngle = 0.15
+    plane = BGE.SeparationPlane.xy
+    distanceWeight = 0.5
+    stickiness = 0.7
+    fadeTime = 0.1
+    game as BGE.Game = invalid
+    collidableFlags = &hFFFFFFFF
+    lineOfSight as function = invalid
+    lineOfSightContext as dynamic = invalid
+    lineOfSightInterval = 0.1
+
+    ' Whether the player can pitch the view this frame. BGE.FirstPersonControls sets it each
+    ' update(); with VerticalAutoAim.remote, vertical auto-aim works only while it's false.
+    hasPitchControl = false
+
+    private candidates as BGE.AimCandidate[]
+    private eye as BGE.Math.Vector
+    private target as BGE.AimCandidate = invalid
+    private targetId as dynamic = invalid
+    private target2dId as dynamic = invalid
+    ' The selected target relative to the crosshair, from the last selectTarget()
+    private targetAlong = 0.0
+    private targetPerp = 0.0
+    private targetDistance = 0.0
+    private blend = 0.0
+    private lastTargetYaw = 0.0
+    private lastTargetPitch = 0.0
+    private trackingId as dynamic = invalid
+    private visibleId as dynamic = invalid
+    private blockedId as dynamic = invalid
+    private sightTimer = 0.0
+    ' Reused for assistLook()'s result, so it allocates nothing per frame
+    private lookOut as BGE.Math.Vector
+
+    ' @param {BGE.AimAssistOptions} [options={}]
+    sub new(options = {} as BGE.AimAssistOptions)
+      m.candidates = []
+      m.eye = BGE.Math.VectorOps.create()
+      m.lookOut = BGE.Math.VectorOps.create()
+      for each key in options.Keys()
+        m[key] = options[key]
+      end for
+    end sub
+
+    ' This frame's targets and where the player's eye is. Call before
+    ' BGE.FirstPersonControls.update() (or selectTarget()). The array is kept, not copied.
+    '
+    ' @param {BGE.AimCandidate[]} candidates - already filtered (alive, hostile)
+    ' @param {BGE.Math.Vector} eye - the camera position
+    sub setCandidates(candidates as BGE.AimCandidate[], eye as BGE.Math.Vector)
+      m.candidates = candidates
+      m.eye = eye
+    end sub
+
+    ' @return {BGE.AimCandidate} the target picked by the last selectTarget(), or invalid
+    function getTarget() as BGE.AimCandidate
+      return m.target
+    end function
+
+    ' Picks the target nearest the crosshair (see BGE.AimAssistOptions.distanceWeight and
+    ' stickiness). BGE.FirstPersonControls calls this from update(); call it yourself only
+    ' without one.
+    '
+    ' @param {float} yaw - radians, 0 faces -z
+    ' @param {float} pitch - radians, positive looks up
+    ' @param {float} dt - seconds since the last frame
+    ' @return {BGE.AimCandidate} the target, or invalid
+    function selectTarget(yaw as float, pitch as float, dt as float) as BGE.AimCandidate
+      if m.strength <= 0 or m.candidates.count() = 0
+        m.dropTarget()
+        return invalid
+      end if
+      cosPitch = Cos(pitch)
+      fx = -Sin(yaw) * cosPitch
+      fy = Sin(pitch)
+      fz = -Cos(yaw) * cosPitch
+      ex = m.eye.x
+      ey = m.eye.y - m.aimHeight
+      ez = m.eye.z
+      range = m.range
+      rangeSq = range * range
+      coneTan = Sin(m.coneAngle) / Cos(m.coneAngle)
+      coneTanSq = coneTan * coneTan
+      magnetismSq = m.magnetismRadius * m.magnetismRadius
+      currentId = m.targetId
+      blockedId = m.blockedId
+      weight = m.distanceWeight / range
+
+      best = invalid
+      bestScore = 0.0
+      bestAlong = 0.0
+      bestPerpSq = 0.0
+      bestDistSq = 0.0
+      for each candidate in m.candidates
+        p = candidate.position
+        dx = p.x - ex
+        dy = p.y - ey
+        dz = p.z - ez
+        along = dx * fx + dy * fy + dz * fz
+        distSq = dx * dx + dy * dy + dz * dz
+        if along > 0 and distSq <= rangeSq
+          perpSq = distSq - along * along
+          if perpSq < 0
+            perpSq = 0
+          end if
+          id = candidate.id
+          if perpSq <= coneTanSq * along * along or perpSq <= magnetismSq
+            ' Remembered as blocked for a moment, so the next best gets its sight check
+            if invalid = blockedId or id <> blockedId
+              score = (Sqr(perpSq) / along) * (1 + weight * Sqr(distSq))
+              if invalid <> currentId and id = currentId
+                score *= m.stickiness
+              end if
+              if invalid = best or score < bestScore
+                best = candidate
+                bestScore = score
+                bestAlong = along
+                bestPerpSq = perpSq
+                bestDistSq = distSq
+              end if
+            end if
+          end if
+        end if
+      end for
+
+      m.sightTimer -= dt
+      if invalid = best
+        m.dropTarget()
+        return invalid
+      end if
+      bestId = best.id
+      if invalid = bestId or bestId <> m.visibleId or m.sightTimer <= 0
+        p = best.position
+        aimPoint = BGE.Math.VectorOps.create(p.x, p.y + m.aimHeight, p.z)
+        if not m.canSee(m.eye, aimPoint, best)
+          m.blockedId = bestId
+          m.visibleId = invalid
+          m.sightTimer = m.lineOfSightInterval
+          m.dropTarget()
+          return invalid
+        end if
+        m.visibleId = bestId
+        m.blockedId = invalid
+        m.sightTimer = m.lineOfSightInterval
+      end if
+
+      if invalid = currentId or bestId <> currentId
+        m.blend = 0.0
+      end if
+      if m.fadeTime <= 0
+        m.blend = 1.0
+      else
+        m.blend += dt / m.fadeTime
+        if m.blend > 1.0
+          m.blend = 1.0
+        end if
+      end if
+      m.target = best
+      m.targetId = bestId
+      m.targetAlong = bestAlong
+      m.targetPerp = Sqr(bestPerpSq)
+      m.targetDistance = Sqr(bestDistSq)
+      return best
+    end function
+
+    ' Applies friction and magnetism to this frame's look turn. BGE.FirstPersonControls calls
+    ' it from update().
+    '
+    ' @param {float} yaw - radians, before this frame's turn
+    ' @param {float} pitch - radians, before this frame's turn
+    ' @param {float} yawDelta - radians the look stick turns yaw this frame
+    ' @param {float} pitchDelta - radians the look stick pitches this frame
+    ' @param {boolean} hasInput - the player is moving or looking; magnetism needs it
+    ' @param {float} dt - seconds since the last frame
+    ' @return {BGE.Math.Vector} x: the new yaw delta, y: the new pitch delta. Reused: read it before the next call
+    function assistLook(yaw as float, pitch as float, yawDelta as float, pitchDelta as float, hasInput as boolean, dt as float) as BGE.Math.Vector
+      out = m.lookOut
+      out.x = yawDelta
+      out.y = pitchDelta
+      target = m.selectTarget(yaw, pitch, dt)
+      if invalid = target
+        return out
+      end if
+
+      fade = m.strength * m.blend * m.distanceFalloff()
+      p = target.position
+      dx = p.x - m.eye.x
+      dy = p.y + m.aimHeight - m.eye.y
+      dz = p.z - m.eye.z
+      targetYaw = BGE.Math.Atan2(-dx, -dz)
+      targetPitch = BGE.Math.Atan2(dy, Sqr(dx * dx + dz * dz))
+      yawError = BGE.Math.wrapAngle(targetYaw - yaw)
+      pitchError = targetPitch - pitch
+      ' Pushing the stick away from the target: no magnetism that way, half the friction
+      awayYaw = yawDelta * yawError < 0
+      awayPitch = pitchDelta * pitchError < 0
+
+      frictionAmount = 0.0
+      if m.targetPerp < m.radius
+        frictionAmount = m.friction * fade * (1 - m.targetPerp / m.radius)
+      end if
+      if awayYaw
+        out.x = yawDelta * (1 - frictionAmount * 0.5)
+      else
+        out.x = yawDelta * (1 - frictionAmount)
+      end if
+      if awayPitch
+        out.y = pitchDelta * (1 - frictionAmount * 0.5)
+      else
+        out.y = pitchDelta * (1 - frictionAmount)
+      end if
+
+      ' Magnetism follows the target's motion relative to the eye since last frame
+      targetId = m.targetId
+      if hasInput and m.targetPerp < m.magnetismRadius and invalid <> targetId and targetId = m.trackingId
+        pull = m.magnetism * fade * (1 - m.targetPerp / m.magnetismRadius)
+        if not awayYaw
+          out.x += BGE.Math.wrapAngle(targetYaw - m.lastTargetYaw) * pull
+        end if
+        if not awayPitch
+          out.y += (targetPitch - m.lastTargetPitch) * pull
+        end if
+      end if
+      m.trackingId = targetId
+      m.lastTargetYaw = targetYaw
+      m.lastTargetPitch = targetPitch
+      return out
+    end function
+
+    ' Where a shot aimed along `aimDirection` should go: bent toward a target within the bend
+    ' angle (or whose bubble it passes through), and with vertical auto-aim, toward one roughly
+    ' in line horizontally at any pitch up to maxAutoAimPitch. Prefers the current target.
+    ' Only call it when firing; it checks every candidate.
+    '
+    ' @param {BGE.Math.Vector} eye - where the shot starts
+    ' @param {BGE.Math.Vector} aimDirection - e.g. BGE.FirstPersonControls.getAimDirection()
+    ' @return {BGE.Math.Vector} a unit vector toward the target, or aimDirection itself if there's none
+    function shotDirection(eye as BGE.Math.Vector, aimDirection as BGE.Math.Vector) as BGE.Math.Vector
+      if m.strength <= 0
+        return aimDirection
+      end if
+      vertical = m.verticalAutoAim = BGE.VerticalAutoAim.always or (m.verticalAutoAim = BGE.VerticalAutoAim.remote and not m.hasPitchControl)
+      direction = m.pickDirection(eye, aimDirection, m.bendAngle * m.strength, vertical)
+      if invalid = direction
+        return aimDirection
+      end if
+      return direction
+    end function
+
+    ' Aim-down-sights snap: the direction to the target nearest `aimDirection` within
+    ' snapAngle, e.g. when the player presses aim. Hand it to BGE.FirstPersonControls.aimAt().
+    '
+    ' @param {BGE.Math.Vector} eye
+    ' @param {BGE.Math.Vector} aimDirection
+    ' @return {BGE.Math.Vector} a unit vector, or invalid if no target is that close
+    function snapDirection(eye as BGE.Math.Vector, aimDirection as BGE.Math.Vector) as BGE.Math.Vector
+      if m.strength <= 0
+        return invalid
+      end if
+      return m.pickDirection(eye, aimDirection, m.snapAngle * m.strength, false)
+    end function
+
+    ' Twin-stick aim: bends a 2D aim direction (e.g. the right stick) onto the best candidate
+    ' within aim2dAngle, on `plane` (xy, or xz for top-down 3D). Uses setCandidates()'s list;
+    ' prefers the target it bent to last time.
+    '
+    ' @param {BGE.Math.Vector} direction - on xy, (x, y); on xz, (x, z). Needn't be unit length
+    ' @param {BGE.Math.Vector} from - e.g. the player's position
+    ' @return {BGE.Math.Vector} a unit vector on the plane (the third axis 0), or `direction` itself if it's zero
+    function aim2d(direction as BGE.Math.Vector, from as BGE.Math.Vector) as BGE.Math.Vector
+      onXy = m.plane = BGE.SeparationPlane.xy
+      du = direction.x
+      dv = direction.y
+      if not onXy
+        dv = direction.z
+      end if
+      length = Sqr(du * du + dv * dv)
+      if length < 0.000001
+        return direction
+      end if
+      nu = du / length
+      nv = dv / length
+
+      best = invalid
+      bestU = 0.0
+      bestV = 0.0
+      if m.strength > 0
+        maxAngle = m.aim2dAngle * m.strength
+        maxTan = Sin(maxAngle) / Cos(maxAngle)
+        maxTanSq = maxTan * maxTan
+        rangeSq = m.range * m.range
+        weight = m.distanceWeight / rangeSq
+        currentId = m.target2dId
+        bestScore = 0.0
+        for each candidate in m.candidates
+          p = candidate.position
+          cu = p.x - from.x
+          cv = p.y - from.y
+          if not onXy
+            cv = p.z - from.z
+          end if
+          along = cu * nu + cv * nv
+          distSq = cu * cu + cv * cv
+          if along > 0 and distSq <= rangeSq
+            across = cu * nv - cv * nu
+            acrossSq = across * across
+            if acrossSq <= maxTanSq * along * along
+              ' Squared tan and distance terms: same order as the 3D score, no Sqr per candidate
+              score = (acrossSq / (along * along)) * (1 + weight * distSq)
+              id = candidate.id
+              if invalid <> currentId and id = currentId
+                score *= m.stickiness * m.stickiness
+              end if
+              if invalid = best or score < bestScore
+                best = candidate
+                bestScore = score
+                bestU = cu
+                bestV = cv
+              end if
+            end if
+          end if
+        end for
+      end if
+      if invalid = best
+        m.target2dId = invalid
+        nu2 = nu
+        nv2 = nv
+      else
+        m.target2dId = best.id
+        bestLength = Sqr(bestU * bestU + bestV * bestV)
+        nu2 = bestU / bestLength
+        nv2 = bestV / bestLength
+      end if
+      if onXy
+        return BGE.Math.VectorOps.create(nu2, nv2, 0)
+      end if
+      return BGE.Math.VectorOps.create(nu2, 0, nv2)
+    end function
+
+    ' 1 out to falloffStart * range, then linearly down to 0 at range.
+    private function distanceFalloff() as float
+      start = m.range * m.falloffStart
+      if m.targetDistance <= start
+        return 1.0
+      end if
+      return (m.range - m.targetDistance) / (m.range - start)
+    end function
+
+    private sub dropTarget()
+      m.target = invalid
+      m.targetId = invalid
+      m.trackingId = invalid
+      m.blend = 0.0
+    end sub
+
+    ' The best candidate for a shot or snap, as a unit vector from eye to its aim point.
+    private function pickDirection(eye as BGE.Math.Vector, aimDirection as BGE.Math.Vector, maxAngle as float, vertical as boolean) as BGE.Math.Vector
+      length = Sqr(aimDirection.x * aimDirection.x + aimDirection.y * aimDirection.y + aimDirection.z * aimDirection.z)
+      if length < 0.000001 or m.candidates.count() = 0
+        return invalid
+      end if
+      fx = aimDirection.x / length
+      fy = aimDirection.y / length
+      fz = aimDirection.z / length
+      ' The flat (ground) heading, for vertical auto-aim
+      flatLength = Sqr(fx * fx + fz * fz)
+      hx = 0.0
+      hz = 0.0
+      if flatLength < 0.000001
+        vertical = false
+      else
+        hx = fx / flatLength
+        hz = fz / flatLength
+      end if
+      maxTan = Sin(maxAngle) / Cos(maxAngle)
+      maxTanSq = maxTan * maxTan
+      pitchTan = Sin(m.maxAutoAimPitch) / Cos(m.maxAutoAimPitch)
+      radiusSq = m.radius * m.radius
+      rangeSq = m.range * m.range
+      weight = m.distanceWeight / rangeSq
+      currentId = m.targetId
+      ex = eye.x
+      ey = eye.y - m.aimHeight
+      ez = eye.z
+
+      best = invalid
+      bestScore = 0.0
+      bestX = 0.0
+      bestY = 0.0
+      bestZ = 0.0
+      for each candidate in m.candidates
+        p = candidate.position
+        dx = p.x - ex
+        dy = p.y - ey
+        dz = p.z - ez
+        distSq = dx * dx + dy * dy + dz * dz
+        if distSq <= rangeSq
+          score = -1.0
+          along = dx * fx + dy * fy + dz * fz
+          if along > 0
+            perpSq = distSq - along * along
+            if perpSq <= maxTanSq * along * along or perpSq <= radiusSq
+              score = perpSq / (along * along)
+            end if
+          end if
+          if score < 0 and vertical
+            flatAlong = dx * hx + dz * hz
+            if flatAlong > 0 and Abs(dy) <= pitchTan * flatAlong
+              across = dx * hz - dz * hx
+              acrossSq = across * across
+              if acrossSq <= maxTanSq * flatAlong * flatAlong or acrossSq <= radiusSq
+                ' Ranked by how far off it is horizontally, so a target below beats one beside
+                score = acrossSq / (flatAlong * flatAlong)
+              end if
+            end if
+          end if
+          if score >= 0
+            score = (score + 0.000001) * (1 + weight * distSq)
+            id = candidate.id
+            if invalid <> currentId and id = currentId
+              score *= m.stickiness * m.stickiness
+            end if
+            if invalid = best or score < bestScore
+              best = candidate
+              bestScore = score
+              bestX = dx
+              bestY = dy
+              bestZ = dz
+            end if
+          end if
+        end if
+      end for
+      if invalid = best
+        return invalid
+      end if
+      aimPoint = BGE.Math.VectorOps.create(ex + bestX, ey + bestY + m.aimHeight, ez + bestZ)
+      if not m.canSee(eye, aimPoint, best)
+        return invalid
+      end if
+      bestLength = Sqr(bestX * bestX + bestY * bestY + bestZ * bestZ)
+      if bestLength < 0.000001
+        return invalid
+      end if
+      return BGE.Math.VectorOps.create(bestX / bestLength, bestY / bestLength, bestZ / bestLength)
+    end function
+
+    ' Line of sight from the eye to a candidate's aim point, by callback, raycast, or (with
+    ' neither) always clear.
+    private function canSee(eye as BGE.Math.Vector, aimPoint as BGE.Math.Vector, candidate as BGE.AimCandidate) as boolean
+      check = m.lineOfSight
+      if invalid <> check
+        return check(eye, aimPoint, candidate, m.lineOfSightContext)
+      end if
+      if invalid = m.game
+        return true
+      end if
+      dx = aimPoint.x - eye.x
+      dy = aimPoint.y - eye.y
+      dz = aimPoint.z - eye.z
+      distance = Sqr(dx * dx + dy * dy + dz * dz)
+      if distance < 0.000001
+        return true
+      end if
+      hit = m.game.raycast(eye, BGE.Math.VectorOps.create(dx, dy, dz), distance, m.collidableFlags)
+      if invalid = hit
+        return true
+      end if
+      id = candidate.id
+      if invalid <> id and invalid <> hit.entity and hit.entity.id = id
+        return true
+      end if
+      ' Something in front of the target that isn't it
+      return hit.distance >= distance - m.radius
+    end function
+
+  end class
+
+end namespace

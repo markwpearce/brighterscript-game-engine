@@ -3,6 +3,7 @@ import "../../math/math.bs"
 import "../../math/vector.bs"
 import "../controller/ControlMap.bs"
 import "../renderer/cameras/Camera3d.bs"
+import "AimAssist.bs"
 
 namespace BGE
 
@@ -22,8 +23,20 @@ namespace BGE
     optional pitchSpeed as float
     ' Radial stick dead zone, 0..1. Default 0.15.
     optional deadZone as float
+    ' Outer stick dead zone: a stick at or past this counts as full, as worn sticks never
+    ' reach 1. Default 1 (off); 0.95 suits most pads.
+    optional outerDeadZone as float
     ' Look response curve: output = stick^lookExponent (past the dead zone). Default 1.6.
     optional lookExponent as float
+    ' Extra turn rate in rad/s once the look stick has been held at the edge for a while, for
+    ' quick turns without speeding up fine aim. Default 0 (off).
+    optional edgeTurnSpeed as float
+    ' How far the look stick must turn (0..1, after shaping) to count as at the edge. Default 0.95.
+    optional edgeThreshold as float
+    ' Seconds at the edge before edgeTurnSpeed starts ramping in. Default 0.25.
+    optional edgeTurnDelay as float
+    ' Seconds edgeTurnSpeed takes to ramp in fully. Default 0.35.
+    optional edgeTurnRampTime as float
     ' Lowest pitch in radians. Default -0.61 (35 degrees down).
     optional minPitch as float
     ' Highest pitch in radians. Default 0.26 (15 degrees up).
@@ -62,7 +75,12 @@ namespace BGE
     turnSpeed = 2.6
     pitchSpeed = 1.6
     deadZone = 0.15
+    outerDeadZone = 1.0
     lookExponent = 1.6
+    edgeTurnSpeed = 0.0
+    edgeThreshold = 0.95
+    edgeTurnDelay = 0.25
+    edgeTurnRampTime = 0.35
     minPitch = -0.61
     maxPitch = 0.26
     invertLook = false
@@ -70,6 +88,9 @@ namespace BGE
     private controls as BGE.Controller.ControlMap
     private wantedMove as BGE.Math.Vector
     private dualStick = false
+    private aimAssist as BGE.AimAssist = invalid
+    ' Seconds the look stick has been at the edge, signed by the way it's turning
+    private edgeTime = 0.0
 
     ' @param {BGE.Controller.ControlMap} controls
     ' @param {BGE.FirstPersonControlsOptions} [options={}]
@@ -112,11 +133,23 @@ namespace BGE
         strafe = moveStick.x
         drive = moveStick.y
         lookStick = m.shape(lookRaw, m.lookExponent)
-        m.yaw -= lookStick.x * m.turnSpeed * dt
+        turnRate = m.turnSpeed
+        if m.edgeTurnSpeed > 0
+          turnRate += m.edgeTurnBoost(lookStick.x, dt)
+        end if
+        yawDelta = -lookStick.x * turnRate * dt
         pitchDelta = lookStick.y * m.pitchSpeed * dt
         if m.invertLook
           pitchDelta = -pitchDelta
         end if
+        if invalid <> m.aimAssist
+          m.aimAssist.hasPitchControl = true
+          hasInput = drive <> 0 or strafe <> 0 or lookStick.x <> 0 or lookStick.y <> 0
+          assisted = m.aimAssist.assistLook(m.yaw, m.pitch, yawDelta, pitchDelta, hasInput, dt)
+          yawDelta = assisted.x
+          pitchDelta = assisted.y
+        end if
+        m.yaw += yawDelta
         m.pitch = BGE.Math.Clamp(m.pitch + pitchDelta, m.minPitch, m.maxPitch)
       else
         ' One d-pad or analog source: left/right turn, up/down walk. Dead zone per axis, as
@@ -124,6 +157,13 @@ namespace BGE
         single = m.controls.getAxis(m.moveAxis)
         drive = m.shapeAxis(single.y)
         m.yaw -= m.shapeAxis(single.x) * m.turnSpeed * dt
+        m.edgeTime = 0.0
+        if invalid <> m.aimAssist
+          ' Remote turning is digital, so no friction or magnetism: just keep the target
+          ' current for shotDirection()'s vertical auto-aim
+          m.aimAssist.hasPitchControl = false
+          m.aimAssist.selectTarget(m.yaw, m.pitch, dt)
+        end if
       end if
       ' Unwrapped, a long turn loses float precision
       m.yaw = BGE.Math.wrapAngle(m.yaw)
@@ -140,6 +180,38 @@ namespace BGE
     function getWantedMove() as BGE.Math.Vector
       return m.wantedMove
     end function
+
+    ' Attaches an aim assist: update() then applies its friction and magnetism to the look
+    ' stick. Pass invalid to detach.
+    '
+    ' @param {BGE.AimAssist} assist
+    sub setAimAssist(assist as BGE.AimAssist)
+      m.aimAssist = assist
+    end sub
+
+    ' @return {BGE.AimAssist} the attached aim assist, or invalid
+    function getAimAssist() as BGE.AimAssist
+      return m.aimAssist
+    end function
+
+    ' @return {BGE.Math.Vector} the unit vector the view faces, from yaw and pitch
+    function getAimDirection() as BGE.Math.Vector
+      cosPitch = cos(m.pitch)
+      return BGE.Math.VectorOps.create(-sin(m.yaw) * cosPitch, sin(m.pitch), -cos(m.yaw) * cosPitch)
+    end function
+
+    ' Turns the view to face a direction, e.g. from BGE.AimAssist.snapDirection(). Pitch is
+    ' clamped to minPitch..maxPitch.
+    '
+    ' @param {BGE.Math.Vector} direction - needn't be unit length
+    sub aimAt(direction as BGE.Math.Vector)
+      flat = sqr(direction.x * direction.x + direction.z * direction.z)
+      if flat < 0.000001 and abs(direction.y) < 0.000001
+        return
+      end if
+      m.yaw = BGE.Math.Atan2(-direction.x, -direction.z)
+      m.pitch = BGE.Math.Clamp(BGE.Math.Atan2(direction.y, flat), m.minPitch, m.maxPitch)
+    end sub
 
     ' @return {boolean} true when a controller stick (not just a remote) is driving the controls this frame
     function isDualStick() as boolean
@@ -162,7 +234,7 @@ namespace BGE
       if mag <= m.deadZone
         return BGE.Math.VectorOps.create()
       end if
-      scaled = (mag - m.deadZone) / (1.0 - m.deadZone)
+      scaled = (mag - m.deadZone) / (m.outerDeadZone - m.deadZone)
       if scaled > 1.0
         scaled = 1.0
       end if
@@ -173,13 +245,40 @@ namespace BGE
       return BGE.Math.VectorOps.create(stick.x * factor, stick.y * factor)
     end function
 
+    ' Extra turn rate from holding the look stick at the edge (see edgeTurnSpeed). Turning
+    ' the other way restarts the delay.
+    private function edgeTurnBoost(turn as float, dt as float) as float
+      if turn >= m.edgeThreshold
+        if m.edgeTime < 0
+          m.edgeTime = 0.0
+        end if
+        m.edgeTime += dt
+      else if turn <= -m.edgeThreshold
+        if m.edgeTime > 0
+          m.edgeTime = 0.0
+        end if
+        m.edgeTime -= dt
+      else
+        m.edgeTime = 0.0
+        return 0.0
+      end if
+      held = abs(m.edgeTime) - m.edgeTurnDelay
+      if held <= 0
+        return 0.0
+      end if
+      if held >= m.edgeTurnRampTime
+        return m.edgeTurnSpeed
+      end if
+      return m.edgeTurnSpeed * held / m.edgeTurnRampTime
+    end function
+
     ' One axis through the dead zone, rescaled to start at 0 at its edge.
     private function shapeAxis(value as float) as float
       size = abs(value)
       if size <= m.deadZone
         return 0.0
       end if
-      scaled = (size - m.deadZone) / (1.0 - m.deadZone)
+      scaled = (size - m.deadZone) / (m.outerDeadZone - m.deadZone)
       if scaled > 1.0
         scaled = 1.0
       end if

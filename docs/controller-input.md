@@ -114,6 +114,16 @@ if game.controls.isActionPressed("fire") then ...
 Pass options as the second argument (`walkSpeed`, `strafeSpeed`, `turnSpeed`, `pitchSpeed`,
 `deadZone`, `lookExponent`, `minPitch`, `maxPitch`, `invertLook`, or other axis names with
 `moveAxis`/`lookAxis`). `yaw` and `pitch` are readable and writable; yaw 0 faces -z.
+`getAimDirection()` is the unit vector the view faces, and `aimAt(direction)` turns to face one.
+
+A few stick-shaping options help thumbstick aim. All are off by default:
+
+- `outerDeadZone`: a stick at or past this counts as full. Worn sticks never quite reach 1.0,
+  so 0.95 suits most pads.
+- `edgeTurnSpeed`: extra turn rate (rad/s) once the look stick has been held at the edge
+  (`edgeThreshold`, default 0.95) for `edgeTurnDelay` seconds (0.25), ramped in over
+  `edgeTurnRampTime` (0.35). Fine aim stays slow, and you can still turn round quickly.
+- Pitch already has its own rate, `pitchSpeed`, which is slower than `turnSpeed` by default.
 
 | Action | Remote | Controller |
 | --- | --- | --- |
@@ -129,6 +139,94 @@ With only a remote there is no second stick, so it plays like classic DOOM: up/d
 forward/back, left/right turn, and there is no strafe or pitch. `update()` picks between the
 two each frame from whether a controller stick has any data, and `isDualStick()` tells you
 which is active (e.g. to choose a hint line).
+
+## Aim assist
+
+Aiming with a thumbstick is harder than with a mouse: the stick sets turn *speed*, so small
+corrections overshoot. `BGE.AimAssist` adds the small, stackable assists console shooters use.
+Nothing runs unless you create one.
+
+```brighterscript
+assist = new BGE.AimAssist({strength: 1.0, range: 1200, aimHeight: 40, game: game})
+fps.setAimAssist(assist)   ' fps.update() now applies friction and magnetism
+
+' each frame, after filtering the targets (alive, hostile)
+assist.setCandidates(living, eye)
+fps.update(dt)
+
+if game.controls.isActionPressed("fire")
+  dir = assist.shotDirection(eye, fps.getAimDirection())   ' shot bending + vertical auto-aim
+  hit = game.raycast(eye, dir)
+end if
+if game.controls.isActionPressed("alt")
+  snap = assist.snapDirection(eye, fps.getAimDirection())  ' optional aim-down-sights snap
+  if invalid <> snap
+    fps.aimAt(snap)
+  end if
+end if
+```
+
+Candidates are entities, or anything with a `position`; give them an `id` (entities have one)
+so the assist can stick to the target it has. The point aimed at is `aimHeight` above
+`position`.
+
+What it does:
+
+- **Target selection.** The candidate nearest the crosshair wins, within `range` and
+  `coneAngle` (radians), scored by angle with distance counting against it a little
+  (`distanceWeight`). The current target's score is multiplied by `stickiness` (0.7), so
+  another has to be clearly closer before it switches. `getTarget()` returns it (e.g. for a
+  HUD marker).
+- **Line of sight.** With `game` set, the chosen target gets one `game.raycast()` (only
+  colliders matching `collidableFlags` block), repeated every `lineOfSightInterval` seconds
+  (0.1). Or pass a `lineOfSight` callback, `function(eye, aimPoint, candidate, context) as
+  boolean`, with `lineOfSightContext`. A blocked target is skipped for that interval, so the
+  next best gets its check on the next frame. With neither, everything counts as visible.
+- **Friction.** Look speed drops by up to `friction` (0.5) while the crosshair is inside the
+  target's bubble: `radius` world units round its aim point, so the bubble looks smaller the
+  further away it is. Strongest at the center, gone at the edge. It never moves the view on
+  its own.
+- **Magnetism.** While the player moves or looks, the crosshair follows `magnetism` (0.3) of
+  the target's motion across the view (from its movement and the player's), inside
+  `magnetismRadius`. With no input it does nothing, so it never aims for the player.
+- **Pulling away.** When the look stick pushes away from the target, magnetism stops on that
+  axis and friction halves, so the player can always pull off.
+- **Shot bending.** `shotDirection()` bends a shot onto the target's center if it's within
+  `bendAngle` (0.06 rad) or the shot passes through its bubble. The camera doesn't move.
+  It returns the direction you passed in when nothing qualifies.
+- **Vertical auto-aim.** Like classic DOOM: a target roughly in line horizontally gets the
+  shot's pitch, up to `maxAutoAimPitch` (0.6 rad) up or down. With the default
+  `verticalAutoAim: BGE.VerticalAutoAim.remote` this only happens while the player has no
+  pitch control, which is how `FirstPersonControls` plays with just a remote; `always` and
+  `off` are the other choices. A target below beats a nearer one off to the side.
+- **Aim snap.** `snapDirection()` is the direction to the target within `snapAngle` (0.12 rad),
+  or invalid. It's strong and some players dislike it, so it only happens if your game calls it.
+- **Fading.** Friction and magnetism fade in over `fadeTime` seconds (0.1) on a new target,
+  and fade linearly from `falloffStart` (0.5) of `range` out to `range`.
+
+`strength` (0 to 1) scales friction, magnetism and the bend, snap and 2D angles; 0 turns every
+assist off. It makes a good accessibility or difficulty setting.
+
+With only a remote, turning is digital, so friction and magnetism stay off; `update()` still
+keeps the target current, and vertical auto-aim and shot bending do the work.
+
+Cost: with an assist attached, `update()` loops over the candidates once (squared distances,
+two `Sqr` calls for each one in the cone, no trig per candidate) plus a few trig calls for the
+chosen target. `shotDirection()` and `snapDirection()` loop again, but only when called. Keep
+the list to what's alive and nearby.
+
+### Twin-stick aim
+
+`aim2d(direction, from)` bends a 2D aim direction (e.g. the right stick) onto the best
+candidate within `aim2dAngle` (0.15 rad) and returns a unit vector. It works on `plane` (xy by
+default; `BGE.SeparationPlane.xz` for top-down 3D, where you pass the direction as (x, 0, z)),
+uses the list from `setCandidates()`, and sticks to the last target it bent to.
+
+```brighterscript
+assist = new BGE.AimAssist({range: 600})
+assist.setCandidates(enemies, m.position)
+aim = assist.aim2d(game.controls.getAxis("look"), m.position)
+```
 
 ## Multiple controllers
 
