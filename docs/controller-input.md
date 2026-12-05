@@ -210,6 +210,15 @@ What it does:
   or invalid. It's strong and some players dislike it, so it only happens if your game calls it.
 - **Fading.** Friction and magnetism fade in over `fadeTime` seconds (0.1) on a new target,
   and fade linearly from `falloffStart` (0.5) of `range` out to `range`.
+- **Projectile homing.** For shots that fly rather than hit at once, call
+  `homingVelocity(position, velocity, dt)` each frame. It turns the velocity toward the
+  nearest target within `homingAngle` (0.25 rad) of its heading, by at most `homingTurnRate`
+  (0.6 rad/s), and keeps its speed. There's no line-of-sight check: a shot can curve toward a
+  target behind a wall, but it still hits the wall.
+
+  ```brighterscript
+  m.velocity = assist.homingVelocity(m.position, m.velocity, dt)
+  ```
 
 `strength` (0 to 1) scales friction, magnetism and the bend, snap and 2D angles; 0 turns every
 assist off. It makes a good accessibility or difficulty setting.
@@ -221,6 +230,16 @@ Cost: with an assist attached, `update()` loops over the candidates once (square
 two `Sqr` calls for each one in the cone, no trig per candidate) plus a few trig calls for the
 chosen target. `shotDirection()` and `snapDirection()` loop again, but only when called. Keep
 the list to what's alive and nearby.
+
+To see the assist while tuning it, call `debugDraw(renderer)` from an entity's `onDrawEnd()`
+with the game renderer. It draws a ring round each candidate's aim point for the friction
+`radius`, and on the current target a second ring for `magnetismRadius`, in red.
+
+```brighterscript
+override sub onDrawEnd(gameRenderer as BGE.Renderer, uiRenderer as BGE.Renderer)
+  m.assist.debugDraw(gameRenderer)
+end sub
+```
 
 ### Twin-stick aim
 
@@ -440,6 +459,19 @@ Every controller button press also flows through the normal `onInput`
 callback as a `BGE.GameInput`, with `playerIndex` set and `button` equal to
 the raw name the browser sent. Most games won't need this - `ControlMap`
 above is the intended way to consume controller input.
+
+## Measuring input lag
+
+Open the controller page with `?lag=1` (e.g. `http://<roku ip>:8888/?lag=1`). The page then
+stamps every message it sends, and the game echoes the stamp back once the frame that read it
+is on screen. The page shows the median round trip and how much of it the engine spent between
+reading the message and swapping the buffers. Lag from a stick moving to the frame showing it
+is roughly the engine time plus half the rest, plus the TV's own display lag. Nothing is
+measured unless the page asks: a game doesn't need to do anything to support it.
+
+On an Ultra, in `examples/firstPerson` with drones in view, the round trip was about 55 ms,
+with about 40 ms (one frame) in the engine. A gamepad on the page sends as soon as its state
+changes, at most once per animation frame.
 
 ## Limitations
 

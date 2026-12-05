@@ -139,6 +139,32 @@
     var connectedCount = 1;
     var labels = {};
     var ws = null;
+    // ?lag=1: stamp each send; the game echoes it once that frame is on screen (Game.answerControllerProbes())
+    var lagProbe = /[?&]lag=1\b/.test(location.search);
+    var lagSamples = [];
+    var lagEl = null;
+    if (lagProbe) {
+      lagEl = document.createElement("div");
+      lagEl.id = "lag";
+      lagEl.style.cssText = "position:absolute;top:58px;left:0;right:0;z-index:10;text-align:center;font-size:12px;opacity:.8";
+      document.body.appendChild(lagEl);
+    }
+
+    function median(values, key) {
+      var sorted = values.map(function (v) { return v[key]; }).sort(function (a, b) { return a - b; });
+      return sorted[Math.floor(sorted.length / 2)];
+    }
+
+    // window.bgeLag holds the latest medians, for scripts driving the page
+    function onLagEcho(info) {
+      var rtt = performance.now() - info.probe;
+      lagSamples.push({ rtt: rtt, frame: info.frameMs || 0 });
+      if (lagSamples.length > 40) lagSamples.shift();
+      var rttMedian = median(lagSamples, "rtt");
+      var frameMedian = median(lagSamples, "frame");
+      window.bgeLag = { samples: lagSamples.length, roundTripMs: rttMedian, engineMs: frameMedian };
+      lagEl.textContent = "round trip " + Math.round(rttMedian) + " ms (engine " + Math.round(frameMedian) + " ms, " + lagSamples.length + " samples)";
+    }
 
     function updateStatusText() {
       var open = ws && ws.readyState === WebSocket.OPEN;
@@ -167,6 +193,10 @@
           console.error("Controller: could not parse server message", evt.data, err);
           return;
         }
+        if (lagProbe && typeof info.probe === "number") {
+          onLagEcho(info);
+          return;
+        }
         if (typeof info.playerIndex === "number") playerIndex = info.playerIndex;
         if (info.labels) labels = info.labels;
         if (typeof info.connectedCount === "number") connectedCount = info.connectedCount;
@@ -177,7 +207,9 @@
 
     function send() {
       if (ws && ws.readyState === WebSocket.OPEN) {
-        const gamepadJSON = JSON.stringify({ buttons: buttons, sticks: sticks });
+        var message = { buttons: buttons, sticks: sticks };
+        if (lagProbe) message.probe = performance.now();
+        const gamepadJSON = JSON.stringify(message);
         ws.send(gamepadJSON);
       }
     }
@@ -369,9 +401,9 @@
       gamepadBannerEl.classList.add("show");
       updateStatusText();
       // requestAnimationFrame, not setInterval - the Gamepad API only
-      // guarantees fresh values when polled that way. lastSendMs throttles
-      // the actual send() to ~50ms without gating the read itself.
-      var lastSendMs = 0
+      // guarantees fresh values when polled that way.
+      var lastSendMs = 0;
+      var lastSentState = "";
       function pollGamepad(nowMs) {
         if (!gamepadActive) return;
         var pads = navigator.getGamepads();
@@ -398,8 +430,12 @@
               sticks["1"] = { x: dpadX * dpadScale, y: dpadY * dpadScale };
             }
           }
-          if (nowMs - lastSendMs >= 50) {
+          // Only on a change (the 1 s heartbeat covers a held state), at most once a frame:
+          // the old fixed 50 ms throttle added ~25 ms of lag on average
+          var state = JSON.stringify({ buttons: buttons, sticks: sticks });
+          if (state !== lastSentState && nowMs - lastSendMs >= 15) {
             send();
+            lastSentState = state;
             lastSendMs = nowMs;
           }
         }

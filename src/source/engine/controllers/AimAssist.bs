@@ -4,6 +4,7 @@ import "../../math/vector.bs"
 import "../colliders/CircleSeparation.bs"
 import "../colliders/RaycastResult.bs"
 import "../Game.bs"
+import "../renderer/Renderer.bs"
 
 namespace BGE
 
@@ -81,6 +82,11 @@ namespace BGE
     optional lineOfSightContext as dynamic
     ' Seconds before a target's line of sight is checked again. 0 checks every frame. Default 0.1.
     optional lineOfSightInterval as float
+    ' homingVelocity(): largest angle (radians) off a projectile's heading a target can be to
+    ' draw it. Default 0.25.
+    optional homingAngle as float
+    ' homingVelocity(): fastest a projectile turns toward its target, radians/s. Default 0.6.
+    optional homingTurnRate as float
   end interface
 
   ' Optional aim assist for shooters: target selection with stickiness, friction (look slows
@@ -132,6 +138,8 @@ namespace BGE
     lineOfSight as function = invalid
     lineOfSightContext as dynamic = invalid
     lineOfSightInterval = 0.1
+    homingAngle = 0.25
+    homingTurnRate = 0.6
 
     ' Whether the player can pitch the view. BGE.FirstPersonControls sets it true while a
     ' controller's sticks drive the view and false on remote input; idle frames keep the last
@@ -498,6 +506,122 @@ namespace BGE
       end if
       return BGE.Math.VectorOps.create(nu2, 0, nv2)
     end function
+
+    ' A slight homing nudge for a projectile: turns its velocity toward the nearest target
+    ' ahead (within homingAngle of its heading, and range), by at most homingTurnRate * dt
+    ' radians, keeping its speed. Uses setCandidates()'s list and no line of sight check, so
+    ' a shot can curve toward a target behind a wall (it still hits the wall).
+    '
+    ' @param {BGE.Math.Vector} position - the projectile's
+    ' @param {BGE.Math.Vector} velocity - the projectile's
+    ' @param {float} dt - seconds since the last frame
+    ' @return {BGE.Math.Vector} the new velocity (a new vector), or `velocity` itself with no target
+    function homingVelocity(position as BGE.Math.Vector, velocity as BGE.Math.Vector, dt as float) as BGE.Math.Vector
+      speed = Sqr(velocity.x * velocity.x + velocity.y * velocity.y + velocity.z * velocity.z)
+      if m.strength <= 0 or speed < 0.000001 or m.candidates.count() = 0
+        return velocity
+      end if
+      ux = velocity.x / speed
+      uy = velocity.y / speed
+      uz = velocity.z / speed
+      maxTan = Sin(m.homingAngle) / Cos(m.homingAngle)
+      maxTanSq = maxTan * maxTan
+      rangeSq = m.range * m.range
+      best = invalid
+      bestScore = 0.0
+      bestX = 0.0
+      bestY = 0.0
+      bestZ = 0.0
+      for each candidate in m.candidates
+        p = candidate.position
+        dx = p.x - position.x
+        dy = p.y + m.aimHeight - position.y
+        dz = p.z - position.z
+        along = dx * ux + dy * uy + dz * uz
+        distSq = dx * dx + dy * dy + dz * dz
+        if along > 0 and distSq <= rangeSq and invalid <> candidate.id
+          perpSq = distSq - along * along
+          if perpSq <= maxTanSq * along * along
+            score = perpSq / (along * along)
+            if invalid = best or score < bestScore
+              best = candidate
+              bestScore = score
+              bestX = dx
+              bestY = dy
+              bestZ = dz
+            end if
+          end if
+        end if
+      end for
+      if invalid = best
+        return velocity
+      end if
+      length = Sqr(bestX * bestX + bestY * bestY + bestZ * bestZ)
+      tx = bestX / length
+      ty = bestY / length
+      tz = bestZ / length
+      cosAngle = ux * tx + uy * ty + uz * tz
+      ' the part of the target direction square to the heading: the way to turn
+      wx = tx - ux * cosAngle
+      wy = ty - uy * cosAngle
+      wz = tz - uz * cosAngle
+      wLength = Sqr(wx * wx + wy * wy + wz * wz)
+      angle = BGE.Math.Atan2(wLength, cosAngle)
+      turn = m.homingTurnRate * m.strength * dt
+      if turn >= angle or wLength < 0.000001
+        return BGE.Math.VectorOps.create(tx * speed, ty * speed, tz * speed)
+      end if
+      c = Cos(turn) * speed
+      s = Sin(turn) * speed / wLength
+      return BGE.Math.VectorOps.create(ux * c + wx * s, uy * c + wy * s, uz * c + wz * s)
+    end function
+
+    ' Debug overlay: rings round each candidate's aim point, as seen from the eye: the
+    ' friction bubble (radius), and for the current target the magnetism radius too, in
+    ' targetColor. Call it from onDrawEnd() with the 3D view's renderer, e.g.
+    ' game.canvas.renderer. Off-screen candidates are skipped.
+    '
+    ' @param {BGE.Renderer} renderer
+    ' @param {integer} [color=&hFFFFFF80] - rgba for candidates
+    ' @param {integer} [targetColor=&hFF4040FF] - rgba for the current target
+    sub debugDraw(renderer as BGE.Renderer, color = &hFFFFFF80 as integer, targetColor = &hFF4040FF as integer)
+      targetId = m.targetId
+      for each candidate in m.candidates
+        id = candidate.id
+        if invalid <> id
+          p = candidate.position
+          center = BGE.Math.VectorOps.create(p.x, p.y + m.aimHeight, p.z)
+          if invalid <> targetId and id = targetId
+            m.drawDebugRing(renderer, center, m.radius, targetColor)
+            m.drawDebugRing(renderer, center, m.magnetismRadius, targetColor)
+          else
+            m.drawDebugRing(renderer, center, m.radius, color)
+          end if
+        end if
+      end for
+    end sub
+
+    ' A screen-facing ring round a world point: its pixel radius is how far a point `radius`
+    ' to the side (across the line from the eye) lands from the center.
+    private sub drawDebugRing(renderer as BGE.Renderer, center as BGE.Math.Vector, radius as float, rgba as integer)
+      dx = center.x - m.eye.x
+      dz = center.z - m.eye.z
+      flat = Sqr(dx * dx + dz * dz)
+      if flat < 0.000001
+        return
+      end if
+      middle = renderer.worldPointToCanvasPoint(center)
+      if invalid = middle
+        return
+      end if
+      edge = renderer.worldPointToCanvasPoint(BGE.Math.VectorOps.create(center.x - dz / flat * radius, center.y, center.z + dx / flat * radius))
+      if invalid = edge
+        return
+      end if
+      ex = edge.x - middle.x
+      ey = edge.y - middle.y
+      renderer.drawCircleOutline(20, middle.x, middle.y, Sqr(ex * ex + ey * ey), rgba)
+    end sub
 
     ' 1 out to falloffStart * range, then linearly down to 0 at range.
     private function distanceFalloff() as float
