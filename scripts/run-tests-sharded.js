@@ -30,7 +30,9 @@ const SHARDS = [
     { name: 'drawables', specs: ['source/engine/renderer/sceneObjects/**/*.spec.bs', 'source/engine/drawables/**/*.spec.bs'] },
     { name: 'renderer-parts', specs: ['source/engine/renderer/*/**/*.spec.bs', '!source/engine/renderer/sceneObjects/**/*.spec.bs'] },
     { name: 'other', specs: ['source/**/*.spec.bs', '!source/engine/**/*.spec.bs'] },
-    { name: 'engine', specs: ['source/engine/**/*.spec.bs', '!source/engine/renderer/**/*.spec.bs', '!source/engine/drawables/**/*.spec.bs', '!source/engine/ui/**/*.spec.bs', '!source/engine/loading/**/*.spec.bs', '!source/engine/quality/**/*.spec.bs', 'source/engine/ui/UiContainer.spec.bs'] },
+    { name: 'engine', specs: ['source/engine/**/*.spec.bs', '!source/engine/renderer/**/*.spec.bs', '!source/engine/drawables/**/*.spec.bs', '!source/engine/ui/**/*.spec.bs', '!source/engine/loading/**/*.spec.bs', '!source/engine/quality/**/*.spec.bs', '!source/engine/controller/**/*.spec.bs', '!source/engine/controllers/**/*.spec.bs', 'source/engine/ui/UiContainer.spec.bs'] },
+    // Input and control schemes, split off when the engine shard passed ~1000 tests
+    { name: 'engine-input', specs: ['source/engine/controller/**/*.spec.bs', 'source/engine/controllers/**/*.spec.bs'] },
     { name: 'engine-ui', specs: ['source/engine/ui/**/*.spec.bs', 'source/engine/loading/**/*.spec.bs', 'source/engine/quality/**/*.spec.bs', '!source/engine/ui/UiContainer.spec.bs'] },
     // SceneGraph tests (@SGNode suites, next to their components) run on Rooibos's own runner:
     // the roScreen runner patch (scripts/rooibos-roscreen-runner-plugin.js) is off for them
