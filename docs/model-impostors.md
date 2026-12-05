@@ -13,9 +13,10 @@ every vertex and drawing every face again. This is experimental: the fields and 
 settings below may change between releases.
 
 It pays off for big models that stay put while the camera moves around them - a building or a
-prop seen while the player walks or orbits. A model that moves or turns itself redraws every
-frame anyway, so an impostor gives it nothing; the `flightSim` example turns it off for its
-biplane and keeps it on for the course rings, which never move. A model close to the camera,
+prop seen while the player walks or orbits. A model that turns itself redraws every frame
+anyway, so an impostor gives it nothing (one that only moves can keep its capture, see
+below); the `flightSim` example turns it off for its biplane and keeps it on for the course
+rings, which never move. A model close to the camera,
 or one whose view changes a lot, often fails the fit and redraws, so check the frame cost
 with the model on and off before you rely on it. The `terrain` example's chapel is the
 case where the simple version didn't hit often enough to be worth it.
@@ -47,7 +48,7 @@ capture), and when a side that faced away at capture turns into view
 ## Turn it off
 
 `useImpostor` is on for every `DrawableModel`, so a model that stays put needs nothing. Turn it
-off for a model that moves or turns itself, in the constructor's options or on the drawable:
+off for a model that turns itself, in the constructor's options or on the drawable:
 
 ```brighterscript
 class Cart extends BGE.GameEntity
