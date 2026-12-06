@@ -4,9 +4,11 @@
 ' 14-triangle unlit models in front of it. Each case moves them every frame and logs a
 ' `MOVERS` console line with the average µs for the entities' updateTransformationMatrix()
 ' calls (xform), render() and the whole frame. OK steps to the next case. Launch params:
-' case=0-4, sweep=1 runs every case once, profile=1 adds a `MOVERS stages` line with the
-' renderer's stage times (ms a frame, averaged), runid= is printed first (`MOVERS start <runid>`),
-' since the debug console replays old output on connect.
+' case=0-5, sweep=1 runs every case once, profile=1 adds a `MOVERS stages` line with the renderer's
+' stage times (ms a frame, averaged) and how often the drones reused their impostor capture,
+' hold=<frame> holds that frame on screen for 6 s (time stepped by a fixed 1/30 s, so two builds
+' can be compared by screenshot), runid= is printed first (`MOVERS start <runid>`), since the
+' debug console replays old output on connect.
 class MovingEntitiesBenchmark extends RendererTest
 
   private warmupFrames as integer = 30
@@ -19,6 +21,9 @@ class MovingEntitiesBenchmark extends RendererTest
   private frameClock = CreateObject("roTimespan")
   private sweeping as boolean = false
   private profiling as boolean = false
+  ' hold=<frame>: steps time by a fixed 1/30 s, and holds that frame on screen for 6 s
+  private holdFrame as integer = -1
+  private framesShown as integer = 0
   private stageTotals as roAssociativeArray = {}
 
   private ownerGameStub as BenchmarkGameStub
@@ -27,11 +32,15 @@ class MovingEntitiesBenchmark extends RendererTest
   private rendererRef as BGE.Renderer
   private movers = [] as BGE.GameEntity[]
   private drones = [] as BGE.GameEntity[]
+  private droneObjects = [] as BGE.SceneObjectModel[]
+  ' with profile=1, how many drone frames reused the capture or why not (impostor miss reason)
+  private impostorTallies as roAssociativeArray = {}
   private time as float = 0
   private caseIndex as integer = 0
-  ' [movers, drones, drone motion (0 translate + yaw, 1 translate only, 2 still)]
-  private cases = [[200, 0, 0], [0, 4, 0], [0, 4, 1], [0, 4, 2], [200, 4, 0]]
-  private motionNames = ["translate+yaw", "translate", "still"]
+  ' [movers, drones, drone motion (0 translate + yaw, 1 translate only, 2 still,
+  ' 3 translate + turn to face the camera, as firstPerson's drones do)]
+  private cases = [[200, 0, 0], [0, 4, 0], [0, 4, 1], [0, 4, 2], [200, 4, 0], [0, 4, 3]]
+  private motionNames = ["translate+yaw", "translate", "still", "translate+face camera"]
 
   sub new()
     super("Moving Entities Benchmark (OK: next case)")
@@ -51,6 +60,9 @@ class MovingEntitiesBenchmark extends RendererTest
     end if
     m.sweeping = m.launchParams.sweep = "1"
     m.profiling = m.launchParams.profile = "1"
+    if invalid <> m.launchParams.hold
+      m.holdFrame = m.launchParams.hold.toInt()
+    end if
     renderer.profileStages = m.profiling
     print "MOVERS start "; m.launchParams.runid
     m.buildScene()
@@ -70,7 +82,7 @@ class MovingEntitiesBenchmark extends RendererTest
       entity = new BGE.GameEntity((m.ownerGameStub as dynamic), {name: "drone"})
       drone = new BGE.DrawableModel(entity, model, {drawMode: BGE.SceneObjectDrawMode.oriented})
       drone.isShaded = false
-      drone.addToRenderer(m.rendererRef)
+      m.droneObjects.push(drone.addToRenderer(m.rendererRef) as BGE.SceneObjectModel)
       m.drones.push(entity)
     end for
     m.moveEntities(0)
@@ -83,6 +95,7 @@ class MovingEntitiesBenchmark extends RendererTest
     end for
     m.movers = []
     m.drones = []
+    m.droneObjects = []
   end sub
 
   ' A heptagonal bipyramid: 14 triangles, each side a different colour.
@@ -135,6 +148,9 @@ class MovingEntitiesBenchmark extends RendererTest
       entity.position.z = 40 * sin(a)
       if motion = 0
         entity.rotation.y = a * 2
+      else if motion = 3
+        ' built facing +z: rotation.y r faces (-sin r, 0, cos r)
+        entity.rotation.y = BGE.Math.Atan2(entity.position.x - m.camera.position.x, m.camera.position.z - entity.position.z)
       end if
     end for
   end sub
@@ -145,10 +161,21 @@ class MovingEntitiesBenchmark extends RendererTest
     m.renderUs = 0
     m.frameUs = 0
     m.stageTotals = {}
+    m.impostorTallies = {}
     m.frameClock.Mark()
   end sub
 
   override sub update(dt as float)
+    if m.holdFrame >= 0
+      ' the same poses every run, so two builds' held frames can be compared
+      dt = 1 / 30
+      if m.framesShown = m.holdFrame + 1
+        ' the last frame is still on screen until this one swaps
+        print "MOVERS hold "; m.launchParams.runid
+        sleep(6000)
+      end if
+      m.framesShown++
+    end if
     m.moveEntities(dt)
   end sub
 
@@ -173,6 +200,17 @@ class MovingEntitiesBenchmark extends RendererTest
       m.renderUs += render
       m.frameUs += frame
       if m.profiling
+        for each sceneObj in m.droneObjects
+          key = sceneObj.getImpostorKindThisFrame()
+          if key = ""
+            key = "miss:" + sceneObj.getImpostorMissThisFrame().reason
+          end if
+          tally = m.impostorTallies[key]
+          if invalid = tally
+            tally = 0
+          end if
+          m.impostorTallies[key] = tally + 1
+        end for
         stages = renderer.getStageMsLastFrame()
         for each name in stages
           total = m.stageTotals[name]
@@ -195,6 +233,11 @@ class MovingEntitiesBenchmark extends RendererTest
     item = m.cases[m.caseIndex]
     print `MOVERS case ${m.caseIndex} | ${item[0]} movers | ${item[1]} drones ${m.motionNames[item[2]]} | xform ${Int(m.xformUs / n)} us | render ${Int(m.renderUs / n)} us | frame ${Int(m.frameUs / n)} us`
     if m.profiling
+      tallies = "MOVERS impostor"
+      for each key in m.impostorTallies
+        tallies += ` | ${key} ${m.impostorTallies[key]}`
+      end for
+      print tallies
       line = "MOVERS stages"
       for each name in m.stageTotals
         line += ` | ${name} ${Int(m.stageTotals[name] * 100 / n) / 100}`

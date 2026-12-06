@@ -576,3 +576,40 @@ Now:
 - The strip error allowance is capped in pixels per quality level
   (`modelImpostorStripMaxErrorPixels`: 6, 5, 4, 3, 2) - before, up to 20% of the model's size
   on screen at Basic.
+
+## Following a model that turns (#915)
+
+#923 let a capture follow a model that only moves. A model that turns still redrew every frame,
+since the box fit used the world AABB, which isn't rigid with a turning model. Now the checks
+run in the model's own frame: the camera is taken into the capture's frame through the model's
+transform (a point now goes `(p - tNow) * inverse(LNow) * LCapture + tCapture`, row vectors;
+`ImpostorFit.relativeLinear()`), so the view-direction limit, the hidden-side check and (turned
+the same way) the light snapshot are the ones a camera moving round a still model gets. The
+capture's box corners are carried round with the model (`(p - tCapture) * inverse(LCapture) *
+LNow + tNow`), so the rotate-scale fit follows the same points of it. A scale change goes the
+same way. Strips stay off while the model moves or turns.
+
+A model turning to face the camera (firstPerson's drones) sees no change in its own frame and
+keeps its capture; one spinning in front of a still camera reuses it until it has turned past
+`modelImpostorMaxAngleDegrees`. One turning so fast that a capture taken while turning is
+redrawn before it's ever reused backs off capturing (1, 2, 4 ... 16 frames, reset by a reuse)
+and draws straight to the canvas meanwhile, as it did before, so a fast spinner doesn't pay a
+temp bitmap and a failed fit every frame. The fit's per-frame work (sample projection, visible
+diagonal, mapping the canvas points) was inlined too, which also trims the translate-only case.
+
+Roku Express, rendererTest `moving-entities-benchmark sweep=1` (case 5, drones turning to face
+the camera, added here), 30 warmup + 120 frames a case, Medium, 2 runs a side, render ms:
+
+| Case | main | this | change |
+| --- | --- | --- | --- |
+| 4 drones translate + yaw (1.2 rad/s) | 29.7 | 26.0 | -12% |
+| 4 drones translate | 13.4 | 12.6 | -6% |
+| 4 drones still | 2.65 | 2.63 | ~0 |
+| 200 movers + 4 yawing drones (~6 fps, past the angle limit each frame) | 142.1 | 142.4 | ~0 |
+| 4 drones translate + face camera | 29.5 | 15.9 | -46% |
+
+In the yaw case 70% of drone frames reuse the capture (the rest miss on the fit, a few on a
+hidden side or the angle). Held frames (`hold=60`) look the same as main's; a reused frame of a
+spinning drone is a degree or two behind in its turn, the same allowance a camera orbiting it
+gets. What's left per reused drone on the Express is ~1.5 ms of attempt (projecting 8 corners,
+the fit, mapping the canvas points) and ~1 ms of `updateModel`.
