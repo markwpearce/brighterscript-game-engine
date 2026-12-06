@@ -49,6 +49,21 @@ namespace BGE
     ' per ray edge: its tangent, and the tangent's share of view x
     private rayT = [] as float[]
     private rayX = [] as float[]
+    ' what the row and ray tables were last worked out for (rowsFor -1: never)
+    private rowsFor as integer = -1
+    private rowStepFor as integer = 0
+    private hhFor as float = 0
+    private focalFor as float = 0
+    private fyFor as float = 0
+    private fzFor as float = 0
+    private uyFor as float = 0
+    private uzFor as float = 0
+    private xuFor as float = 0
+    private raysFor as integer = -1
+    private firstTanFor as float = 0
+    private tanStepFor as float = 0
+    private xfFor as float = 0
+    private xtFor as float = 0
     ' one surface's slices left to right
     private sliceRay = [] as integer[]
     private sliceTop = [] as float[]
@@ -57,11 +72,42 @@ namespace BGE
     private runStart = [] as integer[]
     private runFirst = [] as integer[]
     private runLast = [] as integer[]
-    ' span start ray per row, and the spans listed (row, first ray, ray after the last)
+    ' span start ray per row
     private starts = [] as integer[]
-    private spanRow = [] as integer[]
-    private spanA = [] as integer[]
-    private spanB = [] as integer[]
+    private textureIds as integer = 0
+    ' Replaying a still view (the walk unchanged, see beginFrame()): the second frame of a walk
+    ' records each drawRuns() call's draws, and later frames of it draw them again without
+    ' working them out. lastStamp is the last frame's walk, recordStamp the recorded one's.
+    private lastStamp as integer = -1
+    private recordStamp as integer = -1
+    private recording as boolean = false
+    private replaying as boolean = false
+    private callIndex as integer = 0
+    private callCount as integer = 0
+    private recordHw as float = 0
+    private recordRowStep as integer = 0
+    ' per recorded call: what it was drawn with, and its draws recFirst..recEnd
+    private callTexture = [] as integer[]
+    private callCeiling = [] as boolean[]
+    private callRunFirst = [] as integer[]
+    private callRunEnd = [] as integer[]
+    private callHeight = [] as float[]
+    private callRgba = [] as integer[]
+    private callFade = [] as float[]
+    private callX0 = [] as float[]
+    private callY0 = [] as float[]
+    private callK = [] as float[]
+    private callFar = [] as float[]
+    private recFirst = [] as integer[]
+    private recEnd = [] as integer[]
+    ' per recorded draw: the region's place in the bitmap, and where it's drawn
+    private recSx = [] as integer[]
+    private recSy = [] as integer[]
+    private recSw = [] as integer[]
+    private recX = [] as float[]
+    private recY = [] as float[]
+    private recScale = [] as float[]
+    private recColor = [] as integer[]
 
     ' The top-down texture for a texture name and tile size, made on first use; invalid if
     ' there's no such texture.
@@ -81,6 +127,8 @@ namespace BGE
         return invalid
       end if
       tex = new BGE.RoomSurfaceTexture(region, tileSize)
+      m.textureIds++
+      tex.id = m.textureIds
       m.textures[key] = tex
       return tex
     end function
@@ -130,6 +178,59 @@ namespace BGE
 
       rows = Int(camera.frameSize.y / rowStep) + 2
       m.rowCount = rows
+      ' the row and ray tables depend only on the projection and pitch, not where the eye is or
+      ' which way it turns: a level camera keeps them frame to frame
+      if rows <> m.rowsFor or rowStep <> m.rowStepFor or m.hh <> m.hhFor or m.focal <> m.focalFor or m.pFy <> m.fyFor or m.pFz <> m.fzFor or m.pUy <> m.uyFor or m.pUz <> m.uzFor or m.pXu <> m.xuFor
+        m.rowsFor = rows
+        m.rowStepFor = rowStep
+        m.hhFor = m.hh
+        m.focalFor = m.focal
+        m.fyFor = m.pFy
+        m.fzFor = m.pFz
+        m.uyFor = m.pUy
+        m.uzFor = m.pUz
+        m.xuFor = m.pXu
+        m.prepareRows(rows, rowStep)
+      end if
+      if view.rayCount <> m.raysFor or view.firstTan <> m.firstTanFor or view.tanStep <> m.tanStepFor or m.pXf <> m.xfFor or m.pXt <> m.xtFor
+        m.raysFor = view.rayCount
+        m.firstTanFor = view.firstTan
+        m.tanStepFor = view.tanStep
+        m.xfFor = m.pXf
+        m.xtFor = m.pXt
+        m.prepareRays(view.rayCount, view.firstTan, view.tanStep)
+      end if
+      ' a still view (the walk kept): its second frame records, the rest replay
+      stamp = view.walkStamp
+      m.callIndex = 0
+      m.recording = false
+      m.replaying = false
+      if stamp = m.recordStamp and m.hw = m.recordHw and rowStep = m.recordRowStep
+        m.replaying = true
+      else if stamp = m.lastStamp
+        m.recording = true
+        m.recordStamp = stamp
+        m.recordHw = m.hw
+        m.recordRowStep = rowStep
+        m.callCount = 0
+        for each list in [m.callTexture, m.callCeiling, m.callRunFirst, m.callRunEnd, m.callHeight, m.callRgba, m.callFade, m.callX0, m.callY0, m.callK, m.callFar, m.recFirst, m.recEnd]
+          list.Clear()
+        end for
+        m.recSx.Clear()
+        m.recSy.Clear()
+        m.recSw.Clear()
+        m.recX.Clear()
+        m.recY.Clear()
+        m.recScale.Clear()
+        m.recColor.Clear()
+      else
+        m.recordStamp = -1
+      end if
+      m.lastStamp = stamp
+    end sub
+
+    ' Each span row's slope at its centre, focal / view depth there, and up's share of view x.
+    private sub prepareRows(rows as integer, rowStep as integer)
       rowE = m.rowE
       rowInvZ = m.rowInvZ
       rowXu = m.rowXu
@@ -164,15 +265,16 @@ namespace BGE
         end if
         rowXu[r] = e * xu
       end for
-      rayCount = view.rayCount
+    end sub
+
+    ' Each ray edge's tangent, and the tangent's share of view x.
+    private sub prepareRays(rayCount as integer, firstTan as float, tanStep as float)
       rayT = m.rayT
       rayX = m.rayX
       while rayT.count() <= rayCount
         rayT.push(0.0)
         rayX.push(0.0)
       end while
-      firstTan = view.firstTan
-      tanStep = view.tanStep
       xf = m.pXf
       xt = m.pXt
       for i = 0 to rayCount
@@ -217,6 +319,31 @@ namespace BGE
     function drawRuns(draw2d as ifDraw2d, view as BGE.WallsView, ceiling as boolean, runFirst as integer, runEnd as integer, height as float, tex as BGE.RoomSurfaceTexture, rgba as integer, fadeStart as float) as integer
       if runEnd <= runFirst
         return 0
+      end if
+      call = m.callIndex
+      m.callIndex = call + 1
+      if m.replaying and call < m.callCount
+        if m.callTexture[call] = tex.id and m.callCeiling[call] = ceiling and m.callRunFirst[call] = runFirst and m.callRunEnd[call] = runEnd and m.callHeight[call] = height and m.callRgba[call] = rgba and m.callFade[call] = fadeStart and m.callX0[call] = tex.readX0 and m.callY0[call] = tex.readY0 and m.callK[call] = tex.pxPerUnit and m.callFar[call] = m.farDepth
+          return m.replayCall(draw2d, call, tex)
+        end if
+      end if
+      recording = m.recording
+      if recording
+        m.callTexture.push(tex.id)
+        m.callCeiling.push(ceiling)
+        m.callRunFirst.push(runFirst)
+        m.callRunEnd.push(runEnd)
+        m.callHeight.push(height)
+        m.callRgba.push(rgba)
+        m.callFade.push(fadeStart)
+        m.callX0.push(tex.readX0)
+        m.callY0.push(tex.readY0)
+        m.callK.push(tex.pxPerUnit)
+        m.callFar.push(m.farDepth)
+        m.recFirst.push(m.recSx.count())
+        ' (an empty call records nothing more)
+        m.recEnd.push(m.recSx.count())
+        m.callCount = call + 1
       end if
       if ceiling
         runCount = view.ceilingRunCount
@@ -303,17 +430,40 @@ namespace BGE
       end if
 
       ' the spans: rows of slices rowStep pixels tall; runs of rays sharing a row open and
-      ' close as the slices change (DOOM's R_MakeSpans)
+      ' close as the slices change (DOOM's R_MakeSpans), each drawn as it closes (listing them
+      ' first cost a push and a read back each)
       rowStep = m.rowStep
       starts = m.starts
       maxRow = m.rowCount - 1
-      spanRow = m.spanRow
-      spanA = m.spanA
-      spanB = m.spanB
-      spanRow.Clear()
-      spanA.Clear()
-      spanB.Clear()
       invStep = 1.0 / rowStep
+      ' drawing, moving the region by hand
+      dh = height - m.oy
+      hw = m.hw
+      rowE = m.rowE
+      rowInvZ = m.rowInvZ
+      rowXu = m.rowXu
+      rayT = m.rayT
+      rayX = m.rayX
+      farDepth = m.farDepth
+      fades = fadeStart < farDepth
+      fadeSpan = farDepth - fadeStart
+      k = tex.pxPerUnit
+      ' this eye's pixel in the bitmap (it may have been built for another eye nearby)
+      x0 = tex.readX0
+      y0 = tex.readY0
+      region = tex.region
+      cx = tex.regionX
+      cy = tex.regionY
+      cw = tex.regionW
+      ch = tex.regionH
+      maxW = tex.maxW
+      maxH = tex.maxH
+      draws = 0
+      ' every span is a row tall, so the height is set once
+      if ch <> 1
+        region.Offset(0, 0, 0, 1 - ch)
+        ch = 1
+      end if
       pt = 0
       pb = 0
       prevRay = -2
@@ -350,34 +500,92 @@ namespace BGE
           ct = 0
           cb = 0
         end if
+        ' the rows that close here, in two ranges, and the ray after their last
         if i > prevRay + 1 and pb > pt
           ' a gap: everything open ends at the ray after the last one
-          for r = pt to pb - 1
-            spanRow.push(r)
-            spanA.push(starts[r])
-            spanB.push(prevRay + 1)
-          end for
+          b = prevRay + 1
+          lo1 = pt
+          hi1 = pb
+          lo2 = 0
+          hi2 = 0
           pt = 0
           pb = 0
+        else
+          ' rows that ended at this ray: above the new top, below the new bottom
+          b = i
+          lo1 = pt
+          hi1 = pb
+          if ct < hi1
+            hi1 = ct
+          end if
+          lo2 = pt
+          if cb > lo2
+            lo2 = cb
+          end if
+          hi2 = pb
         end if
-        ' rows that ended at this ray
-        last = pb
-        if ct < last
-          last = ct
-        end if
-        for r = pt to last - 1
-          spanRow.push(r)
-          spanA.push(starts[r])
-          spanB.push(i)
-        end for
-        first = pt
-        if cb > first
-          first = cb
-        end if
-        for r = first to pb - 1
-          spanRow.push(r)
-          spanA.push(starts[r])
-          spanB.push(i)
+        for q = 0 to 1
+          if q = 1
+            lo1 = lo2
+            hi1 = hi2
+          end if
+          for r = lo1 to hi1 - 1
+            e = rowE[r]
+            invZ = rowInvZ[r]
+            if e * dh > 0 and invZ <> 0
+              f = dh / e
+              if f <= farDepth and f >= 1
+                a = starts[r]
+                kf = k * f
+                pxa = rayT[a] * kf + x0
+                pxb = rayT[b] * kf + x0
+                if pxb - pxa >= 0.01
+                  sx = Int(pxa)
+                  sw = -Int(-pxb) - sx
+                  sy = Int(y0 - kf)
+                  if sx < 0
+                    sw += sx
+                    sx = 0
+                  end if
+                  if sx + sw > maxW
+                    sw = maxW - sx
+                  end if
+                  if sy < 0
+                    sy = 0
+                  else if sy >= maxH
+                    sy = maxH - 1
+                  end if
+                  if sw >= 1
+                    region.Offset(sx - cx, sy - cy, sw - cw, 0)
+                    cx = sx
+                    cy = sy
+                    cw = sw
+                    xu = rowXu[r]
+                    xa = hw + (rayX[a] + xu) * invZ
+                    xb = hw + (rayX[b] + xu) * invZ
+                    ' a pixel wider, so neighbouring spans never leave a seam
+                    scaleX = (xb - xa + 1) / (pxb - pxa)
+                    color = rgba
+                    if fades and f > fadeStart
+                      color = BGE.RendererHelpers.applyAlphaFade(rgba, (farDepth - f) / fadeSpan)
+                    end if
+                    x = xa + (sx - pxa) * scaleX
+                    draw2d.DrawScaledObject(x, r * rowStep, scaleX, rowStep, region, color)
+                    draws++
+                    if recording
+                      m.recSx.push(sx)
+                      m.recSy.push(sy)
+                      m.recSw.push(sw)
+                      m.recX.push(x)
+                      m.recY.push(r * rowStep)
+                      m.recScale.push(scaleX)
+                      m.recColor.push(color)
+                    end if
+                  end if
+                end if
+              end if
+            end if
+          end for
         end for
         ' rows that start at it
         last = cb
@@ -402,90 +610,52 @@ namespace BGE
         end if
         s++
       end while
-
-      ' draw them, moving the region by hand
-      dh = height - m.oy
-      hw = m.hw
-      rowE = m.rowE
-      rowInvZ = m.rowInvZ
-      rowXu = m.rowXu
-      rayT = m.rayT
-      rayX = m.rayX
-      farDepth = m.farDepth
-      fades = fadeStart < farDepth
-      fadeSpan = farDepth - fadeStart
-      k = tex.pxPerUnit
-      ' this eye's pixel in the bitmap (it may have been built for another eye nearby)
-      x0 = tex.readX0
-      y0 = tex.readY0
-      region = tex.region
-      cx = tex.regionX
-      cy = tex.regionY
-      cw = tex.regionW
-      ch = tex.regionH
-      maxW = tex.maxW
-      maxH = tex.maxH
-      draws = 0
-      ' every span is a row tall, so the height is set once
-      if ch <> 1
-        region.Offset(0, 0, 0, 1 - ch)
-        ch = 1
-      end if
-      for j = 0 to spanRow.count() - 1
-        r = spanRow[j]
-        e = rowE[r]
-        invZ = rowInvZ[r]
-        if e * dh > 0 and invZ <> 0
-          f = dh / e
-          if f <= farDepth and f >= 1
-            a = spanA[j]
-            b = spanB[j]
-            kf = k * f
-            pxa = rayT[a] * kf + x0
-            pxb = rayT[b] * kf + x0
-            if pxb - pxa >= 0.01
-              sx = Int(pxa)
-              sw = -Int(-pxb) - sx
-              sy = Int(y0 - kf)
-              if sx < 0
-                sw += sx
-                sx = 0
-              end if
-              if sx + sw > maxW
-                sw = maxW - sx
-              end if
-              if sy < 0
-                sy = 0
-              else if sy >= maxH
-                sy = maxH - 1
-              end if
-              if sw >= 1
-                region.Offset(sx - cx, sy - cy, sw - cw, 0)
-                cx = sx
-                cy = sy
-                cw = sw
-                xu = rowXu[r]
-                xa = hw + (rayX[a] + xu) * invZ
-                xb = hw + (rayX[b] + xu) * invZ
-                ' a pixel wider, so neighbouring spans never leave a seam
-                scaleX = (xb - xa + 1) / (pxb - pxa)
-                color = rgba
-                if fades and f > fadeStart
-                  color = BGE.RendererHelpers.applyAlphaFade(rgba, (farDepth - f) / fadeSpan)
-                end if
-                draw2d.DrawScaledObject(xa + (sx - pxa) * scaleX, r * rowStep, scaleX, rowStep, region, color)
-                draws++
-              end if
-            end if
-          end if
-        end if
-      end for
       tex.regionX = cx
       tex.regionY = cy
       tex.regionW = cw
       tex.regionH = ch
       m.spanDraws += draws
+      if recording
+        m.recEnd[call] = m.recSx.count()
+      end if
       return draws
+    end function
+
+    ' Draws recorded call `call`'s spans again (see beginFrame()); returns the draws.
+    private function replayCall(draw2d as ifDraw2d, call as integer, tex as BGE.RoomSurfaceTexture) as integer
+      region = tex.region
+      cx = tex.regionX
+      cy = tex.regionY
+      cw = tex.regionW
+      if tex.regionH <> 1
+        region.Offset(0, 0, 0, 1 - tex.regionH)
+        tex.regionH = 1
+      end if
+      rowStep = m.rowStep
+      recSx = m.recSx
+      recSy = m.recSy
+      recSw = m.recSw
+      recX = m.recX
+      recY = m.recY
+      recScale = m.recScale
+      recColor = m.recColor
+      first = m.recFirst[call]
+      finish = m.recEnd[call]
+      for j = first to finish - 1
+        sx = recSx[j]
+        sy = recSy[j]
+        sw = recSw[j]
+        region.Offset(sx - cx, sy - cy, sw - cw, 0)
+        cx = sx
+        cy = sy
+        cw = sw
+        draw2d.DrawScaledObject(recX[j], recY[j], recScale[j], rowStep, region, recColor[j])
+      end for
+      tex.regionX = cx
+      tex.regionY = cy
+      tex.regionW = cw
+      m.spanDraws += finish - first
+      return finish - first
     end function
 
   end class
