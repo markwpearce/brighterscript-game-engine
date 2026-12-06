@@ -1025,9 +1025,9 @@ of two texels wide and runs only as far as the face's UV triangle reaches. The c
 face and strip width (`BGE.TriangleColumnCuts`, via `Model3dTexture.getColumnCuts()`) and shared by
 every instance of the model, so drawing a face only projects its strips. A moving model draws its
 faces straight to the canvas, and a still one draws them once into its temp bitmap and blits that.
-With `useImpostor` (the default), only the model's own movement or turning redraws it: while just
-the camera moves, the model reuses its last drawing, scaled and shifted to fit. It falls back to
-strips or a redraw when the fit leaves the render quality's limits. See
+With `useImpostor` (the default), the model reuses its last drawing, scaled and shifted to fit,
+while the camera moves, and while the model moves or turns as far as the render quality allows. It
+falls back to strips or a redraw when the fit leaves the render quality's limits. See
 [Model Impostors](/model-impostors) for how it works, its fields, and `applyImpostorOptions()`.
 A `Camera2d` projects the strips orthographically (rendererTest's `camera2d-model` demo). A face
 that crosses the camera's near plane has its strips cut back to it. A face columns can't draw (the

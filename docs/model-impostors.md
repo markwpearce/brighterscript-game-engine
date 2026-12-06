@@ -13,10 +13,11 @@ every vertex and drawing every face again. This is experimental: the fields and 
 settings below may change between releases.
 
 It pays off for big models that stay put while the camera moves around them - a building or a
-prop seen while the player walks or orbits. A model that turns itself redraws every frame
-anyway, so an impostor gives it nothing (one that only moves can keep its capture, see
-below); the `flightSim` example turns it off for its biplane and keeps it on for the course
-rings, which never move. A model close to the camera,
+prop seen while the player walks or orbits. A model that moves, or turns slowly or to keep
+facing the camera (`firstPerson`'s drones), can keep its capture too (see below). One that
+turns quickly redraws every frame anyway, so an impostor gives it nothing; the `flightSim`
+example turns it off for its biplane and keeps it on for the course rings, which never move.
+A model close to the camera,
 or one whose view changes a lot, often fails the fit and redraws, so check the frame cost
 with the model on and off before you rely on it. The `terrain` example's chapel is the
 case where the simple version didn't hit often enough to be worth it.
@@ -33,11 +34,18 @@ Each frame the model's capture is still usable, the engine tries these in order:
    as the camera turns. It costs more than one blit, but far less than a redraw.
 3. **Redraw.** The model is drawn in full and the capture is refreshed.
 
-A model that only moves (no turn or scale change) is treated as if the camera had moved the
+A model that moves, turns or is scaled is treated as if the camera had moved round it the
 other way, so it keeps its capture through the single blit (not strips) for as long as that
-fits; a lit one also redraws once the light reaching it changes past the limits below.
+fits. The limits are the ones a camera moving round a still model gets: how far the direction
+it's seen from, in the model's own frame, has turned, and how far the fit is off. So a model
+that turns to face the camera as it moves keeps its capture, and one that spins in front of a
+still camera redraws once it has turned past `modelImpostorMaxAngleDegrees`. A lit one also
+redraws once the light reaching it, in its own frame, changes past the limits below. A model
+turning too fast for any capture to be reused before it redraws stops capturing for a few
+frames at a time (longer each time it misses again) and draws straight to the canvas, as it
+would without an impostor.
 
-A redraw also happens when the model itself turns or is scaled, when its lighting changes by more
+A redraw also happens when its lighting changes by more
 than `modelImpostorMaxLightChange` or a light's direction turns more than
 `modelImpostorMaxAngleDegrees`, when the render quality level goes up (a drop keeps the
 capture), and when a side that faced away at capture turns into view
@@ -48,13 +56,13 @@ capture), and when a side that faced away at capture turns into view
 ## Turn it off
 
 `useImpostor` is on for every `DrawableModel`, so a model that stays put needs nothing. Turn it
-off for a model that turns itself, in the constructor's options or on the drawable:
+off for a model that's always turning quickly, in the constructor's options or on the drawable:
 
 ```brighterscript
 class Cart extends BGE.GameEntity
 
   override sub onCreate(args as roAssociativeArray)
-    ' the cart drives around, so it redraws every frame anyway: skip keeping a capture
+    ' the cart drives around turning, so it redraws every frame anyway: skip keeping a capture
     m.addDrawable("cart", new BGE.DrawableModel(m, m.game.get3dModel("cart"), {useImpostor: false}))
   end sub
 
