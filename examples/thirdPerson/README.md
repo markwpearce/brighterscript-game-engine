@@ -82,12 +82,22 @@ When the Barrow King dies, `CryptScene` shows "THE BARROW KING FALLS", then "THE
 - Where: `scene=title|town|graveyard|crypt|forest|keep|chapel|field`; `level=<1-3>` (crypt; `level=<1-6>` the forest's glades, 6 the orc camp); `at=<col>,<row>[,<heading degrees>]` (another cell of the town, graveyard, forest, crypt or an interior; on its own it starts in the town); `bonfire=town|graveyard|crypt1|crypt3|forest` wakes beside that bonfire, in its scene.
 - Saving: `save=1` loads the save (if any) and keeps saving.
 - Testing: `ending=1` plays the ending (wakes by the Deep Tomb's bonfire and the Barrow King dies a second later; add `save=1` to keep the finished game as the save: without it nothing is saved, so the title after the credits has no Continue, and a save that has already beaten the King has no King to kill); `slay=<seconds>` kills the Orc Chieftain (the forest's camp, `scene=forest level=6`) or the level's boss (crypt) that long after arriving, rewards and banners included; `die=<seconds>` kills the knight that long after arriving; `coins=<n>` sets the coins carried; `gear=<id>,...` gives and equips weapons and shields, `items=<id>,...` gives any items (ids in `Items.bs`: `longsword`, `orcCleaver`, `wardensBlade`, `heaterShield`, `towerShield`, `oakBuckler`, `chieftainsTusk`, `barrowFlask`, `etherealLight`); `health=<percent>` starts the knight wounded; `enemies=0` (none; on the field a number caps them) and `types=<kind>,...` (the field's kinds, `EnemyTypes.named()`).
-- Audio: `music=0` turns the music off, `musicRef=<branch>` streams the tracks from that branch instead of `main`, `sfxLog=1` prints each sound effect.
+- Audio: `music=0` turns the music off, `sfxLog=1` prints each sound effect.
+- Remote files: `assetBase=<url>` downloads the music and the forest creatures from there instead of `main` (see [Remote files](#remote-files)).
 - Debug and measuring: `debug=1` (a press of `*` steps through the debug panels, not just a 2 s hold), `splash=0` skips the engine splash, `res=480|360` a smaller canvas, `perf=1|phases` (`runid=<id>` tags its lines), `draw=<metres>`, `fog=0`, `hull=0`, `lead=<n>`, `groundfade=0`, `night=0`, `trees=0` (forest), `pillars=0|1` and `pillarStyle=model|cull|rect` (field), `occlusion=1` and `occlusionDebug=1` (town), `orbit=<-1..1>`, `orbitPause=<still s>,<move s>`, `walk=<seconds>`, `tilt=<radians>`, `lockZone=<0..1>`, `zoom=<n>`, and the `strips=` impostor settings (`main.bs`).
+
+## Remote files
+
+The BrightScript Simulator refuses a zip over 7 MB, so the biggest files aren't packaged. They're in `remote-assets/` (outside `src/`) and download from `https://raw.githubusercontent.com/markwpearce/brighterscript-game-engine/main/examples/thirdPerson/remote-assets/` when needed, cached on the device (`RemoteFiles.bs`, a `BGE.RemoteAssets`; see [Loading Assets](../../docs/loading-assets.md#keeping-big-files-out-of-the-package)):
+
+- `music/`: the four tracks. One that fails to download leaves that scene silent.
+- `sprites/`: the forest's own creatures, `goblin`, `hobgoblin` and `werewolf` (`RemoteFiles.isRemoteAtlas()`), loaded in the forest's (or the field's) `onLoad()` behind the loading screen. If one fails, that creature is left out (`ThirdPersonScene.hasAtlas()`). The orcs stay packaged: the ghoul and the Barrow King are drawn from their sheets.
+
+`assetBase=<url>` downloads them from somewhere else, e.g. `https://raw.githubusercontent.com/markwpearce/brighterscript-game-engine/<branch>/examples/thirdPerson/remote-assets/` to try a branch before it's merged (the `main` URLs 404 until then). A file's URL must keep serving the same file, since it's cached by URL: give a changed one a new name.
 
 ## Audio
 
-The music streams; it isn't in the package (the BrightScript Simulator refuses a zip over about 7.1 MB). The four tracks in `music/` (mono 80 kbps 32 kHz MP3s, outside `src/`) play from `https://raw.githubusercontent.com/markwpearce/brighterscript-game-engine/<ref>/examples/thirdPerson/music/<file>` with `game.musicPlay(url, true, false)`, so a track shared by the next scene carries on.
+The music isn't in the package (see [Remote files](#remote-files)). The four tracks in `remote-assets/music/` (mono 80 kbps 32 kHz MP3s) download, then play with `RemoteAssets.playMusic(url, true, false)`, so a track shared by the next scene carries on. A track starts once it has downloaded, or straight away from the cache.
 
 | Track | Where |
 | --- | --- |
@@ -96,7 +106,7 @@ The music streams; it isn't in the package (the BrightScript Simulator refuses a
 | `foreboding_theme.mp3` | The graveyard, the crypt and the field |
 | `the_wraiths_of_winter.mp3` | The forest |
 
-Deep links: `musicRef=<branch>` streams the tracks from another branch (e.g. `musicRef=feat/754-audio` before they reach `main`), `music=0` turns the music off, `sfxLog=1` prints each sound effect on the console. The console always shows `[audio]` lines: the track's URL as it starts and the music player's status (`start of play`, or `music failed: ...`).
+Deep links: `assetBase=<url>` downloads the tracks from elsewhere (see [Remote files](#remote-files)), `music=0` turns the music off, `sfxLog=1` prints each sound effect on the console. The console always shows `[audio]` lines: the track's URL as it starts and the music player's status (`start of play`, or `music failed: ...`).
 
 `GameAudio.bs` (a persistent entity, `Audio.current(game)`) owns it all. A scene picks its music with `m.musicTrack = MusicTrack.<track>` in its constructor (`ThirdPersonScene.readCommonArgs()` starts it); `playArea()` and `setBossFight()` do the rest (`CryptScene` and `ForestScene` call `setBossFight()` every frame). Effects are sound groups played with `Audio.current(m.game).play("<group>")`: one of the group's variants at random, at the sound volume setting, and not again within the group's gap. The knight, the world and the menus play on channel 0 and enemy voices on channel 1 (the Express has 2; a one-channel device plays both on 0, and a new sound on a channel cuts off the last).
 
@@ -189,6 +199,8 @@ No sound yet for a blade hitting flesh, footsteps, the bonfire's crackle, death,
 ## Sprite sheets
 
 The knight and the monsters are re-rendered from Flare-style Blender sources (Clint Bellanger's knight and skeleton, johndh's orc; see [CREDITS.md](CREDITS.md)) at the chase camera's angle (12 degrees above horizontal), all at the same scale (64 px for the knight's 1.8 Blender units, which is 2 m in the game), 16 directions, front first then clockwise from above. Flare's monsters are big next to its hero, so they're rendered a little smaller (`--height 56`, or 58 for the heavy orc, against the knight's 64). The orcs' skin is recoloured a grey-green (about `#9AAE93` once lit) with dark hair (`ORC_COLOURS` in `tools/characters.py`), and every attack gets in-between frames: 9 for the knight; for the monsters 8 drawing back to the top of the swing and 4 for the strike, in place of Flare's 4. The knight's block, hit and death get in-betweens too, so every action plays at 12 fps or more: a monster's wind-up plays at 12 fps or faster and then holds the top of its swing (`BGE.frameRateFor()`'s `minFrameRate`). Each sheet is packed: every frame is trimmed to its own pixels and placed 2 px from the next (so a neighbour doesn't bleed in when an HD device loads the sheet shrunk), and a `.json` alongside lists each frame's rect and its offset in the untrimmed cell (loaded with `loader.loadSpriteAtlas()`).
+
+The goblin, hobgoblin and werewolf sheets (and their `.json`) go in `remote-assets/sprites/`, the rest in `src/sprites/` (see [Remote files](#remote-files)).
 
 | Sheet | Source | Frames per direction | Untrimmed cell | Texture |
 | --- | --- | --- | --- | --- |
