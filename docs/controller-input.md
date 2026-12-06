@@ -141,7 +141,8 @@ The defaults are tuned so small stick pushes make small turns:
 | `reload` | X, Replay | X |
 | `menu` | Options | Start / Menu (sends `"back"`) |
 
-Remote Back is left to your game (`input.isRemoteBack()`).
+Remote Back is left to your game (`input.isRemoteBack()`, which is false for Start's `"back"`,
+so quitting on it doesn't stop the menu opening).
 
 With only a remote there is no second stick, so it plays like classic DOOM: up/down walk
 forward/back, left/right turn, and there is no strafe or pitch. `update()` picks between the
@@ -341,8 +342,11 @@ game.controls.bindAction("jump", ["ok", "x"], "a")
 ```
 
 Because B matches `isButton("back")`, don't use that check to quit the channel:
-`input.isRemoteBack()` (or `input.isRawButton("back")`) is true only for the remote's
-Back, so B can mean "cancel" without leaving the game.
+`input.isRemoteBack()` is true only for the remote's Back, so B can mean "cancel" without
+leaving the game. It's also false for any browser-controller input, including the `"back"`
+a browser gamepad's Start or the page's on-screen Back sends, so those can open a menu
+without quitting. `input.isRawButton("back")` matches the remote's Back and a controller's
+`"back"` alike (but not B).
 
 A real gamepad plugged into the *browser* controller page is a separate,
 unrelated case - see "Mapping input" above: its standard-mapping face/menu
