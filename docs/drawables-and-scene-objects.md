@@ -1563,7 +1563,9 @@ ordinary opening, with the building's outside wall drawn above it.
 
 **Queries.** Game code moves things and does its own collision; the level answers
 `findRoom(point, hint)` (the room holding a point: of the rooms whose outline holds it, the one
-with the highest floor at or below it; pass last frame's room as the hint), `getRoomFloor(room)`
+with the highest floor at or below it; pass last frame's room as the hint, which is taken while
+the point is between its floor and ceiling, or for a sky room above its walls too, up to the
+lowest floor of any room overlapping it in plan), `getRoomFloor(room)`
 and `getRoomCeiling(room)`. Replace the rooms with `setRooms()` (it joins them again, so do it
 while loading).
 

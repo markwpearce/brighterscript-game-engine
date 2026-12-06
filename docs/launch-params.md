@@ -72,6 +72,11 @@ false, so the game chooses its own default (adaptive quality, a profiling level.
 `applyLaunchQuality()`, it returns false and changes nothing when the param isn't there. The
 game examples call it.
 
+## Remote assets
+
+`new BGE.RemoteAssets(game, defaultBase, params)` downloads files from `assetBase=<url>` instead
+of `defaultBase` when it's given: see [Keeping big files out of the package](/loading-assets#keeping-big-files-out-of-the-package).
+
 Debug state for a story game (`flags=`, `items=`) goes through
 `BGE.Story.applyDebugState()`, which takes the strings as given: see [Story](/story). Turn
 saving off (`slot.enabled = false`, see [Saving](/saving)) while a deep link is testing a level.
