@@ -15,7 +15,8 @@ const FAIL_BYTES = 7.0 * 1000 * 1000;
 const IN_CI = Boolean(process.env.GITHUB_ACTIONS);
 // Already over the cap; these warn instead of failing until their issue is fixed,
 // but still fail past maxBytes so they can't keep growing unnoticed
-const OVERSIZE_ALLOWED = { rpg: { issue: '#768', maxBytes: 10.5 * 1000 * 1000 } };
+// e.g. { rpg: { issue: '#768', maxBytes: 10.5 * 1000 * 1000 } }
+const OVERSIZE_ALLOWED = {};
 
 function mb(bytes) {
   return `${(bytes / 1000 / 1000).toFixed(2)} MB`;

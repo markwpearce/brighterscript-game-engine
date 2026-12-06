@@ -1,6 +1,7 @@
 # Music credits
 
-Built from the originals by `scripts/build-audio.js` (re-encoded as 96 kbps MP3; the boss track is split in two).
+Built from the originals by `scripts/build-audio.js` (re-encoded as 96 kbps MP3; the boss track is split in two). Not packaged: the game downloads
+them from the repo at runtime (`src/source/Audio/RemoteMusic.bs`).
 
 | File | Track | Author | Licence | Source |
 |---|---|---|---|---|
