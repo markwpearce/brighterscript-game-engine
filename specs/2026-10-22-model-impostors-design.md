@@ -592,7 +592,7 @@ same way. Strips stay off while the model moves or turns.
 A model turning to face the camera (firstPerson's drones) sees no change in its own frame and
 keeps its capture; one spinning in front of a still camera reuses it until it has turned past
 `modelImpostorMaxAngleDegrees`. One turning so fast that a capture taken while turning is
-redrawn before it's ever reused backs off capturing (1, 2, 4 ... 16 frames, reset by a reuse)
+redrawn before it's ever reused backs off capturing (1, 2, 4 ... 16 frames, reset by a reuse or a capture taken while still)
 and draws straight to the canvas meanwhile, as it did before, so a fast spinner doesn't pay a
 temp bitmap and a failed fit every frame. The fit's per-frame work (sample projection, visible
 diagonal, mapping the canvas points) was inlined too, which also trims the translate-only case.
