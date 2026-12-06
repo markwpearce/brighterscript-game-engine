@@ -1,0 +1,156 @@
+import "../Game.bs"
+import "../../utils/fileTypes.bs"
+import "../../utils/LaunchParams.bs"
+import "../../utils/urls.bs"
+import "AssetLoadTasks.bs"
+import "DownloadTask.bs"
+
+namespace BGE
+
+  ' Assets kept out of a channel's package and downloaded at runtime from one base URL, e.g. a
+  ' game's music, to keep the package small. Downloads go through `game.assets`, so they're
+  ' cached in cachefs: and a relaunch doesn't fetch them again.
+  class RemoteAssets
+
+    ' Where relative paths are fetched from, ending in "/"
+    base as string
+    ' Download options for music. A track is big, so it gets longer than the default 30 s.
+    musicDownloadOptions as BGE.DownloadOptions
+
+    private game as BGE.Game
+    ' The track asked for last, "" after stopMusic()
+    private musicUrl as string = ""
+    ' Counts playMusic() and stopMusic() calls, so a download that finishes late can tell it's
+    ' been replaced
+    private musicRequest as integer = 0
+    private musicTask as dynamic = invalid
+
+    ' @param {BGE.Game} game
+    ' @param {string} defaultBase - the base URL relative paths are fetched from
+    ' @param {dynamic} [params=invalid] - the channel's BGE.LaunchParams: `assetBase=<url>` replaces `defaultBase`, e.g. to try a branch's files before they're merged
+    sub new(game as BGE.Game, defaultBase as string, params = invalid as dynamic)
+      m.game = game
+      m.musicDownloadOptions = {timeoutSeconds: 60}
+      base = defaultBase
+      if params <> invalid
+        launchParams = params as BGE.LaunchParams
+        override = launchParams.getString("assetBase").Trim()
+        if override <> ""
+          base = override
+        end if
+      end if
+      if base <> "" and not base.EndsWith("/")
+        base = base + "/"
+      end if
+      m.base = base
+    end sub
+
+    ' The URL of a file under `base`. A URL or a local path ("pkg:/...") is returned as it is.
+    '
+    ' @param {string} path - e.g. "music/town.mp3"
+    ' @return {string}
+    function url(path as string) as string
+      if BGE.Urls.isUrl(path) or path.Instr(":/") >= 0
+        return path
+      end if
+      if path.StartsWith("/")
+        path = path.Mid(1)
+      end if
+      return m.base + path
+    end function
+
+    ' Downloads a track (or takes it from the cache) and then plays it with `game.musicPlay()`.
+    ' The music playing now stops straight away, so a scene doesn't keep the last scene's track
+    ' while its own downloads. If the download fails, or isn't an MP3 or WAV (a Wi-Fi sign-in
+    ' page, say), it's logged and there's no music. Use `stopMusic()` rather than
+    ' `game.musicStop()` while a track may still be downloading, or it starts when it arrives.
+    '
+    ' @param {string} path - relative to `base`, or a URL, or a local path (played at once)
+    ' @param {boolean} [loop=false]
+    ' @param {boolean} [restart=true] - false leaves the same track alone if it's playing or still downloading
+    ' @return {boolean} true if the track is playing or on its way
+    function playMusic(path as string, loop = false as boolean, restart = true as boolean) as boolean
+      trackUrl = m.url(path)
+      if not restart and trackUrl = m.musicUrl and (m.isMusicDownloading() or m.game.getMusicPath() <> "")
+        return true
+      end if
+      m.musicRequest++
+      m.musicUrl = trackUrl
+      m.musicTask = invalid
+      if not BGE.Urls.isUrl(trackUrl)
+        return m.game.musicPlay(trackUrl, loop, restart)
+      end if
+      if m.game.getMusicPath() <> ""
+        m.game.musicStop()
+      end if
+      task = new BGE.RemoteMusicTask(m.game, m, m.musicRequest, trackUrl, loop)
+      task.download = m.game.assets.getDownloadTask(trackUrl, m.musicDownloadOptions)
+      m.game.assets.addTask(task)
+      m.musicTask = task
+      return true
+    end function
+
+    ' Stops the music, and a track still downloading won't start when it arrives.
+    sub stopMusic()
+      m.musicRequest++
+      m.musicUrl = ""
+      m.musicTask = invalid
+      m.game.musicStop()
+    end sub
+
+    ' Whether the track playMusic() asked for last is still downloading.
+    '
+    ' @return {boolean}
+    function isMusicDownloading() as boolean
+      return m.musicTask <> invalid and not m.musicTask.done
+    end function
+
+    ' Whether `request` (a RemoteMusicTask's) is still the music wanted. Used by RemoteMusicTask.
+    '
+    ' @param {integer} request
+    ' @return {boolean}
+    function isMusicRequest(request as integer) as boolean
+      return request = m.musicRequest
+    end function
+
+  end class
+
+  ' Plays a downloaded track once it arrives, unless other music was asked for meanwhile - see
+  ' `RemoteAssets.playMusic()`.
+  class RemoteMusicTask extends FileLoadTask
+
+    private game as BGE.Game
+    ' The RemoteAssets that queued it (object: a class from this file, see CLAUDE.md)
+    private remote as object
+    private request as integer
+    private loop as boolean
+
+    sub new(game as BGE.Game, remote as object, request as integer, url as string, loop as boolean)
+      super(url)
+      m.name = "music " + url
+      m.game = game
+      m.remote = remote
+      m.request = request
+      m.loop = loop
+    end sub
+
+    override function loadFile(budgetMs as integer) as boolean
+      if not m.remote.isMusicRequest(m.request)
+        return true
+      end if
+      if m.isDownloadedFileBad()
+        m.error = "not an MP3 or WAV file: " + m.source
+        return true
+      end if
+      m.game.musicPlay(m.path, m.loop, true)
+      return true
+    end function
+
+    override function isDownloadedFileBad() as boolean
+      sniffed = BGE.FileTypes.sniffExtension(m.path)
+      return sniffed <> ".mp3" and sniffed <> ".wav"
+    end function
+
+  end class
+
+end namespace

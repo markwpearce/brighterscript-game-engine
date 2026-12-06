@@ -257,6 +257,33 @@ complete. Its share of the progress bar jumps from 0 to done, so give a big down
 download would freeze the game. Given a URL they log an error and return false.
 `game.musicPlay()` does take a URL - the music player streams it.
 
+### Keeping big files out of the package
+
+The BrightScript Simulator won't start a zip over about 7 MB, so music and other big files can
+live on a server instead, downloaded when they're needed. `BGE.RemoteAssets` keeps the base URL
+in one place, and lets the `assetBase=<url>` launch param replace it (to try files that aren't
+published yet):
+
+```brighterscript
+remote = new BGE.RemoteAssets(game, "https://example.com/mygame/", new BGE.LaunchParams(args))
+remote.url("sprites/boss.json") ' https://example.com/mygame/sprites/boss.json
+remote.playMusic("music/town.mp3", true, false)
+```
+
+`playMusic()` downloads the track with `game.assets` (cached like any download), stops the music
+playing now, and starts the track once it arrives, unless other music was asked for meanwhile. A
+failed download, or a file that isn't an MP3 or WAV (a Wi-Fi sign-in page, say), is logged and
+leaves the game without music, so a game works offline. Call `remote.stopMusic()` rather than
+`game.musicStop()`, or a track still downloading starts when it arrives. For anything else, pass
+`remote.url()` to a loader in `onLoad()`, and decide what the game does if it fails (check
+`game.getSpriteAtlas()` and friends in `onCreate()`).
+
+The examples keep these files in the repo, outside `src/` so they aren't packaged, in
+`examples/<name>/remote-assets/`, and fetch them from GitHub
+(`https://raw.githubusercontent.com/markwpearce/brighterscript-game-engine/main/examples/<name>/remote-assets/`).
+Credit them in a `CREDITS.md` there as usual. Until a branch is merged its files 404 on `main`,
+so test it with `assetBase=` set to the branch's URL (`.../brighterscript-game-engine/<branch>/examples/<name>/remote-assets/`).
+
 ## Playing sounds
 
 `game.playSound("boom")` plays a loaded WAV, with an optional volume (0-100) and channel. A new
