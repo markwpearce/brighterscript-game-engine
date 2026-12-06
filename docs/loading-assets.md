@@ -274,7 +274,9 @@ remote.playMusic("music/town.mp3", true, false)
 playing now, and starts the track once it arrives, unless other music was asked for meanwhile. A
 failed download, or a file that isn't an MP3 or WAV (a Wi-Fi sign-in page, say), is logged and
 leaves the game without music, so a game works offline. Call `remote.stopMusic()` rather than
-`game.musicStop()`, or a track still downloading starts when it arrives. For anything else, pass
+`game.musicStop()`, or a track still downloading starts when it arrives. `remote.prefetchMusic(path)`
+downloads a track into the cache without playing it, for one that has to start the moment
+something happens (a boss's ending). For anything else, pass
 `remote.url()` to a loader in `onLoad()`, and decide what the game does if it fails (check
 `game.getSpriteAtlas()` and friends in `onCreate()`).
 
