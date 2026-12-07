@@ -50,12 +50,24 @@ namespace BGE
     ' Per piece, its texture column (invalid for a missing texture) and vertical scale
     protected pieceColumn = [] as dynamic[]
     protected pieceScaleY = [] as float[]
-    ' Per piece cut back (WallsView.pieceClip), which rows of its column it draws: through a
-    ' cursor region moved about the column's bitmap
+    ' Per piece, whether it draws through a cursor region moved about its column's bitmap: cut
+    ' back (WallsView.pieceClip) to some rows of its column, or a merged run of strips several
+    ' columns wide (see finishRun()). Then the texels it draws, and where it's drawn (x, foot,
+    ' horizontal scale: negative mirrors it)
+    protected pieceCut = [] as boolean[]
     private pieceCursor = [] as integer[]
     private pieceClipX = [] as integer[]
     private pieceClipY = [] as integer[]
+    private pieceClipW = [] as integer[]
     private pieceClipH = [] as integer[]
+    private pieceCutX = [] as float[]
+    private pieceCutY = [] as float[]
+    private pieceCutW = [] as float[]
+    ' Per piece merged into a run of strips, the run's first piece; -1 for one drawn alone
+    private pieceRun = [] as integer[]
+    ' Pieces that start a new run whatever their neighbour (a room level's visits), ascending
+    protected runBreaks = [] as integer[]
+    private shadeMerge as boolean = true
     ' Cursor regions, one per segment and mip level (segmentCursors[segment][level] is its
     ' index, -1 for none yet), and where each is now
     private segmentCursors = [] as dynamic[]
@@ -64,6 +76,10 @@ namespace BGE
     private cursorY = [] as integer[]
     private cursorW = [] as integer[]
     private cursorH = [] as integer[]
+    ' each cursor's column bitmap: the level's first column's x, and every column's y and height
+    private cursorBaseX = [] as integer[]
+    private cursorBaseY = [] as integer[]
+    private cursorBaseH = [] as integer[]
     ' Per piece, whether a solid fog strip goes under it, until buildFogRuns() merges it into a run
     private pieceFogUnder = [] as boolean[]
     ' A white column, tinted with the fog colour for fog strips
@@ -396,11 +412,11 @@ namespace BGE
       for i = 0 to fogDrawn - 1
         draw2d.DrawTransformedObject(runX[i], runY[i], runAngle[i], runWidth[i], runScale[i], fogColumn, fogRgba)
       end for
-      pClip = view.pieceClip
+      pCut = m.pieceCut
       for k = view.pieceCount - 1 to 0 step -1
         column = pColumn[k]
         if invalid <> column
-          if pClip[k]
+          if pCut[k]
             m.drawClippedPiece(draw2d, k)
           else
             draw2d.DrawTransformedObject(pX[k], pY[k], pAngle[k], pWidth[k], pScaleY[k], column, rgbas[k])
@@ -413,22 +429,30 @@ namespace BGE
       return drawn + fogDrawn
     end function
 
-    ' Draws piece k (see drawPieces()).
+    ' Draws piece k (see drawPieces()). One merged into a run draws its own strip alone, as the
+    ' run reaches rays the caller didn't ask for.
     private sub drawPiece(rendererObj as Renderer, k as integer)
-      column = m.pieceColumn[k]
+      s = k
+      if m.pieceRun[k] >= 0
+        ' worked out in the spare slot past this walk's pieces
+        s = m.view.pieceCount
+        m.pieceRgba[s] = m.pieceRgba[m.pieceRun[k]]
+        m.pickColumn(k, s)
+      end if
+      column = m.pieceColumn[s]
       if invalid = column
         return
       end if
       view = m.view
-      if m.view.pieceClip[k]
-        m.drawClippedPiece(rendererObj.getDraw2d(), k)
+      if m.pieceCut[s]
+        m.drawClippedPiece(rendererObj.getDraw2d(), s)
       else
-        rendererObj.getDraw2d().DrawTransformedObject(view.pieceX[k], view.pieceY[k], view.pieceAngle[k], view.pieceWidth[k], m.pieceScaleY[k], column, m.pieceRgba[k])
+        rendererObj.getDraw2d().DrawTransformedObject(view.pieceX[k], view.pieceY[k], view.pieceAngle[k], view.pieceWidth[k], m.pieceScaleY[s], column, m.pieceRgba[s])
       end if
       rendererObj.incrementDrawCalls(1)
     end sub
 
-    ' Draws piece k's part of its column (see clipPiece()).
+    ' Draws piece k through its cursor region (see pieceCut).
     '
     ' @param {ifDraw2d} draw2d
     ' @param {integer} k
@@ -437,19 +461,19 @@ namespace BGE
       region = m.cursorRegion[c]
       x = m.pieceClipX[k]
       y = m.pieceClipY[k]
+      w = m.pieceClipW[k]
       h = m.pieceClipH[k]
-      region.Offset(x - m.cursorX[c], y - m.cursorY[c], 1 - m.cursorW[c], h - m.cursorH[c])
+      region.Offset(x - m.cursorX[c], y - m.cursorY[c], w - m.cursorW[c], h - m.cursorH[c])
       m.cursorX[c] = x
       m.cursorY[c] = y
-      m.cursorW[c] = 1
+      m.cursorW[c] = w
       m.cursorH[c] = h
       region.SetPreTranslation(0, -h)
-      view = m.view
-      draw2d.DrawTransformedObject(view.pieceX[k], view.pieceY[k], view.pieceAngle[k], view.pieceWidth[k], m.pieceScaleY[k], region, m.pieceRgba[k])
+      draw2d.DrawTransformedObject(m.pieceCutX[k], m.pieceCutY[k], m.view.pieceAngle[k], m.pieceCutW[k], m.pieceScaleY[k], region, m.pieceRgba[k])
     end sub
 
-    ' Sets piece k to draw only rows texLow..texHigh (fractions up from the foot) of its column.
-    private sub clipPiece(k as integer, n as integer, level as integer, column as roRegion, texLow as float, texHigh as float, length as float)
+    ' Sets slot s to draw piece k's column cut to rows texLow..texHigh (fractions up from the foot).
+    private sub clipPiece(k as integer, s as integer, n as integer, level as integer, column as roRegion, texLow as float, texHigh as float, length as float)
       h = column.GetHeight()
       top = column.GetY()
       y0 = top + Int(h * (1 - texHigh))
@@ -457,8 +481,22 @@ namespace BGE
       if y1 <= y0
         y1 = y0 + 1
       end if
-      x = column.GetX()
-      ' one cursor per segment and mip level
+      view = m.view
+      m.pieceCut[s] = true
+      m.pieceCursor[s] = m.cursorFor(n, level, m.segmentColumns[n][level][0])
+      m.pieceClipX[s] = column.GetX()
+      m.pieceClipY[s] = y0
+      m.pieceClipW[s] = 1
+      m.pieceClipH[s] = y1 - y0
+      m.pieceCutX[s] = view.pieceX[k]
+      m.pieceCutY[s] = view.pieceY[k]
+      m.pieceCutW[s] = view.pieceWidth[k]
+      m.pieceScaleY[s] = length / (y1 - y0)
+    end sub
+
+    ' The cursor region for segment n's columns at a mip level (given the level's first
+    ' column), made on first use.
+    private function cursorFor(n as integer, level as integer, column as roRegion) as integer
       while m.segmentCursors.count() <= n
         m.segmentCursors.push(invalid)
       end while
@@ -474,18 +512,20 @@ namespace BGE
       if c < 0
         c = m.cursorRegion.count()
         levels[level] = c
-        m.cursorRegion.push(CreateObject("roRegion", column.GetBitmap(), x, y0, 1, y1 - y0))
+        x = column.GetX()
+        y = column.GetY()
+        h = column.GetHeight()
+        m.cursorRegion.push(CreateObject("roRegion", column.GetBitmap(), x, y, 1, h))
         m.cursorX.push(x)
-        m.cursorY.push(y0)
+        m.cursorY.push(y)
         m.cursorW.push(1)
-        m.cursorH.push(y1 - y0)
+        m.cursorH.push(h)
+        m.cursorBaseX.push(x)
+        m.cursorBaseY.push(y)
+        m.cursorBaseH.push(h)
       end if
-      m.pieceCursor[k] = c
-      m.pieceClipX[k] = x
-      m.pieceClipY[k] = y0
-      m.pieceClipH[k] = y1 - y0
-      m.pieceScaleY[k] = length / (y1 - y0)
-    end sub
+      return c
+    end function
 
     private sub resetCursors()
       m.segmentCursors = []
@@ -494,6 +534,9 @@ namespace BGE
       m.cursorY = []
       m.cursorW = []
       m.cursorH = []
+      m.cursorBaseX = []
+      m.cursorBaseY = []
+      m.cursorBaseH = []
     end sub
 
     ' Sets each piece's rgba: the tint, lit from its segment's light cache, then faded.
@@ -507,7 +550,7 @@ namespace BGE
         fogColor = fog.color
       end if
       fogStart = fog.silhouetteStartAlpha
-      if fogColor = m.shadeFogColor and fogStart = m.shadeFogStart and m.shadeStamp = m.viewStamp and not m.lightingChangedThisDraw and not m.qualityChangedThisDraw and base = m.shadeBase and d.isShaded = m.shadeShaded and d.ambientBrightness = m.shadeAmbient and d.lightWrap = m.shadeWrap and d.mipmapped = m.shadeMipmapped
+      if fogColor = m.shadeFogColor and fogStart = m.shadeFogStart and m.shadeStamp = m.viewStamp and not m.lightingChangedThisDraw and not m.qualityChangedThisDraw and base = m.shadeBase and d.isShaded = m.shadeShaded and d.ambientBrightness = m.shadeAmbient and d.lightWrap = m.shadeWrap and d.mipmapped = m.shadeMipmapped and d.mergeStrips = m.shadeMerge
         return
       end if
       if d.mipmapped <> m.shadeMipmapped
@@ -530,6 +573,7 @@ namespace BGE
       m.shadeShaded = d.isShaded
       m.shadeAmbient = d.ambientBrightness
       m.shadeWrap = d.lightWrap
+      m.listRunBreaks()
 
       segs = d.segments
       columns = m.segmentColumns
@@ -571,14 +615,21 @@ namespace BGE
       pScaleY = m.pieceScaleY
       pFog = m.pieceFogUnder
       pFogOnly = m.pieceFogOnly
-      for k = rgbas.count() to view.pieceCount - 1
+      ' (one slot spare past the pieces, for drawPiece())
+      for k = rgbas.count() to view.pieceCount
         rgbas.push(base)
         pColumn.push(invalid)
         pScaleY.push(1.0)
+        m.pieceCut.push(false)
         m.pieceCursor.push(0)
         m.pieceClipX.push(0)
         m.pieceClipY.push(0)
+        m.pieceClipW.push(1)
         m.pieceClipH.push(1)
+        m.pieceCutX.push(0.0)
+        m.pieceCutY.push(0.0)
+        m.pieceCutW.push(1.0)
+        m.pieceRun.push(-1)
         pFog.push(false)
         pFogOnly.push(false)
       end for
@@ -592,11 +643,18 @@ namespace BGE
           m.fogColumn = m.createFogColumn()
         end if
       end if
+      ' merged runs (see finishRun()): level strips only, as a run has one lean
+      merge = d.mergeStrips and view.usedLevelPath and not view.usedPitchedPath and not fogs
+      m.shadeMerge = d.mergeStrips
+      pRun = m.pieceRun
+      pCut = m.pieceCut
+      pJoins = view.pieceJoins
       pSeg = view.pieceSegment
       pAlong = view.pieceAlong
       pDepth = view.pieceDepth
       pLength = view.pieceLength
       pX = view.pieceX
+      pY = view.pieceY
       pWidth = view.pieceWidth
       pClip = view.pieceClip
       segTiles = m.segmentTiles
@@ -616,6 +674,22 @@ namespace BGE
       tileOffset = 0.0
       invHeight = 1.0
       fullCount = 0
+      breaks = m.runBreaks
+      nextBreakAt = 0
+      nextBreak = pieceCount
+      if breaks.count() > 0
+        nextBreak = breaks[0]
+      end if
+      ' the run being built: its first (rightmost) and last piece, whether one can join it,
+      ' its colour, its lowest foot and highest top, and whether its first piece has picked a
+      ' column of its own (put off while the next piece is set to join)
+      runFirst = -1
+      runLast = -1
+      runOpen = false
+      runRgba = 0
+      runFoot = 0.0
+      runTop = 0.0
+      runPicked = true
       for k = 0 to pieceCount - 1
         n = pSeg[k]
         u = pAlong[k]
@@ -650,88 +724,134 @@ namespace BGE
           pFog[k] = false
           pFogOnly[k] = false
         end if
-        if fogs and depth >= far
-          ' past the draw distance: only a fog strip, merged with its neighbours below
-          pFogOnly[k] = true
+        if fades and depth > bandStart and not (fogs and depth >= far)
+          alpha = (far - depth) / (far - bandStart)
+          shade = BGE.RendererHelpers.applyAlphaFade(shade, alpha)
+          ' solid fog under it, so the faded wall and the fog add up to fully opaque
+          if fogs and alpha < fogStart
+            pFog[k] = true
+          end if
+        end if
+        if runOpen and shade = runRgba and pJoins[k] and k <> nextBreak
+          ' carries on the run: the walk found it the next strip of the part, its foot and
+          ' length within a pixel of the run's first's
+          runLast = k
           pColumn[k] = invalid
-          rgbas[k] = shade
+          pRun[k] = runFirst
+          y = pY[k]
+          if y > runFoot
+            runFoot = y
+          end if
+          y -= pLength[k]
+          if y < runTop
+            runTop = y
+          end if
         else
-          if fades and depth > bandStart
-            alpha = (far - depth) / (far - bandStart)
-            shade = BGE.RendererHelpers.applyAlphaFade(shade, alpha)
-            ' solid fog under it, so the faded wall and the fog add up to fully opaque
-            if fogs and alpha < fogStart
-              pFog[k] = true
+          if runLast > runFirst
+            m.finishRun(runFirst, runLast, runFoot, runTop, runRgba)
+          else if not runPicked
+            m.pickColumn(runFirst, runFirst)
+          end if
+          if k = nextBreak
+            nextBreakAt++
+            nextBreak = pieceCount
+            if nextBreakAt < breaks.count()
+              nextBreak = breaks[nextBreakAt]
             end if
           end if
+          runFirst = k
+          runLast = k
+          runOpen = false
+          runPicked = true
+          pRun[k] = -1
           rgbas[k] = shade
-          ' the texture column, picked here so drawing is just the draw call
-          if lastLevel >= 0
-            ' how far along the wall each pixel across is, from a neighbouring strip of it (else
-            ' the last one's)
-            x = pX[k]
-            j = k + 1
-            if j >= pieceCount or pSeg[j] <> n or Abs(pX[j] - x) < 0.5
-              j = k - 1
+          if fogs and depth >= far
+            ' past the draw distance: only a fog strip, merged with its neighbours below
+            pFogOnly[k] = true
+            pFog[k] = false
+            pColumn[k] = invalid
+          else if lastLevel >= 0
+            if merge and not pClip[k]
+              runOpen = true
+              runRgba = shade
+              runFoot = pY[k]
+              runTop = runFoot - pLength[k]
+              ' the next piece is set to join: this one's column waits to see if the run grows
+              runPicked = not (k + 1 < pieceCount and pJoins[k + 1])
             end if
-            if j >= 0 and pSeg[j] = n and Abs(pX[j] - x) >= 0.5
-              dudx = (pAlong[j] - u) / (pX[j] - x)
-            end if
-            ' sample the strip's middle, not its left edge
-            width = pWidth[k]
-            u += dudx * width * 0.5
-            if u < 0
-              u = 0.0
-            else if u >= 1
-              ' just short of the end, so a whole number of copies ending there doesn't wrap to
-              ' the first column
-              u = 0.99999
-            end if
-            ' the coarsest level that still has a column or more per strip, so no column is
-            ' skipped outright
-            span = Abs(dudx) * width * texels
-            ' (unrolled: halving span until it's under 1.5 cost a statement per level)
-            level = 0
-            if span >= 1.5
-              if span < 3
-                level = 1
-              else if span < 6
-                level = 2
-              else if span < 12
-                level = 3
+            if runPicked
+              ' the texture column, picked here so drawing is just the draw call: how far along
+              ' the wall each pixel across is, from a neighbouring strip of it (else the last one's)
+              x = pX[k]
+              j = k + 1
+              if j >= pieceCount or pSeg[j] <> n or Abs(pX[j] - x) < 0.5
+                j = k - 1
+              end if
+              if j >= 0 and pSeg[j] = n and Abs(pX[j] - x) >= 0.5
+                dudx = (pAlong[j] - u) / (pX[j] - x)
+              end if
+              ' sample the strip's middle, not its left edge
+              width = pWidth[k]
+              u += dudx * width * 0.5
+              if u < 0
+                u = 0.0
+              else if u >= 1
+                ' just short of the end, so a whole number of copies ending there doesn't wrap to
+                ' the first column
+                u = 0.99999
+              end if
+              ' the coarsest level that still has a column or more per strip, so no column is
+              ' skipped outright
+              span = Abs(dudx) * width * texels
+              ' (unrolled: halving span until it's under 1.5 cost a statement per level)
+              level = 0
+              if span >= 1.5
+                if span < 3
+                  level = 1
+                else if span < 6
+                  level = 2
+                else if span < 12
+                  level = 3
+                else
+                  level = 4
+                  span *= 0.0625
+                  while span >= 1.5 and level < lastLevel
+                    span *= 0.5
+                    level++
+                  end while
+                end if
+                if level > lastLevel
+                  level = lastLevel
+                end if
+              end if
+              if tiles > 0
+                along = u * tiles + tileOffset
+                u = along - int(along)
+              end if
+              ' via the full-size column, as a level with an odd count's last column covers fewer
+              ci = int(u * fullCount)
+              if ci >= fullCount
+                ci = fullCount - 1
+              end if
+              column = segLevels[level][ci >> level]
+              pColumn[k] = column
+              if pClip[k]
+                m.clipPiece(k, k, n, level, column, view.pieceTexLow[k], view.pieceTexHigh[k], pLength[k])
               else
-                level = 4
-                span *= 0.0625
-                while span >= 1.5 and level < lastLevel
-                  span *= 0.5
-                  level++
-                end while
+                pCut[k] = false
+                pScaleY[k] = pLength[k] * invHeight
               end if
-              if level > lastLevel
-                level = lastLevel
-              end if
-            end if
-            if tiles > 0
-              along = u * tiles + tileOffset
-              u = along - int(along)
-            end if
-            ' via the full-size column, as a level with an odd count's last column covers fewer
-            ci = int(u * fullCount)
-            if ci >= fullCount
-              ci = fullCount - 1
-            end if
-            column = segLevels[level][ci >> level]
-            pColumn[k] = column
-            if pClip[k]
-              m.clipPiece(k, n, level, column, view.pieceTexLow[k], view.pieceTexHigh[k], pLength[k])
-            else
-              pScaleY[k] = pLength[k] * invHeight
             end if
           else
             pColumn[k] = invalid
           end if
         end if
       end for
+      if runLast > runFirst
+        m.finishRun(runFirst, runLast, runFoot, runTop, runRgba)
+      else if not runPicked
+        m.pickColumn(runFirst, runFirst)
+      end if
       if fogs
         m.fogRunRgba = fogBase + &hFF
         m.buildFogRuns()
@@ -742,6 +862,253 @@ namespace BGE
         m.fogRunScale.Clear()
         m.fogRunAngle.Clear()
       end if
+    end sub
+
+    ' Fills runBreaks for this walk (none for plain walls).
+    protected sub listRunBreaks()
+    end sub
+
+    ' Sets slot s (k, or the spare one past the pieces) to draw piece k's strip on its own: the
+    ' texture column at its middle, from the coarsest mip level that still has a column or more
+    ' per strip, so no column is skipped outright.
+    private sub pickColumn(k as integer, s as integer)
+      view = m.view
+      n = view.pieceSegment[k]
+      segLevels = m.segmentColumns[n]
+      if invalid = segLevels
+        m.pieceColumn[s] = invalid
+        m.pieceCut[s] = false
+        return
+      end if
+      lastLevel = segLevels.count() - 1
+      fullCount = segLevels[0].count()
+      texels = m.segmentTexels[n]
+      tiles = m.segmentTiles[n]
+      pSeg = view.pieceSegment
+      pAlong = view.pieceAlong
+      pX = view.pieceX
+      u = pAlong[k]
+      x = pX[k]
+      ' how far along the wall each pixel across is, from a neighbouring strip of it
+      dudx = 0.0
+      j = k + 1
+      if j >= view.pieceCount or pSeg[j] <> n or Abs(pX[j] - x) < 0.5
+        j = k - 1
+      end if
+      if j >= 0 and pSeg[j] = n and Abs(pX[j] - x) >= 0.5
+        dudx = (pAlong[j] - u) / (pX[j] - x)
+      end if
+      ' sample the strip's middle, not its left edge
+      width = view.pieceWidth[k]
+      u += dudx * width * 0.5
+      if u < 0
+        u = 0.0
+      else if u >= 1
+        ' just short of the end, so a whole number of copies ending there doesn't wrap to the
+        ' first column
+        u = 0.99999
+      end if
+      level = m.levelFor(Abs(dudx) * width * texels, lastLevel)
+      if tiles > 0
+        along = u * tiles + m.segmentTileOffsets[n]
+        u = along - int(along)
+      end if
+      ' via the full-size column, as a level with an odd count's last column covers fewer
+      ci = int(u * fullCount)
+      if ci >= fullCount
+        ci = fullCount - 1
+      end if
+      column = segLevels[level][ci >> level]
+      m.pieceColumn[s] = column
+      if view.pieceClip[k]
+        m.clipPiece(k, s, n, level, column, view.pieceTexLow[k], view.pieceTexHigh[k], view.pieceLength[k])
+      else
+        m.pieceCut[s] = false
+        m.pieceScaleY[s] = view.pieceLength[k] * m.segmentInvHeights[n]
+      end if
+    end sub
+
+    ' The coarsest mip level (up to lastLevel) with a column or more per strip, for a strip
+    ' spanning `span` full-size columns.
+    private function levelFor(span as float, lastLevel as integer) as integer
+      level = 0
+      if span >= 1.5
+        if span < 3
+          level = 1
+        else if span < 6
+          level = 2
+        else if span < 12
+          level = 3
+        else
+          level = 4
+          span *= 0.0625
+          while span >= 1.5 and level < lastLevel
+            span *= 0.5
+            level++
+          end while
+        end if
+        if level > lastLevel
+          level = lastLevel
+        end if
+      end if
+      return level
+    end function
+
+    ' Draws pieces first..last (neighbours on one wall, right to left, every foot and length
+    ' within a pixel of the first's) as one strip from foot up to top, through the segment's
+    ' cursor region: the texels they span at the level their strips would each pick, so it
+    ' looks as they would, its ends at the nearest whole texels (half a texel, about half a
+    ' strip, out at most, as a strip's own column is). Each copy of a repeated texture it
+    ' crosses is drawn apart, in one of the run's slots (the rest draw nothing). Strips whose
+    ' texels are wider than they are, or a run crossing more copies than it has strips, draw
+    ' alone.
+    private sub finishRun(first as integer, last as integer, foot as float, top as float, rgba as integer)
+      view = m.view
+      pAlong = view.pieceAlong
+      pX = view.pieceX
+      n = view.pieceSegment[first]
+      segLevels = m.segmentColumns[n]
+      fullCount = segLevels[0].count()
+      tiles = m.segmentTiles[n]
+      ' u (0..1 along the wall) at the run's left edge and at its right edge, the first piece's
+      ' right edge less the pixel strips overlap by
+      xL = pX[last]
+      xF = pX[first]
+      xR = xF + view.pieceWidth[first] - 1
+      if xF - xL < 0.5
+        xF = xL + 0.5
+      end if
+      dudx = (pAlong[first] - pAlong[last]) / (xF - xL)
+      uL = pAlong[last]
+      uR = pAlong[first] + dudx * (xR - xF)
+      count = last - first + 1
+      ' full-size texels per strip: under 0.75, a texel is wider than a strip and a run's ends
+      ' would cut texels (which each strip alone doesn't), so its strips draw alone
+      span = Abs(dudx) * (xR - xL + 1) / count * m.segmentTexels[n]
+      if span < 0.75
+        m.drawRunAlone(first, last, rgba)
+        return
+      end if
+      level = m.levelFor(span, segLevels.count() - 1)
+      ' full-size texel positions along the wall, counting copies (one stretched copy: 0..fullCount)
+      copies = 1.0
+      offset = 0.0
+      if tiles > 0
+        copies = tiles
+        offset = m.segmentTileOffsets[n]
+      end if
+      tL = (uL * copies + offset) * fullCount
+      tR = (uR * copies + offset) * fullCount
+      if tR = tL or xR <= xL
+        m.drawRunAlone(first, last, rgba)
+        return
+      end if
+      ' screen x at texel position t is xL + (t - tL) * pxPerTexel (negative when the texture
+      ' runs right to left)
+      pxPerTexel = (xR - xL) / (tR - tL)
+      lo = tL
+      hi = tR
+      if hi < lo
+        lo = tR
+        hi = tL
+      end if
+      ' not past the wall's ends (the run's edges are a pixel or so out)
+      wallLo = offset * fullCount
+      wallHi = (copies + offset) * fullCount
+      if lo < wallLo
+        lo = wallLo
+      end if
+      if hi > wallHi
+        hi = wallHi
+      end if
+      if hi <= lo
+        m.drawRunAlone(first, last, rgba)
+        return
+      end if
+      ' one draw per copy crossed, in the run's slots
+      firstCopy = int(lo / fullCount)
+      lastCopy = int((hi - 0.0001) / fullCount)
+      if lastCopy - firstCopy + 1 > count
+        m.drawRunAlone(first, last, rgba)
+        return
+      end if
+      perTexel = 1 << level
+      levelCount = segLevels[level].count()
+      column = segLevels[level][0]
+      cursor = -1
+      if n < m.segmentCursors.count()
+        levels = m.segmentCursors[n]
+        if invalid <> levels and level < levels.count()
+          cursor = levels[level]
+        end if
+      end if
+      if cursor < 0
+        cursor = m.cursorFor(n, level, column)
+      end if
+      x0 = m.cursorBaseX[cursor]
+      y = m.cursorBaseY[cursor]
+      h = m.cursorBaseH[cursor]
+      scaleY = (foot - top) * m.segmentInvHeights[n]
+      ' a pixel wider at the end away from where it's drawn, so neighbouring draws leave no seam
+      widen = 1.0
+      if pxPerTexel < 0
+        widen = -1.0
+      end if
+      m.pieceRun[first] = first
+      s = first
+      for copy = firstCopy to lastCopy
+        base = copy * fullCount
+        ' this copy's part, in texel positions along the wall
+        a = lo
+        if base > a
+          a = base + 0.0
+        end if
+        b = hi
+        if base + fullCount < b
+          b = base + fullCount + 0.0
+        end if
+        ' the level's whole texels nearest its ends
+        ia = int((a - base) / perTexel + 0.5)
+        ib = int((b - base) / perTexel + 0.5)
+        if ib > levelCount
+          ib = levelCount
+        end if
+        if ia > ib - 1
+          ia = ib - 1
+        end if
+        if ia < 0
+          ia = 0
+          if ib < 1
+            ib = 1
+          end if
+        end if
+        ' the texel at a draws at xA (mirrored, leftward from there, when the texture runs right
+        ' to left)
+        xA = xL + (a - tL) * pxPerTexel
+        xB = xL + (b - tL) * pxPerTexel
+        m.pieceColumn[s] = column
+        m.pieceRgba[s] = rgba
+        m.pieceCut[s] = true
+        m.pieceCursor[s] = cursor
+        m.pieceClipX[s] = x0 + ia
+        m.pieceClipY[s] = y
+        m.pieceClipW[s] = ib - ia
+        m.pieceClipH[s] = h
+        m.pieceCutX[s] = xA
+        m.pieceCutY[s] = foot
+        m.pieceCutW[s] = (xB - xA + widen) / (ib - ia)
+        m.pieceScaleY[s] = scaleY
+        s++
+      end for
+    end sub
+
+    ' Draws pieces first..last each on its own after all (see finishRun()).
+    private sub drawRunAlone(first as integer, last as integer, rgba as integer)
+      for k = first to last
+        m.pieceRun[k] = -1
+        m.pickColumn(k, k)
+        m.pieceRgba[k] = rgba
+      end for
     end sub
 
     ' Merges fog strips into runs of up to maxFogRun touching strips of one wall, each as tall
