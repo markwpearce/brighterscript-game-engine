@@ -19,21 +19,28 @@ Medium quality, 13-14 fps on an Express.
 | Fire | OK (hold to repeat) | R2 |
 | Reload | Replay | X |
 | Pause menu | Back or `*` | Back |
+| Debug info (next level) | Play | Select |
 
 Pause offers Resume, Quality (steps through the render quality levels) and Quit, and shows the
 phone/browser controller's address, `http://<roku ip>:8888`. Open that page in a browser on
 the same network to play with its two sticks and Fire / Reload / Back buttons. On the win and
 death screens OK restarts and Back quits.
 
+Play (or a gamepad's Select) steps through the debug views (`src/source/ShipDebug.bs`), then
+back to Off: FPS and memory panels; + the input panel (raw stick values); + the aim assist's
+rings round each drone (the target's red) and a panel naming the target; + the player's room
+and position on that panel and the occlusion overlay. The panels sit top right, inside the
+title-safe area, and only exist while shown. It doesn't step while the pause menu is open.
+
 ## Launch params
 
 `at=<x>,<z>,<headingDeg>[,<floorY>[,<pitchDeg>]]` (metres) starts there; `tour=1` walks a loop
 through every deck (no damage, ignores input); `spin=1` turns on the spot; `fly=1` swaps in a
 free camera with no collision (fast-forward/rewind or R1/L1 raise and lower it, replay or Y
-resets, and replay also reloads); `where=1` prints the room and position each second;
+resets, and replay also reloads); `where=1` prints the room and position each second and starts the debug cycle at its last level;
 `drones=<n>` places only the first n drones (0 for none) and `drone=<i>` only drone i (from 0); `assist=0` turns aim assist off; `gun=0` hides the gun and `gun=model` draws the live model instead of
 the baked sprite; `gunShade=1` / `gunLight=0` light it with the ship's lights / bake it unlit;
-`quality=<0-4>` (default Medium); `debug=1` FPS panel; `perf=1` PERF console lines and gun
+`quality=<0-4>` (default Medium); `debug=1` starts the debug cycle at its panels and `aimDebug=1` at its aim assist level; `perf=1` PERF console lines and gun
 bake times; `restart=<s>` restarts every s seconds (to check a restart frees the last visit's
 bitmaps, with `rokubot textures`); `fit=stretch`; `splash=0`.
 
