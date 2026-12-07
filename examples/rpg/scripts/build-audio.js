@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Builds examples/rpg's sound effects and music from downloaded sources, using the repo's Roku
 // audio tools (scripts/audio.js, needs ffmpeg). The sources stay outside the repo; see
-// src/sounds/CREDITS.md and src/music/CREDITS.md.
+// src/sounds/CREDITS.md and remote-assets/music/CREDITS.md.
 //
 //   node examples/rpg/scripts/build-audio.js <sourceDir>
 //
@@ -33,15 +33,15 @@ const OUTPUTS = [
   { out: 'sounds/door.wav', from: [`${PACK}/world/door.wav`] },
   { out: 'sounds/gate.wav', from: [`${PACK}/inventory/metal-ringing.wav`, `${PACK}/inventory/chainmail1.wav`] },
   { out: 'sounds/die.wav', from: ['5Hit_Sounds/mp3/die1.mp3'] },
-  { out: 'music/title.mp3', from: ['music/Main Menu.mp3'] },
-  { out: 'music/town.mp3', from: ['music/1. The Market.wav'] },
-  { out: 'music/sewer.mp3', from: ['music/Overture.mp3'] },
-  { out: 'music/castle.mp3', from: ['music/Stealth in the Woods.mp3'] },
+  { out: '../remote-assets/music/title.mp3', from: ['music/Main Menu.mp3'] },
+  { out: '../remote-assets/music/town.mp3', from: ['music/1. The Market.wav'] },
+  { out: '../remote-assets/music/sewer.mp3', from: ['music/Overture.mp3'] },
+  { out: '../remote-assets/music/castle.mp3', from: ['music/Stealth in the Woods.mp3'] },
   // Boss Fight is two pieces separated by silence at 84.99-86.82s (npm run audio -- silences):
   // the fight loops, the ending plays once.
-  { out: 'music/boss_loop.mp3', from: ['music/bosstheme_WO_low.mp3'], end: 84.99 },
-  { out: 'music/boss_end.mp3', from: ['music/bosstheme_WO_low.mp3'], start: 86.82 },
-  { out: 'music/credits.mp3', from: ['music/victory.mp3'] },
+  { out: '../remote-assets/music/boss_loop.mp3', from: ['music/bosstheme_WO_low.mp3'], end: 84.99 },
+  { out: '../remote-assets/music/boss_end.mp3', from: ['music/bosstheme_WO_low.mp3'], start: 86.82 },
+  { out: '../remote-assets/music/credits.mp3', from: ['music/victory.mp3'] },
 ];
 
 function main() {

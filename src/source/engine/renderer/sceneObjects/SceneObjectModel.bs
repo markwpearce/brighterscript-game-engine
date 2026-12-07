@@ -149,6 +149,11 @@ namespace BGE
     ' a deep model: parallax a frame's step already outgrows), and how many the last backoff was
     private stripBackoff as integer = 0
     private stripBackoffLength as integer = 0
+    ' turning frames still to draw straight to the canvas, after a capture taken while turning
+    ' was redrawn without ever being reused (turning too fast for one to hold), and how many the
+    ' last backoff was
+    private turnBackoff as integer = 0
+    private turnBackoffLength as integer = 0
 
     sub new(name as string, drawableObj as DrawableModel)
       super(name, drawableObj, SceneObjectType.Model)
@@ -296,15 +301,18 @@ namespace BGE
     end function
 
     ' While moving, a model draws straight to the canvas: textured faces as columns, solid
-    ' ones as plain fills (#452). With an impostor, only while the model itself turns or is
-    ' scaled, which no capture can follow; while just the camera or the model moves, it draws
-    ' into its temp bitmap to capture it.
+    ' ones as plain fills (#452). With an impostor, while the camera or the model moves or
+    ' turns, it draws into its temp bitmap to capture it, unless no capture can follow (not a
+    ' Camera3d, or a transform that isn't affine) or it's turning too fast for one to hold.
     protected override function canDrawAsColumns(drawMode as SceneObjectDrawMode) as boolean
       if not m.isFlatQuadColumnMode(drawMode)
         return false
       end if
-      if not m.drawable.useImpostor or m.impostorTooNear or m.orientationVersion <> m.lastDrawOrientationVersion
+      if not m.drawable.useImpostor or m.impostorTooNear
         return true
+      end if
+      if m.orientationVersion <> m.lastDrawOrientationVersion
+        return not m.impostorFollowsMoves or m.meshLinear.count() <> 9 or m.turnBackoff > 0
       end if
       return not m.impostorFollowsMoves and m.transformVersion <> m.lastDrawTransformVersion
     end function
@@ -358,6 +366,20 @@ namespace BGE
     end function
 
     private sub captureImpostor(rendererObj as BGE.Renderer, origin as BGE.Math.Vector, drawMode as SceneObjectDrawMode)
+      previous = m.impostorCapture
+      turning = m.turnedSinceLastDraw()
+      if turning and invalid <> previous and previous.turningCapture and not previous.reused
+        ' the last capture taken while turning was never reused: back off capturing, longer each time
+        if m.turnBackoffLength = 0
+          m.turnBackoffLength = 1
+        else if m.turnBackoffLength < 16
+          m.turnBackoffLength *= 2
+        end if
+        m.turnBackoff = m.turnBackoffLength
+      else if not turning
+        ' stopped long enough to redraw: the next turn starts with a short backoff again
+        m.turnBackoffLength = 0
+      end if
       m.impostorCapture = invalid
       if m.impostorTooNear
         ' no capture is reused while it stays this close
@@ -374,6 +396,13 @@ namespace BGE
       samples.tx = translation[0]
       samples.ty = translation[1]
       samples.tz = translation[2]
+      ' the transform's 3x3 (invalid if not affine), so a turn can be followed in the model's frame
+      samples.linear = invalid
+      if m.meshLinear.count() = 9
+        samples.linear = m.meshLinear
+      end if
+      samples.turningCapture = turning
+      samples.reused = false
       samples.geometryVersion = m.drawable.geometryVersion
       samples.drawMode = drawMode
       samples.triangleSkipSize = rendererObj.qualitySettings.triangleSkipSize
@@ -389,7 +418,7 @@ namespace BGE
       end if
       ' no hints while backing off, or while the model moves (only the single blit follows a
       ' moved model): no strip attempt will use them
-      samples.movingCapture = m.movedSinceLastDraw()
+      samples.movingCapture = turning or m.movedSinceLastDraw()
       if m.drawable.useImpostorStrips and m.stripBackoff = 0 and not samples.movingCapture
         start = 0
         if rendererObj.profileStages
@@ -1040,31 +1069,44 @@ namespace BGE
     end function
 
     ' The bounding box corners' canvas x and y this frame and the direction from the camera
-    ' to their centre, or invalid if one won't project.
-    private function projectImpostorSamples(rendererObj as BGE.Renderer) as roAssociativeArray
+    ' to their centre, or invalid if one won't project. `points` replaces the corners (a turned
+    ' model's capture corners, carried round with it).
+    private function projectImpostorSamples(rendererObj as BGE.Renderer, points = invalid as BGE.Math.Vector[]) as roAssociativeArray
       if rendererObj.camera.name <> "Camera3d"
         return invalid
       end if
-      points = m.getBoundingPointsThisFrame(rendererObj.camera)
+      if invalid = points
+        points = m.getBoundingPointsThisFrame(rendererObj.camera)
+      end if
       if points.count() = 0 or not (rendererObj.camera as Camera3d).projectPointsWithDepth(points, m.impostorProjected)
         return invalid
       end if
+      ' inlined: this runs for every moving model each frame
       xs = [] as float[]
       ys = [] as float[]
-      centre = BGE.Math.VectorOps.create()
-      for i = 0 to points.count() - 1
-        xs.push(m.impostorProjected[i * 3])
-        ys.push(m.impostorProjected[i * 3 + 1])
-        BGE.Math.VectorOps.plusEquals(centre, points[i])
+      projected = m.impostorProjected
+      sumX = 0.0
+      sumY = 0.0
+      sumZ = 0.0
+      count = points.count()
+      for i = 0 to count - 1
+        xs.push(projected[i * 3])
+        ys.push(projected[i * 3 + 1])
+        point = points[i]
+        sumX += point.x
+        sumY += point.y
+        sumZ += point.z
       end for
-      centre = BGE.Math.VectorOps.scale(centre, 1.0 / points.count())
-      direction = BGE.Math.VectorOps.subtract(centre, rendererObj.camera.position)
+      inverseCount = 1.0 / count
+      centre = {x: sumX * inverseCount, y: sumY * inverseCount, z: sumZ * inverseCount}
+      camPos = rendererObj.camera.position
+      direction = {x: centre.x - camPos.x, y: centre.y - camPos.y, z: centre.z - camPos.z}
       BGE.Math.VectorOps.normalize(direction)
       ' the same direction relative to where the camera looks: turning the camera moves the model
       ' across the view, and a capture from near the edge is skewed by the projection
       viewDirection = BGE.Math.Matrix44.multVecMatrix(centre, rendererObj.camera.worldToCamera)
       BGE.Math.VectorOps.normalize(viewDirection)
-      return {xs: xs, ys: ys, direction: direction, viewDirection: viewDirection}
+      return {xs: xs, ys: ys, direction: direction, viewDirection: viewDirection, points: points, centre: centre}
     end function
 
     ' The blit of the captured rendering that fits this frame, or invalid: a scale and
@@ -1074,9 +1116,11 @@ namespace BGE
       if invalid = capture or m.drawsOccluderExactly()
         return m.missImpostor("noCapture")
       end if
-      ' the box fit only follows the camera - a model turning in place can keep the same box
-      if capture.orientationVersion <> m.orientationVersion or capture.geometryVersion <> m.drawable.geometryVersion or capture.drawMode <> drawMode
+      if capture.geometryVersion <> m.drawable.geometryVersion or capture.drawMode <> drawMode
         return m.missImpostor("changed")
+      end if
+      if capture.orientationVersion <> m.orientationVersion
+        return m.attemptTurnedImpostor(renderObj, capture, drawMode)
       end if
       ' A model that only moved is seen as if the camera had moved the other way (#915), from
       ' `eye` in the capture's frame, though the light reaching it changed.
@@ -1103,14 +1147,100 @@ namespace BGE
       if invalid = samples
         return m.missImpostor("project")
       end if
-      settings = renderObj.qualitySettings
       ' which faces show, and their shading, depend on the direction the model is seen from
       cosine = BGE.Math.VectorOps.dotProduct(samples.direction, capture.direction)
+      return m.fitImpostor(renderObj, capture, samples, cosine, moved, drawMode)
+    end function
+
+    ' attemptImpostor() for a model turned or scaled since its capture (#915). The camera is
+    ' taken into the capture's frame through the model's own (row vectors: a point now goes
+    ' (p - tNow) * inverse(LNow) * LCapture + tCapture), so the checks are the ones a camera
+    ' moving round a still model gets, and the capture's box corners are carried round with
+    ' the model, so the fit follows the same points of it.
+    private function attemptTurnedImpostor(renderObj as Renderer, capture as roAssociativeArray, drawMode as SceneObjectDrawMode) as TransformTempBitmapDetails
+      if invalid = capture.linear or m.meshLinear.count() <> 9
+        return m.missImpostor("changed")
+      end if
+      ' kept on the capture while the model holds this turn
+      if capture.relativeVersion <> m.orientationVersion
+        toNow = BGE.ImpostorFit.relativeLinear(capture.linear, m.meshLinear)
+        toCapture = BGE.ImpostorFit.relativeLinear(m.meshLinear, capture.linear)
+        if invalid = toNow or invalid = toCapture
+          return m.missImpostor("changed")
+        end if
+        capture.toNow = toNow
+        capture.toCapture = toCapture
+        capture.relativeVersion = m.orientationVersion
+      end if
+      toNow = capture.toNow
+      toCapture = capture.toCapture
+      translation = m.transformationMatrix[3]
+      tx = translation[0]
+      ty = translation[1]
+      tz = translation[2]
+      camPos = renderObj.camera.position
+      x = camPos.x - tx
+      y = camPos.y - ty
+      z = camPos.z - tz
+      eye = {x: x * toCapture[0] + y * toCapture[3] + z * toCapture[6] + capture.tx, y: x * toCapture[1] + y * toCapture[4] + z * toCapture[7] + capture.ty, z: x * toCapture[2] + y * toCapture[5] + z * toCapture[8] + capture.tz}
+      settings = renderObj.qualitySettings
+      ' the direction it's seen from, in the capture's frame; checked first, as a model turning
+      ' too fast for its capture misses here
+      centre = capture.centre
+      dx = centre.x - eye.x
+      dy = centre.y - eye.y
+      dz = centre.z - eye.z
+      length = Sqr(dx * dx + dy * dy + dz * dz)
+      if length = 0
+        return m.missImpostor("angle")
+      end if
+      d = capture.direction
+      cosine = (dx * d.x + dy * d.y + dz * d.z) / length
+      if cosine < Cos(settings.modelImpostorMaxAngleDegrees * BGE.Math.PI / 180)
+        return m.missImpostor("angle")
+      end if
+      if m.drawable.isShaded and invalid <> capture.lights and renderObj.getPreparedLights().count() > 0
+        ' the light reaching it now, turned into the capture's frame
+        lights = m.snapshotLights(renderObj)
+        for each light in lights
+          d = light.toLight
+          if invalid <> d
+            turned = BGE.Math.VectorOps.create(d.x * toCapture[0] + d.y * toCapture[3] + d.z * toCapture[6], d.x * toCapture[1] + d.y * toCapture[4] + d.z * toCapture[7], d.x * toCapture[2] + d.y * toCapture[5] + d.z * toCapture[8])
+            BGE.Math.VectorOps.normalize(turned)
+            light.toLight = turned
+          end if
+        end for
+        if not BGE.Lighting.lightSnapshotsFit(capture.lights, lights, settings.modelImpostorMaxAngleDegrees, settings.modelImpostorMaxLightChange)
+          return m.missImpostor("light")
+        end if
+      end if
+      if m.drawable.impostorRedrawOnNewFace and invalid <> capture.hiddenPlanes and m.hiddenPlaneInView(eye, capture.hiddenPlanes, m.drawable.impostorNewFaceMinArea)
+        return m.missImpostor("newFace")
+      end if
+      points = [] as BGE.Math.Vector[]
+      for each p in capture.points
+        x = p.x - capture.tx
+        y = p.y - capture.ty
+        z = p.z - capture.tz
+        points.push({x: x * toNow[0] + y * toNow[3] + z * toNow[6] + tx, y: x * toNow[1] + y * toNow[4] + z * toNow[7] + ty, z: x * toNow[2] + y * toNow[5] + z * toNow[8] + tz})
+      end for
+      samples = m.projectImpostorSamples(renderObj, points)
+      if invalid = samples
+        return m.missImpostor("project")
+      end if
+      return m.fitImpostor(renderObj, capture, samples, cosine, true, drawMode)
+    end function
+
+    ' The rest of attemptImpostor(): fits the capture's box corners to `samples`, the view
+    ' direction having turned by `cosine`. `followed`: the model moved or turned since the
+    ' capture, which only the single blit follows.
+    private function fitImpostor(renderObj as Renderer, capture as roAssociativeArray, samples as roAssociativeArray, cosine as float, followed as boolean, drawMode as SceneObjectDrawMode) as TransformTempBitmapDetails
+      settings = renderObj.qualitySettings
       diagonal = m.getVisibleDiagonal(renderObj, samples.xs, samples.ys)
       ' with strips as the middle tier, the single blit may hand over to them sooner; their
       ' hints are where the model was, so a model that moved takes the single blit or a redraw
       ' (and one captured while moving has none, till a redraw once it stops)
-      useStrips = m.drawable.useImpostorStrips and not moved and not capture.movingCapture
+      useStrips = m.drawable.useImpostorStrips and not followed and not capture.movingCapture
       blitAngle = settings.modelImpostorMaxAngleDegrees
       blitError = m.getImpostorAllowedError(settings.modelImpostorError, diagonal, drawMode)
       if useStrips
@@ -1150,6 +1280,9 @@ namespace BGE
             return m.missImpostor("clipped")
           end if
           capture.fit = {kind: "rotate", params: p, residual: fit.residual}
+          capture.reused = true
+          m.turnBackoff = 0
+          m.turnBackoffLength = 0
           origin = BGE.ImpostorFit.mapRotateScale(p, capture.originX, capture.originY)
           ' DrawTransformedObject turns counterclockwise on screen, the fit's angle clockwise (y down)
           return {origin: origin, rotation: -p.rotation, scaleX: p.scaleX, scaleY: p.scaleY}
@@ -1225,7 +1358,7 @@ namespace BGE
       end if
       ' without strips, nothing can reuse a capture of a model too deep for the single blit; nor
       ' while the model itself moves, which only the single blit follows
-      stripsFollow = m.drawable.useImpostorStrips and not m.movedSinceLastDraw()
+      stripsFollow = m.drawable.useImpostorStrips and not m.movedSinceLastDraw() and not m.turnedSinceLastDraw()
       return not stripsFollow and m.impostorDepthRatio > m.getImpostorBlitMaxDepthRatio(settings)
     end function
 
@@ -1275,8 +1408,38 @@ namespace BGE
     ' bigger than anything on screen.
     private function getVisibleDiagonal(rendererObj as BGE.Renderer, xs as float[], ys as float[]) as float
       frame = rendererObj.camera.frameSize
-      width = BGE.Math.Min(BGE.Math.arrayMax(xs), frame.x) - BGE.Math.Max(BGE.Math.arrayMin(xs), 0)
-      height = BGE.Math.Min(BGE.Math.arrayMax(ys), frame.y) - BGE.Math.Max(BGE.Math.arrayMin(ys), 0)
+      loX = xs[0]
+      hiX = loX
+      loY = ys[0]
+      hiY = loY
+      for i = 1 to xs.count() - 1
+        x = xs[i]
+        if x < loX
+          loX = x
+        else if x > hiX
+          hiX = x
+        end if
+        y = ys[i]
+        if y < loY
+          loY = y
+        else if y > hiY
+          hiY = y
+        end if
+      end for
+      if hiX > frame.x
+        hiX = frame.x
+      end if
+      if loX < 0
+        loX = 0
+      end if
+      if hiY > frame.y
+        hiY = frame.y
+      end if
+      if loY < 0
+        loY = 0
+      end if
+      width = hiX - loX
+      height = hiY - loY
       if width <= 0 or height <= 0
         return 0
       end if
@@ -1736,6 +1899,9 @@ namespace BGE
       keptThroughLightChange = m.keepImpostorThroughSmallLightChange(rendererObj)
       m.impostorTooNear = false
       m.impostorDepthRatio = 0.0
+      if m.orientationVersion = m.lastDrawOrientationVersion
+        m.turnBackoff = 0
+      end if
       ' columns while nothing will try the capture this frame (as before #915)
       m.impostorFollowsMoves = rendererObj.camera.name = "Camera3d" and not rendererObj.computeOverlapClusters and not m.cachedDrawingInvalidated()
       if m.drawable.useImpostor and m.objMovedInRelationToCamera(rendererObj.camera)
@@ -1823,7 +1989,12 @@ namespace BGE
         ' the impostor isn't drawing this frame, and the bitmap is sized from the canvas bounds
         m.projectCanvasFaces(rendererObj, drawMode)
       end if
+      backingOff = m.turnBackoff > 0
       drawn = super.performDraw(rendererObj, drawMode)
+      if backingOff
+        ' a frame of the backoff drawn straight to the canvas
+        m.turnBackoff--
+      end if
       m.markDrawn()
       return drawn
     end function
@@ -1846,6 +2017,11 @@ namespace BGE
       end if
       translation = m.transformationMatrix[3]
       return translation[0] <> m.lastDrawTx or translation[1] <> m.lastDrawTy or translation[2] <> m.lastDrawTz
+    end function
+
+    ' Whether the model turned or was scaled since its last draw (not before its first).
+    private function turnedSinceLastDraw() as boolean
+      return m.hasLastDrawTranslation and m.orientationVersion <> m.lastDrawOrientationVersion
     end function
 
     protected override sub releaseCachedDrawings()
@@ -1943,10 +2119,21 @@ namespace BGE
       end if
       outX.Clear()
       outY.Clear()
+      ' BGE.ImpostorFit.mapRotateScale(), inlined
+      p = capture.fit.params
+      c = Cos(p.rotation)
+      s = Sin(p.rotation)
+      fromCx = p.fromCentreX
+      fromCy = p.fromCentreY
+      toCx = p.toCentreX
+      toCy = p.toCentreY
+      scaleX = p.scaleX
+      scaleY = p.scaleY
       for i = 0 to xs.count() - 1
-        point = BGE.ImpostorFit.mapRotateScale(capture.fit.params, xs[i], ys[i])
-        outX.push(point.x)
-        outY.push(point.y)
+        sx = (xs[i] - fromCx) * scaleX
+        sy = (ys[i] - fromCy) * scaleY
+        outX.push(c * sx - s * sy + toCx)
+        outY.push(s * sx + c * sy + toCy)
       end for
     end sub
 
