@@ -18,7 +18,9 @@ const HOT_DIRS = [
     'src/source/engine/renderer',
     'src/source/engine/colliders',
     'src/source/engine/drawables',
-    'src/source/engine/navigation'
+    'src/source/engine/navigation',
+    'src/source/engine/controller',
+    'src/source/engine/sceneFlow'
 ];
 
 function listFiles(dir) {
@@ -67,8 +69,9 @@ function splitLine(line) {
     return { code: code, comment: '' };
 }
 
-const ASSIGNMENT = /^\s*[A-Za-z_][\w.]*(\[[^\]]*\])*\s*(=|\+=|-=|\*=|\/=)(?!=)\s*(.*)$/;
-const SIMPLE_OPERAND = /^\(*\s*([A-Za-z_]\w*|-?[\d.]+[!#&]?|"\s*"|true|false|invalid)\s*\)*$/i;
+const ASSIGNMENT = /^\s*[A-Za-z_]\w*(\.\w+|\[[^\]]*\])*\s*(=|\+=|-=|\*=|\/=)(?!=)\s*(.*)$/;
+// names and literals (with unary `-`/`not`): bsc turns these into a bslib_coalesce() call
+const SIMPLE_OPERAND = /^\(*\s*(-|not\s+)?\s*([A-Za-z_]\w*[$%!#&]?|[\d.]+(e[+-]?\d+)?[!#&]?|&h[0-9a-f]+&?|"\s*"|true|false|invalid)\s*\)*$/i;
 
 // True when bsc lowers this line's `??` to statements: the only `??`, at the top level of an
 // assignment's value, with an operand that isn't a plain name or literal (those become a
@@ -99,7 +102,34 @@ function isLoweredAssignment(code) {
         return false;
     }
     const consequent = before.trim().slice(leadingParens);
-    const alternate = value.slice(at + 2).trim().replace(/\)+$/, '');
+    // the group must close the value: `x = (a.b ?? 0) - c` is not lowered
+    const rest = value.slice(at + 2);
+    let inner = 0;
+    let closes = 0;
+    let end = rest.length;
+    for (let i = 0; i < rest.length; i++) {
+        const c = rest[i];
+        if (closes > 0) {
+            if (c === ')') {
+                closes++;
+            } else if (!/\s/.test(c)) {
+                return false;
+            }
+        } else if (c === '(' || c === '[' || c === '{') {
+            inner++;
+        } else if (c === ')' || c === ']' || c === '}') {
+            if (inner > 0) {
+                inner--;
+            } else {
+                closes = 1;
+                end = i;
+            }
+        }
+    }
+    if (closes !== leadingParens) {
+        return false;
+    }
+    const alternate = rest.slice(0, end).trim();
     return !(SIMPLE_OPERAND.test(consequent) && SIMPLE_OPERAND.test(alternate));
 }
 
