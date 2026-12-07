@@ -19,7 +19,8 @@ namespace BGE
     ' This frame's strips and the depth windows that hide things behind walls.
     view as BGE.WallsView
 
-    ' Rays in the fan and strips drawn by the last draw, and how many of those were fog strips
+    ' Rays in the fan and strips drawn by the last draw (draw calls: a split strip counts each
+    ' piece, see RenderQualitySettings.wallMaxSubStrips), and how many of those were fog strips
     ' (see BGE.Fog)
     raysLastFrame as integer = 0
     stripsDrawnLastFrame as integer = 0
@@ -51,8 +52,8 @@ namespace BGE
     protected pieceColumn = [] as dynamic[]
     protected pieceScaleY = [] as float[]
     ' Per piece, whether it draws through a cursor region moved about its column's bitmap: cut
-    ' back (WallsView.pieceClip) to some rows of its column, or a merged run of strips several
-    ' columns wide (see finishRun()). Then the texels it draws, and where it's drawn (x, foot,
+    ' back (WallsView.pieceClip) to some rows of its column, split along its length (see
+    ' drawSplitPiece()), or a merged run of strips several columns wide (see finishRun()). Then the texels it draws, and where it's drawn (x, foot,
     ' horizontal scale: negative mirrors it)
     protected pieceCut = [] as boolean[]
     private pieceCursor = [] as integer[]
@@ -80,6 +81,23 @@ namespace BGE
     private cursorBaseX = [] as integer[]
     private cursorBaseY = [] as integer[]
     private cursorBaseH = [] as integer[]
+    ' Pieces marked split (or pieceCut by a split), so the next shade unmarks them
+    private cutPieces = [] as integer[]
+    ' Per piece, whether it's split along its length (see drawSplitPiece()), and its camera z
+    ' per unit of forward depth at the foot and top of its whole wall
+    private pieceSplit = [] as boolean[]
+    private pieceZFoot = [] as float[]
+    private pieceZTop = [] as float[]
+    ' Set by shadePieces() for drawSplitPiece(): 1 / (4 * the error allowed), most sub-strips
+    ' a strip takes, the canvas rows strips are split over, and the last split's cursor (-1
+    ' segment for none yet this shade)
+    private splitErrorScale as float = 0.0
+    private splitMaxCount as integer = 2
+    private splitTop as float = 0.0
+    private splitBottom as float = 0.0
+    private splitCursorSegment as integer = -1
+    private splitCursorLevel as integer = 0
+    private splitCursor as integer = 0
     ' Per piece, whether a solid fog strip goes under it, until buildFogRuns() merges it into a run
     private pieceFogUnder = [] as boolean[]
     ' A white column, tinted with the fog colour for fog strips
@@ -417,11 +435,11 @@ namespace BGE
         column = pColumn[k]
         if invalid <> column
           if pCut[k]
-            m.drawClippedPiece(draw2d, k)
+            drawn += m.drawCutPiece(draw2d, k)
           else
             draw2d.DrawTransformedObject(pX[k], pY[k], pAngle[k], pWidth[k], pScaleY[k], column, rgbas[k])
+            drawn++
           end if
-          drawn++
         end if
       end for
       m.fogStripsDrawnLastFrame = fogDrawn
@@ -445,14 +463,182 @@ namespace BGE
       end if
       view = m.view
       if m.pieceCut[s]
-        m.drawClippedPiece(rendererObj.getDraw2d(), s)
+        rendererObj.incrementDrawCalls(m.drawCutPiece(rendererObj.getDraw2d(), s))
       else
         rendererObj.getDraw2d().DrawTransformedObject(view.pieceX[k], view.pieceY[k], view.pieceAngle[k], view.pieceWidth[k], m.pieceScaleY[s], column, m.pieceRgba[s])
+        rendererObj.incrementDrawCalls(1)
       end if
-      rendererObj.incrementDrawCalls(1)
     end sub
 
-    ' Draws piece k through its cursor region (see pieceCut).
+    ' Draws piece k through its cursor region: cut back (clipPiece()), merged (finishRun()) or split
+    ' (drawSplitPiece()).
+    '
+    ' @param {ifDraw2d} draw2d
+    ' @param {integer} k
+    ' @return {integer} how many draws it took
+    protected function drawCutPiece(draw2d as ifDraw2d, k as integer) as integer
+      if m.pieceSplit[k]
+        return m.drawSplitPiece(draw2d, k)
+      end if
+      m.drawClippedPiece(draw2d, k)
+      return 1
+    end function
+
+    ' Draws piece k in sub-strips along its length, enough that none strays from perspective by
+    ' more than the quality's wallMaxAffineErrorPixels. Only the part on the canvas's rows is
+    ' split, evenly; each sub-strip ends on a whole texel row, placed exactly, and one of n
+    ' strays about 1 / n^2 as far as the whole.
+    '
+    ' @return {integer} how many draws it took
+    private function drawSplitPiece(draw2d as ifDraw2d, k as integer) as integer
+      ' (#952: pitched, a strip's depth changes along it and one drawn whole bends its texture;
+      ' worked out here, as only these pieces need it)
+      view = m.view
+      column = m.pieceColumn[k]
+      zFoot = m.pieceZFoot[k]
+      zTop = m.pieceZTop[k]
+      texLow = 0.0
+      texHigh = 1.0
+      ' (a cut-back piece's z are already its drawn part's, see shadePieces())
+      clipped = view.pieceClip[k]
+      if clipped
+        texLow = view.pieceTexLow[k]
+        texHigh = view.pieceTexHigh[k]
+      end if
+      ' 1/z along the drawn strip, the foot's as 1, is 1 + s * (rho - 1) at s of the way up
+      rho = zFoot / zTop
+      dw = rho - 1
+      length = view.pieceLength[k]
+      angle = view.pieceAngle[k]
+      radians = angle * 0.0174532925
+      ' foot to top on the canvas (a strip's lean is atan2(-dx, -dy) of that)
+      dirY = -Cos(radians) * length
+      fy = view.pieceY[k]
+      ' the part on the canvas's rows (pitched strips lean too little for the sides to matter)
+      s0 = 0.0
+      s1 = 1.0
+      if dirY < -0.5 or dirY > 0.5
+        a = (m.splitTop - fy) / dirY
+        b = (m.splitBottom - fy) / dirY
+        if a > b
+          swap = a
+          a = b
+          b = swap
+        end if
+        if a > 0
+          s0 = a
+        end if
+        if b < 1
+          s1 = b
+        end if
+      end if
+      count = 0
+      if s0 < s1
+        w0 = 1 + dw * s0
+        w1 = 1 + dw * s1
+        if w1 > w0
+          ratio = w1 / w0
+        else
+          ratio = w0 / w1
+        end if
+        visible = (s1 - s0) * length
+        ' one affine strip of n strays visible * (ratio - 1) / (4 n^2) at most
+        count = -Int(-sqr(visible * (ratio - 1) * m.splitErrorScale))
+        if count > m.splitMaxCount
+          count = m.splitMaxCount
+        end if
+        if count > visible * 0.25
+          count = Int(visible * 0.25)
+        end if
+      end if
+      rgba = m.pieceRgba[k]
+      width = view.pieceWidth[k]
+      if count < 2
+        if clipped
+          m.drawClippedPiece(draw2d, k)
+        else
+          draw2d.DrawTransformedObject(view.pieceX[k], fy, angle, width, m.pieceScaleY[k], column, rgba)
+        end if
+        return 1
+      end if
+      colTop = column.GetY()
+      colHeight = column.GetHeight()
+      ' rows along the drawn part, and the row at its foot: row = rowFoot - v * rowSpan, where v
+      ' (0 at the foot, 1 at the top) is s * rho / (1 + s * dw)
+      rowSpan = colHeight * (texHigh - texLow)
+      rowFoot = colTop + colHeight * (1 - texLow)
+      invRowSpan = 1 / rowSpan
+      ' the ends round outward (the foot down the texture, the top up it), so the sub-strips
+      ' still cover the canvas; the rows between to the nearest, each then placed exactly
+      ' (a cut-back foot's row is fractional: rounding down past it would leave a gap)
+      rowBelow = -Int(-(rowFoot - s0 * rho / (1 + s0 * dw) * rowSpan))
+      colBottom = colTop + colHeight
+      if rowBelow > colBottom
+        rowBelow = colBottom
+      end if
+      v = (rowFoot - rowBelow) * invRowSpan
+      sBelow = v / (rho - v * dw)
+      lastRow = Int(rowFoot - s1 * rho / (1 + s1 * dw) * rowSpan)
+      if lastRow < colTop
+        lastRow = colTop
+      end if
+      dirX = -Sin(radians) * length
+      fx = view.pieceX[k]
+      ' each sub-strip hangs from its top (no pre-translation), so only its rows change
+      c = m.pieceCursor[k]
+      region = m.cursorRegion[c]
+      x = column.GetX()
+      region.Offset(x - m.cursorX[c], 0, 1 - m.cursorW[c], 0)
+      region.SetPreTranslation(0, 0)
+      curY = m.cursorY[c]
+      curH = m.cursorH[c]
+      sStep = (s1 - s0) / count
+      ' each but the lowest reaches a pixel further down, under the one below, so no seam shows
+      ' (only when opaque: a faded strip would blend that row twice)
+      overlap = 0.0
+      seamOverlap = 0.0
+      if (rgba and &hFF) = &hFF
+        seamOverlap = 1.0
+      end if
+      drawn = 0
+      for j = 1 to count
+        if j < count
+          s = s0 + sStep * j
+          row = Int(rowFoot - s * rho / (1 + s * dw) * rowSpan + 0.5)
+        else
+          row = lastRow
+        end if
+        if row < rowBelow
+          v = (rowFoot - row) * invRowSpan
+          s = v / (rho - v * dw)
+          rows = rowBelow - row
+          region.Offset(0, row - curY, 0, rows - curH)
+          curY = row
+          curH = rows
+          draw2d.DrawTransformedObject(fx + dirX * s, fy + dirY * s, angle, width, ((s - sBelow) * length + overlap) / rows, region, rgba)
+          drawn++
+          overlap = seamOverlap
+          sBelow = s
+          rowBelow = row
+        end if
+      end for
+      m.cursorX[c] = x
+      m.cursorY[c] = curY
+      m.cursorW[c] = 1
+      m.cursorH[c] = curH
+      if drawn = 0
+        ' one texel row covers the whole visible part: drawn whole, it's exact anyway
+        if clipped
+          m.drawClippedPiece(draw2d, k)
+        else
+          draw2d.DrawTransformedObject(fx, fy, angle, width, m.pieceScaleY[k], column, rgba)
+        end if
+        return 1
+      end if
+      return drawn
+    end function
+
+    ' Draws piece k's cut-back or merged strip through its cursor region (see pieceCut).
     '
     ' @param {ifDraw2d} draw2d
     ' @param {integer} k
@@ -483,7 +669,7 @@ namespace BGE
       end if
       view = m.view
       m.pieceCut[s] = true
-      m.pieceCursor[s] = m.cursorFor(n, level, m.segmentColumns[n][level][0])
+      m.pieceCursor[s] = m.cursorFor(n, level)
       m.pieceClipX[s] = column.GetX()
       m.pieceClipY[s] = y0
       m.pieceClipW[s] = 1
@@ -494,9 +680,9 @@ namespace BGE
       m.pieceScaleY[s] = length / (y1 - y0)
     end sub
 
-    ' The cursor region for segment n's columns at a mip level (given the level's first
-    ' column), made on first use.
-    private function cursorFor(n as integer, level as integer, column as roRegion) as integer
+    ' The cursor region for segment n's columns at a mip level, made on first use from the
+    ' level's first column (finishRun() offsets from its x).
+    private function cursorFor(n as integer, level as integer) as integer
       while m.segmentCursors.count() <= n
         m.segmentCursors.push(invalid)
       end while
@@ -512,6 +698,7 @@ namespace BGE
       if c < 0
         c = m.cursorRegion.count()
         levels[level] = c
+        column = m.segmentColumns[n][level][0]
         x = column.GetX()
         y = column.GetY()
         h = column.GetHeight()
@@ -632,7 +819,36 @@ namespace BGE
         m.pieceRun.push(-1)
         pFog.push(false)
         pFogOnly.push(false)
+        m.pieceSplit.push(false)
+        m.pieceZFoot.push(-1.0)
+        m.pieceZTop.push(-1.0)
       end for
+      ' last shade's split pieces (merging and cutting back set pieceCut for every piece they draw)
+      pCut = m.pieceCut
+      pSplit = m.pieceSplit
+      pZFoot = m.pieceZFoot
+      pZTop = m.pieceZTop
+      cuts = m.cutPieces
+      for each i in cuts
+        pCut[i] = false
+        pSplit[i] = false
+      end for
+      cuts.Clear()
+      ' a pitched walk's strips change depth along them: those straying too far from
+      ' perspective are split (see drawSplitPiece())
+      maxError = rendererObj.qualitySettings.wallMaxAffineErrorPixels
+      splits = view.usedPitchedPath and maxError > 0 and rendererObj.qualitySettings.wallMaxSubStrips >= 2
+      pFz = view.slopeRowFz
+      pUz = view.slopeRowUz
+      if splits
+        m.splitErrorScale = 1 / (4 * maxError)
+        m.splitMaxCount = rendererObj.qualitySettings.wallMaxSubStrips
+        m.splitTop = -8.0
+        m.splitBottom = camera.frameSize.y + 8
+        m.splitCursorSegment = -1
+      end if
+      pSlopeLow = view.pieceSlopeLow
+      pSlopeHigh = view.pieceSlopeHigh
       ' fog strips: solid under pieces whose fade alpha is below fogStart, and alone past
       ' the draw distance
       fogs = fogColor >= 0
@@ -647,7 +863,6 @@ namespace BGE
       merge = d.mergeStrips and view.usedLevelPath and not view.usedPitchedPath and not fogs
       m.shadeMerge = d.mergeStrips
       pRun = m.pieceRun
-      pCut = m.pieceCut
       pJoins = view.pieceJoins
       pSeg = view.pieceSegment
       pAlong = view.pieceAlong
@@ -840,6 +1055,45 @@ namespace BGE
               else
                 pCut[k] = false
                 pScaleY[k] = pLength[k] * invHeight
+              end if
+              ' (a pitched walk never merges, so its pieces all pick their column here)
+              if splits
+                ' how far one affine strip strays from perspective, at most: length * (q - 1) /
+                ' (q + 1) for q the square root of its ends' depth ratio, about length * |zF - zT|
+                ' / (2 * (zF + zT)) (camera z along the strip is pFz + e * pUz times its forward
+                ' depth)
+                zFoot = pFz + pSlopeLow[k] * pUz
+                zTop = pFz + pSlopeHigh[k] * pUz
+                ' a cut-back piece only draws texLow..texHigh of its wall (z is affine in that
+                ' too): its wall's top is often behind the camera, but the drawn part isn't
+                if pClip[k]
+                  dz = zTop - zFoot
+                  zTop = zFoot + dz * view.pieceTexHigh[k]
+                  zFoot = zFoot + dz * view.pieceTexLow[k]
+                end if
+                ' (both ends in front: else it's drawn as it is)
+                if zFoot * depth < -0.01 and zTop * depth < -0.01
+                  stray = pLength[k] * Abs(zFoot - zTop) / (-2 * (zFoot + zTop))
+                else
+                  stray = 0.0
+                end if
+                if stray > maxError
+                  pSplit[k] = true
+                  pZFoot[k] = zFoot
+                  pZTop[k] = zTop
+                  cuts.push(k)
+                  ' a piece cut back already has its cursor
+                  if not pClip[k]
+                    pCut[k] = true
+                    ' the last split's, most often this one's (pieces come wall by wall)
+                    if n <> m.splitCursorSegment or level <> m.splitCursorLevel
+                      m.splitCursorSegment = n
+                      m.splitCursorLevel = level
+                      m.splitCursor = m.cursorFor(n, level)
+                    end if
+                    m.pieceCursor[k] = m.splitCursor
+                  end if
+                end if
               end if
             end if
           else
@@ -1043,7 +1297,7 @@ namespace BGE
         end if
       end if
       if cursor < 0
-        cursor = m.cursorFor(n, level, column)
+        cursor = m.cursorFor(n, level)
       end if
       x0 = m.cursorBaseX[cursor]
       y = m.cursorBaseY[cursor]

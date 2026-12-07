@@ -1326,8 +1326,9 @@ screen closes it down to its foot. A closed ray costs nothing more, and the walk
 every ray is closed. So cost follows screen coverage, not the wall count, and a short wall lets
 taller walls behind it show. Strips draw far to near, leaning with the camera's pitch so wall
 feet stay planted on a `DrawablePlane` floor. With a still camera the walk is reused. Strips past
-`wallLodDistanceFraction` of the draw distance cover two rays each (see
-[Render quality](/render-quality)).
+`wallLodDistanceFraction` of the draw distance cover two rays each, and with the camera pitched
+a near strip is drawn in pieces (`wallMaxAffineErrorPixels`, `wallMaxSubStrips`) so its texture
+doesn't bend (see [Render quality](/render-quality)).
 
 To draw your own floors and ceilings between the walls, set `view.recordSurfaces = true` on the
 walls' scene object (`BGE.SceneObjectWalls`) and call its `prepareView(renderer)` after
