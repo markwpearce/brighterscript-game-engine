@@ -249,6 +249,22 @@ it is. Every ray still closes exactly, so hiding and floors are unchanged.
 | High   | 0.6                       |
 | Ultra  | 1 (never)                 |
 
+With the camera pitched, a wall strip's depth changes along it, so its texture, stretched
+evenly from foot to top, bends away from where perspective puts it: most on near walls, where
+horizontal detail sags (#952). A strip straying more than `wallMaxAffineErrorPixels` is drawn
+in up to `wallMaxSubStrips` pieces, each ending on a whole texel row placed exactly; n pieces
+stray about 1 / n² as far as one, and each costs a draw. Near walls nearly always need it once
+the camera pitches, so on a Roku Express (firstPerson's corridor, Medium) 2 pieces took
+35° down from 10.9 to 8.8 fps and 15° down from 17.9 to 12.7. A level camera never splits.
+
+| Level  | `wallMaxAffineErrorPixels` | `wallMaxSubStrips` |
+| ------ | -------------------------- | ------------------ |
+| Basic  | 16                         | 2                  |
+| Low    | 12                         | 2                  |
+| Medium | 8                          | 2                  |
+| High   | 3                          | 4                  |
+| Ultra  | 1.5                        | 8                  |
+
 A [voxel terrain](/voxel-terrain) marches `voxelColumns` screen columns, each taking
 `voxelBandSteps` depth steps before its step doubles. Its cost is about columns x steps
 (~4 µs each on a Roku Ultra), so these are its two levers.
