@@ -1307,7 +1307,11 @@ a wall are drawn into one tall column texture (at most `maxColumnHeight` pixels;
 stretch fewer copies), so a strip is always one draw. Far off, where one strip covers several
 of the texture's columns, it draws from a narrower copy whose columns average them, so the
 pattern doesn't shimmer as you move toward or away from a wall (`mipmapped`, on by default; it
-costs about twice the texture's memory). Replace walls with `setSegments()` (also
+costs about twice the texture's memory). With a level camera, neighbouring strips of one wall
+whose foot and top line up to within a pixel (a wall square to the view, or a far one) draw as
+one, several texture columns wide, which roughly halves the draws in a room level and shows the
+texture's columns where they fall rather than one per strip (`mergeStrips`, on by default;
+strips whose texture columns are wider than a strip still draw one by one). Replace walls with `setSegments()` (also
 after changing them in place) and textures with `setTextures()`. `color`, `alpha` and `flash()` work as on other drawables.
 
 How it draws (`BGE.WallsView`): nothing is raycast. The segments go into a 2D BSP when set
