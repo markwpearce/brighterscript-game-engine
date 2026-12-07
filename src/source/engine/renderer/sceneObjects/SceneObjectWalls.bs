@@ -447,27 +447,106 @@ namespace BGE
       return drawn + fogDrawn
     end function
 
-    ' Draws piece k (see drawPieces()). One merged into a run draws its own strip alone, as the
-    ' run reaches rays the caller didn't ask for.
+    ' Draws piece k (see drawPieces()). One merged into a run draws the run cut to its own strip,
+    ' as the run reaches rays the caller didn't ask for.
     private sub drawPiece(rendererObj as Renderer, k as integer)
-      s = k
-      if m.pieceRun[k] >= 0
-        ' worked out in the spare slot past this walk's pieces
-        s = m.view.pieceCount
-        m.pieceRgba[s] = m.pieceRgba[m.pieceRun[k]]
-        m.pickColumn(k, s)
+      runFirst = m.pieceRun[k]
+      if runFirst >= 0
+        rendererObj.incrementDrawCalls(m.drawRunPart(rendererObj.getDraw2d(), runFirst, k))
+        return
       end if
-      column = m.pieceColumn[s]
+      column = m.pieceColumn[k]
       if invalid = column
         return
       end if
       view = m.view
-      if m.pieceCut[s]
-        rendererObj.incrementDrawCalls(m.drawCutPiece(rendererObj.getDraw2d(), s))
+      if m.pieceCut[k]
+        rendererObj.incrementDrawCalls(m.drawCutPiece(rendererObj.getDraw2d(), k))
       else
-        rendererObj.getDraw2d().DrawTransformedObject(view.pieceX[k], view.pieceY[k], view.pieceAngle[k], view.pieceWidth[k], m.pieceScaleY[s], column, m.pieceRgba[s])
+        rendererObj.getDraw2d().DrawTransformedObject(view.pieceX[k], view.pieceY[k], view.pieceAngle[k], view.pieceWidth[k], m.pieceScaleY[k], column, m.pieceRgba[k])
         rendererObj.incrementDrawCalls(1)
       end if
+    end sub
+
+    ' Draws piece k of the merged run starting at piece runFirst: the run's draws (see finishRun())
+    ' cut to k's strip, every texel where the run put it, so a redrawn strip matches the pixels
+    ' beside it. A texel the strip's edges cut is drawn narrower (a column is one colour across).
+    '
+    ' @return {integer} how many draws it took
+    private function drawRunPart(draw2d as ifDraw2d, runFirst as integer, k as integer) as integer
+      view = m.view
+      left = view.pieceX[k]
+      right = left + view.pieceWidth[k]
+      pRun = m.pieceRun
+      pColumn = m.pieceColumn
+      pieceCount = view.pieceCount
+      drawn = 0
+      ' the run's draws are in its first slots, drawn last to first as drawPieces() does (each
+      ' overlaps the one before by a pixel)
+      s = runFirst
+      while s + 1 < pieceCount and pRun[s + 1] = runFirst and invalid <> pColumn[s + 1]
+        s++
+      end while
+      while s >= runFirst
+        cutX = m.pieceCutX[s]
+        cutW = m.pieceCutW[s]
+        w = m.pieceClipW[s]
+        ' the strip's edges in texels from the draw's first (texel i spans i..i+1)
+        f0 = (left - cutX) / cutW
+        f1 = (right - cutX) / cutW
+        if f0 > f1
+          swap = f0
+          f0 = f1
+          f1 = swap
+        end if
+        if f0 < 0
+          f0 = 0.0
+        end if
+        if f1 > w
+          f1 = w + 0.0
+        end if
+        if f0 < f1
+          iFirst = Int(f0)
+          iLast = -Int(-f1) - 1
+          if iLast > w - 1
+            iLast = w - 1
+          end if
+          if iFirst > iLast
+            iFirst = iLast
+          end if
+          if iFirst = iLast
+            m.drawRunTexels(draw2d, s, iFirst, 1, cutX + f0 * cutW, (f1 - f0) * cutW)
+            drawn++
+          else
+            m.drawRunTexels(draw2d, s, iFirst, 1, cutX + f0 * cutW, (iFirst + 1 - f0) * cutW)
+            if iLast > iFirst + 1
+              m.drawRunTexels(draw2d, s, iFirst + 1, iLast - iFirst - 1, cutX + (iFirst + 1) * cutW, cutW)
+              drawn++
+            end if
+            m.drawRunTexels(draw2d, s, iLast, 1, cutX + iLast * cutW, (f1 - iLast) * cutW)
+            drawn += 2
+          end if
+        end if
+        s--
+      end while
+      return drawn
+    end function
+
+    ' Draws `count` texels of run draw s's region from its texel i, from x at scaleX each
+    ' (negative mirrors them leftward from x).
+    private sub drawRunTexels(draw2d as ifDraw2d, s as integer, i as integer, count as integer, x as float, scaleX as float)
+      c = m.pieceCursor[s]
+      region = m.cursorRegion[c]
+      rx = m.pieceClipX[s] + i
+      ry = m.pieceClipY[s]
+      h = m.pieceClipH[s]
+      region.Offset(rx - m.cursorX[c], ry - m.cursorY[c], count - m.cursorW[c], h - m.cursorH[c])
+      m.cursorX[c] = rx
+      m.cursorY[c] = ry
+      m.cursorW[c] = count
+      m.cursorH[c] = h
+      region.SetPreTranslation(0, -h)
+      draw2d.DrawTransformedObject(x, m.pieceCutY[s], m.view.pieceAngle[s], scaleX, m.pieceScaleY[s], region, m.pieceRgba[s])
     end sub
 
     ' Draws piece k through its cursor region: cut back (clipPiece()), merged (finishRun()) or split
@@ -802,8 +881,7 @@ namespace BGE
       pScaleY = m.pieceScaleY
       pFog = m.pieceFogUnder
       pFogOnly = m.pieceFogOnly
-      ' (one slot spare past the pieces, for drawPiece())
-      for k = rgbas.count() to view.pieceCount
+      for k = rgbas.count() to view.pieceCount - 1
         rgbas.push(base)
         pColumn.push(invalid)
         pScaleY.push(1.0)
@@ -1211,9 +1289,10 @@ namespace BGE
 
     ' Sets pieces first..last (neighbours on one wall, right to left, every foot and length
     ' within a pixel of the first's) to draw as one strip from foot up to top, through the
-    ' segment's cursor region: the texels they span, one draw per copy of a repeated texture
-    ' crossed, in the run's first slots (the rest draw nothing). Strips whose texels are wider
-    ' than they are, or a run crossing more copies than it has strips, draw alone.
+    ' segment's cursor region: the texels they span, placed in perspective, one draw per copy
+    ' of a repeated texture crossed (more where one draw would stray over a pixel), in the run's
+    ' first slots (the rest draw nothing). Strips whose texels are wider than they are, or a run
+    ' needing more draws than it has strips, draw alone.
     private sub finishRun(first as integer, last as integer, foot as float, top as float, rgba as integer)
       view = m.view
       pAlong = view.pieceAlong
@@ -1222,17 +1301,23 @@ namespace BGE
       segLevels = m.segmentColumns[n]
       fullCount = segLevels[0].count()
       tiles = m.segmentTiles[n]
-      ' u (0..1 along the wall) at the run's left edge and at its right edge, the first piece's
-      ' right edge less the pixel strips overlap by
+      ' u (0..1 along the wall) and forward depth at the left (last) and first piece's x
       xL = pX[last]
       xF = pX[first]
+      ' the run's right edge: the first piece's, less the pixel strips overlap by
       xR = xF + view.pieceWidth[first] - 1
       if xF - xL < 0.5
         xF = xL + 0.5
       end if
-      dudx = (pAlong[first] - pAlong[last]) / (xF - xL)
       uL = pAlong[last]
-      uR = pAlong[first] + dudx * (xR - xF)
+      uF = pAlong[first]
+      zL = view.pieceDepth[last]
+      zF = view.pieceDepth[first]
+      if zL <= 0 or zF <= 0
+        zL = 1.0
+        zF = 1.0
+      end if
+      dudx = (uF - uL) / (xF - xL)
       count = last - first + 1
       ' full-size texels per strip: under 0.75, a texel is wider than a strip and a run's ends
       ' would cut texels (which each strip alone doesn't), so its strips draw alone
@@ -1255,14 +1340,27 @@ namespace BGE
         offset = m.segmentTileOffsets[n]
       end if
       tL = (uL * copies + offset) * fullCount
-      tR = (uR * copies + offset) * fullCount
-      if tR = tL or xR <= xL
+      tF = (uF * copies + offset) * fullCount
+      dt = tF - tL
+      if dt = 0 or xR <= xL
         m.drawRunAlone(first, last, rgba)
         return
       end if
-      ' screen x at texel position t is xL + (t - tL) * pxPerTexel (negative when the texture
-      ' runs right to left)
-      pxPerTexel = (xR - xL) / (tR - tL)
+      ' in perspective (#957): with g = (t - tL) / dt, forward depth along the wall is
+      ' zL + g * (zF - zL), and texel position t is at x = xL + spanX * g * zF / that depth
+      ' (1/depth is affine across the canvas)
+      spanX = xF - xL
+      invDt = 1 / dt
+      dz = zF - zL
+      sR = (xR - xL) / spanX
+      ' the run's right edge is past the first piece's x: extrapolated, the wall's depth there
+      ' is zL * zF / denom, so a steeply receding run with denom <= 0 has no right edge in front
+      denom = zF - sR * dz
+      if denom <= 0
+        m.drawRunAlone(first, last, rgba)
+        return
+      end if
+      tR = tL + dt * sR * zL / denom
       lo = tL
       hi = tR
       if hi < lo
@@ -1282,7 +1380,7 @@ namespace BGE
         m.drawRunAlone(first, last, rgba)
         return
       end if
-      ' one draw per copy crossed, in the run's slots
+      ' one draw per copy crossed (more for a copy straying from perspective), in the run's slots
       firstCopy = int(lo / fullCount)
       lastCopy = int((hi - 0.0001) / fullCount)
       if lastCopy - firstCopy + 1 > count
@@ -1307,8 +1405,9 @@ namespace BGE
       h = m.cursorBaseH[cursor]
       scaleY = (foot - top) * m.segmentInvHeights[n]
       ' a pixel wider at the end away from where it's drawn, so neighbouring draws leave no seam
+      ' (negative when the texture runs right to left: mirrored, leftward from where it's drawn)
       widen = 1.0
-      if pxPerTexel < 0
+      if dt < 0
         widen = -1.0
       end if
       m.pieceRun[first] = first
@@ -1340,23 +1439,56 @@ namespace BGE
             ib = 1
           end if
         end if
-        ' the texel at a draws at xA (mirrored, leftward from there, when the texture runs right
-        ' to left)
-        xA = xL + (a - tL) * pxPerTexel
-        xB = xL + (b - tL) * pxPerTexel
-        m.pieceColumn[s] = column
-        m.pieceRgba[s] = rgba
-        m.pieceCut[s] = true
-        m.pieceCursor[s] = cursor
-        m.pieceClipX[s] = x0 + ia
-        m.pieceClipY[s] = y
-        m.pieceClipW[s] = ib - ia
-        m.pieceClipH[s] = h
-        m.pieceCutX[s] = xA
-        m.pieceCutY[s] = foot
-        m.pieceCutW[s] = (xB - xA + widen) / (ib - ia)
-        m.pieceScaleY[s] = scaleY
-        s++
+        ' the texel at a draws at xA, the one at b ends at xB
+        ga = (a - tL) * invDt
+        gb = (b - tL) * invDt
+        za = zL + ga * dz
+        zb = zL + gb * dz
+        xA = xL + spanX * ga * zF / za
+        xB = xL + spanX * gb * zF / zb
+        ' one draw maps its texels affinely, straying about width * |zb - za| / (2 (za + zb))
+        ' from perspective; n draws stray 1 / n^2 as far, so split one straying over a pixel
+        stray = (xB - xA) * (zb - za) / (2 * (za + zb))
+        pieces = 1
+        if stray > 1 or stray < -1
+          pieces = -Int(-Sqr(Abs(stray)))
+          if pieces > ib - ia
+            pieces = ib - ia
+          end if
+        end if
+        ' an earlier copy's split may have used the slots a later copy needs
+        if s + pieces - 1 > last
+          m.drawRunAlone(first, last, rgba)
+          return
+        end if
+        i0 = ia
+        xI0 = xA
+        for j = 1 to pieces
+          if j = pieces
+            i1 = ib
+            xI1 = xB
+          else
+            ' whole texels, each end placed in perspective
+            i1 = ia + int((ib - ia) * j / pieces)
+            g = (base + i1 * perTexel - tL) * invDt
+            xI1 = xL + spanX * g * zF / (zL + g * dz)
+          end if
+          m.pieceColumn[s] = column
+          m.pieceRgba[s] = rgba
+          m.pieceCut[s] = true
+          m.pieceCursor[s] = cursor
+          m.pieceClipX[s] = x0 + i0
+          m.pieceClipY[s] = y
+          m.pieceClipW[s] = i1 - i0
+          m.pieceClipH[s] = h
+          m.pieceCutX[s] = xI0
+          m.pieceCutY[s] = foot
+          m.pieceCutW[s] = (xI1 - xI0 + widen) / (i1 - i0)
+          m.pieceScaleY[s] = scaleY
+          s++
+          i0 = i1
+          xI0 = xI1
+        end for
       end for
     end sub
 
