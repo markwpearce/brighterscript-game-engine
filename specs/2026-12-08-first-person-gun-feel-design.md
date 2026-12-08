@@ -28,8 +28,8 @@ and the muzzle's world position (the camera-space muzzle offset through the came
 
 ### Sound
 
-Mono WAVs in `src/sounds/`, built with `npm run audio -- sfx` and credited in
-`src/sounds/CREDITS.md`:
+Mono WAVs in `src/sounds/`, built by `tools/prepare-gun-feel.js` (through `scripts/audio.js`'s
+`buildSfx()`, as `npm run audio -- sfx`) and credited in the example's `CREDITS.md`:
 
 | Sound | Source | License |
 | --- | --- | --- |
@@ -69,7 +69,7 @@ No decals: their cost would grow with every hit.
 
 Replace the hand-drawn star with three frames of "Muzzle Large Fire" from Reactorcore's
 [Muzzle Effects](https://opengameart.org/content/gun-muzzle-flash-effects-fire-and-ion-and-melee)
-pack (CC0). `tools/prepare-assets.sh` crops the three from the sheet, rotates them to point
+pack (CC0). `tools/prepare-gun-feel.js` (sharp; no ImageMagick) takes the pack's three frames, rotates them to point
 from the muzzle's rest screen position towards the crosshair (a fixed angle, measured from the
 rest pose), and saves `src/images/muzzle_1..3.webp`. Each shot shows one at random, ~1.5x
 today's size. The flash's 60 ms also lifts the gun's tint (already per frame, no bake).
@@ -80,8 +80,19 @@ today's size. The flash's 60 ms also lifts the gun's tint (already per frame, no
 - View kick: the camera pitches up ~0.6° a shot, easing back over ~150 ms.
 - Shake: a short decaying jitter per shot, stronger on a kill.
 
-Both are an offset Gun applies to the camera after the controls update it, and removes before
-they next run, so aim, movement and AimAssist never see it.
+Both are a `ViewKick` (pitch and yaw offsets) the gun advances each frame. Entities update
+newest first, so the gun runs before the Player, which applies the camera, and the renderer sets
+the camera up before any draw hook: so the Player (or the scene, flying) adds the kick when it
+applies the camera. The controls' yaw and pitch never change, so aim, movement and AimAssist
+never see it.
+
+### Spray
+
+Shots aren't pixel perfect: each goes in a random direction inside a cone round the aim (after
+AimAssist bends it). The cone blooms with sustained fire: ~0.3° for the first shot after a
+pause, ~0.35° wider each shot after, at most ~2.3°, easing back to the base in about half a
+second off the trigger. The tracer and impact follow the sprayed shot. The crosshair doesn't
+show the cone (YAGNI for now).
 
 ### Hit marker
 
