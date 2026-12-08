@@ -4,13 +4,9 @@
 ' reskin of it, to the Roku Channel Store or any other game store.
 
 import "../Level/ShipLevel.bs"
+import "GunLighting.bs"
 import "ShotTarget.bs"
 
-' How much brighter the bake is lit than the scene when tinted, so the tint can brighten it by
-' darkening less.
-const TINT_HEADROOM = 1.5
-' the arms' render is their look in this much less than full light
-const ARMS_GAIN = 1.5
 
 ' What MainScene hands the gun when it adds it.
 interface GunArgs extends roAssociativeArray
@@ -58,14 +54,6 @@ interface GunSight extends roAssociativeArray
   room as integer
 end interface
 
-' When a lit sprite is baked again within a room (gunRelightPolicy()): once the view has turned
-' by turnDegrees or the eye moved moveMetres since the last bake, at least minSeconds after it.
-interface GunRelight extends roAssociativeArray
-  turnDegrees as float
-  moveMetres as float
-  minSeconds as float
-end interface
-
 ' A bake's canvas and renderer, and the image it replaced, kept a few frames (see bake()).
 interface GunBakeHold extends roAssociativeArray
   frames as integer
@@ -77,10 +65,11 @@ end interface
 ' The held gun, in the view layer, bottom right: it bobs while walking, kicks on each shot with a
 ' 60 ms muzzle flash, and dips while reloading. The gun model, drawn every frame it moves, cost
 ' ~17 ms a frame on a Roku Ultra, so by default it's baked into an image (from the same pose)
-' and that's what moves. The bake is lit by the ship's lights as they fall on the eye, and done
-' again as soon as the eye enters another light zone at Medium quality and up (at Basic and Low
-' the tint alone follows it), so the gun takes each area's light. It's tinted each frame by the
-' light at the eye (updateTint()), so it follows turning and walking with no bake. Optionally
+' and that's what moves. At Medium quality and up the bake is lit by the ship's lights as they
+' fall on the eye, and done again as soon as the eye enters another light zone, fading in over
+' the last bake, so the gun takes each area's light. At Basic and Low it's baked flat, once
+' (gunBakesFlat()). Either way it's tinted each frame by the light at the eye (updateTint()),
+' so it follows turning and walking with no bake. Optionally
 ' (relight), at Medium and up it's also baked again within a room once the view has turned or
 ' moved a way (gunRelightPolicy()). Fire ("fire", held for automatic) 5
 ' rounds a second from a 30-round magazine; "reload", or firing empty, reloads in 1.2 s.
@@ -136,6 +125,8 @@ class Gun extends BGE.GameEntity
   ' and seconds since
   private roomZones = [] as integer[]
   private bakedZone = -1
+  ' lit: whether the image was baked flat (gunBakesFlat())
+  private bakedFlat = false
   private sinceBake = 0.0
   ' lit: the view and eye at the last bake
   private bakedFacingX = 0.0
@@ -150,8 +141,11 @@ class Gun extends BGE.GameEntity
   private relight as GunRelight = invalid
   private relightCos = 1.0
   private bakeHolds = [] as GunBakeHold[]
+  ' lit: the bake a fresh one (held) is fading in over, and how far through the fade (0-1)
+  private fading as BGE.Drawable = invalid
+  private fadeProgress = 0.0
   ' tint: the ship's lights prepared at the last bake, the light the bake used (per channel,
-  ' already scaled by TINT_HEADROOM), and the tint shown, eased (0-1 per channel)
+  ' gunBakedLight()), and the tint shown, eased (0-1 per channel)
   private tint = false
   private tintLights = [] as BGE.Lighting.PreparedLight[]
   private tintBakedR = 1.0
@@ -258,9 +252,6 @@ class Gun extends BGE.GameEntity
       m.tintBack = BGE.Math.VectorOps.create(0, 0, 1)
       if m.lit
         m.roomZones = m.ship.roomLightZones(1.6 * u)
-        if m.room >= 0
-          m.bakedZone = m.roomZones[m.room]
-        end if
       end if
       m.held = m.bake()
       if m.tint
@@ -332,6 +323,10 @@ class Gun extends BGE.GameEntity
     end if
     m.bakeTarget = invalid
     m.bakeHolds = [] as GunBakeHold[]
+    if invalid <> m.fading
+      m.game.getViewLayer().remove(m.fading)
+      m.fading = invalid
+    end if
     ' a scene change has already cleared the view layer; a direct destroyEntity() hasn't
     if invalid <> m.held
       m.game.getViewLayer().remove(m.held)
@@ -347,6 +342,15 @@ class Gun extends BGE.GameEntity
     m.model = invalid
     m.bakeModel = invalid
     m.muzzleFlash = invalid
+  end sub
+
+  ' A lit, tinted bake swaps between flat (Basic, Low) and lit by the ship's lights (Medium up).
+  override sub onQualityChanged(level as BGE.RenderQualityLevel)
+    if m.lit and invalid <> m.held
+      if gunBakesFlat(m.tint, level) <> m.bakedFlat
+        m.rebake()
+      end if
+    end if
   end sub
 
   ' Lets the gun shoot a target (a drone); it drops out once destroyed.
@@ -427,24 +431,31 @@ class Gun extends BGE.GameEntity
         end if
       end for
     end if
+    if invalid <> m.fading
+      ' bobAmount: the walking pace, eased, 0-1 (pose())
+      m.fadeProgress += dt / gunFadeSeconds(m.bobAmount)
+      if m.fadeProgress >= 1
+        m.endFade()
+      else
+        m.held.alpha = 255 * m.fadeProgress
+      end if
+    end if
     ' only into another light zone: stair steps and doorways share their neighbours' light
     if m.lit and m.room >= 0
       m.sinceBake += dt
-      ' at once, but not again within 0.3 s: lingering in a doorway between zones. Basic and
-      ' Low leave it to the tint.
+      ' at once, but not again within 0.3 s: lingering in a doorway between zones. A flat bake
+      ' (Basic and Low) has no zone's light to change.
       if m.roomZones[m.room] <> m.bakedZone
-        if m.sinceBake >= 0.3
-          if not m.tint or m.game.renderQuality.getLevel() >= BGE.RenderQualityLevel.medium
-            m.bakedZone = m.roomZones[m.room]
-            m.rebake()
-          end if
+        if m.sinceBake >= 0.3 and not m.bakedFlat
+          m.rebake()
         end if
       else if m.relightOn
         m.relightIfTurned()
       end if
-      if m.tint
-        m.updateTint(dt)
-      end if
+    end if
+    ' no room needed: the light at the eye still changes out of every room (fly=1)
+    if m.tint
+      m.updateTint(dt)
     end if
     if not m.canFire
       m.pose(dt)
@@ -619,24 +630,16 @@ class Gun extends BGE.GameEntity
   end function
 
   ' tint: eases the bake's tint toward the light now over the light it was baked in. A tint
-  ' can only darken, so the bake is made TINT_HEADROOM brighter (lightsFromEye()).
+  ' can only darken, so a lit bake is made TINT_HEADROOM brighter and a flat one full bright
+  ' (lightsFromEye()).
   private sub updateTint(dt as float)
     if invalid = m.held
       return
     end if
     now = m.tintLightNow()
-    r = 1.0
-    if m.tintBakedR > 0
-      r = BGE.Math.Min(now.x / m.tintBakedR, 1)
-    end if
-    g = 1.0
-    if m.tintBakedG > 0
-      g = BGE.Math.Min(now.y / m.tintBakedG, 1)
-    end if
-    b = 1.0
-    if m.tintBakedB > 0
-      b = BGE.Math.Min(now.z / m.tintBakedB, 1)
-    end if
+    r = gunTintChannel(now.x, m.tintBakedR)
+    g = gunTintChannel(now.y, m.tintBakedG)
+    b = gunTintChannel(now.z, m.tintBakedB)
     ease = BGE.Math.Min(dt * 8, 1)
     m.tintR += (r - m.tintR) * ease
     m.tintG += (g - m.tintG) * ease
@@ -647,11 +650,11 @@ class Gun extends BGE.GameEntity
       m.held.color = color
     end if
     if invalid <> m.arms
-      ' the arms are rendered in full light: theirs is the light now (eased as the gun's),
-      ' full from 1 / ARMS_GAIN
-      r = BGE.Math.Min(m.tintR * m.tintBakedR / TINT_HEADROOM * ARMS_GAIN, 1)
-      g = BGE.Math.Min(m.tintG * m.tintBakedG / TINT_HEADROOM * ARMS_GAIN, 1)
-      b = BGE.Math.Min(m.tintB * m.tintBakedB / TINT_HEADROOM * ARMS_GAIN, 1)
+      ' the arms are rendered in full light: theirs is the light now, eased as the gun's (its
+      ' tint times the light its bake was drawn in)
+      r = BGE.Math.Min(m.tintR * m.tintBakedR, 1)
+      g = BGE.Math.Min(m.tintG * m.tintBakedG, 1)
+      b = BGE.Math.Min(m.tintB * m.tintBakedB, 1)
       color = (Int(r * 255 + 0.5) << 16) + (Int(g * 255 + 0.5) << 8) + Int(b * 255 + 0.5)
       if color <> m.arms.color
         m.arms.color = color
@@ -728,25 +731,61 @@ class Gun extends BGE.GameEntity
     end if
   end sub
 
-  ' Swaps in a fresh bake on the view layer.
+  ' Fades a fresh bake in over the one on the view layer, quicker the faster the eye walks.
   private sub rebake()
+    ' one still fading in is shown whole first: only two bakes at a time
+    m.endFade()
     layer = m.game.getViewLayer()
     old = m.held
+    oldR = m.tintBakedR
+    oldG = m.tintBakedG
+    oldB = m.tintBakedB
     m.held = m.bake()
-    layer.remove(old)
+    ' shared, so pose() moves both; at the same depth the layer draws the later-added one on top
+    m.held.offset = old.offset
+    m.held.alpha = 0
     layer.add(m.held)
+    m.fading = old
+    m.fadeProgress = 0
     if m.tint
-      m.held.color = old.color
+      ' the tint is against the bake's light: rescale it to the new bake's so the gun keeps its
+      ' brightness through the swap, then eases on from there
+      m.tintR = gunRetint(m.tintR, oldR, m.tintBakedR)
+      m.tintG = gunRetint(m.tintG, oldG, m.tintBakedG)
+      m.tintB = gunRetint(m.tintB, oldB, m.tintBakedB)
+      m.held.color = (Int(m.tintR * 255 + 0.5) << 16) + (Int(m.tintG * 255 + 0.5) << 8) + Int(m.tintB * 255 + 0.5)
     end if
-    ' its picture may still have draws queued
-    m.bakeHolds.push({frames: 30, source: invalid, renderer: invalid, replaced: old} as GunBakeHold)
   end sub
 
-  ' The ship's lights, moved into the eye's space (+x right, +y up, -z ahead) as they are now.
+  ' Ends a fade: drops the old bake and shows the fresh one whole.
+  private sub endFade()
+    if invalid = m.fading
+      return
+    end if
+    m.game.getViewLayer().remove(m.fading)
+    ' its picture may still have draws queued
+    m.bakeHolds.push({frames: 30, source: invalid, renderer: invalid, replaced: m.fading} as GunBakeHold)
+    m.fading = invalid
+    m.held.alpha = 255
+  end sub
+
+  ' The ship's lights, moved into the eye's space (+x right, +y up, -z ahead) as they are now;
+  ' for a flat bake (bakedFlat), one full white ambient light instead.
   private function lightsFromEye() as BGE.Light[]
+    lights = [] as BGE.Light[]
+    if m.tint
+      m.tintLights = BGE.Lighting.prepareLights(m.game.canvas.renderer.lights)
+      baked = m.tintLightNow()
+      m.tintBakedR = gunBakedLight(baked.x, m.bakedFlat)
+      m.tintBakedG = gunBakedLight(baked.y, m.bakedFlat)
+      m.tintBakedB = gunBakedLight(baked.z, m.bakedFlat)
+    end if
+    if m.bakedFlat
+      lights.push(new BGE.AmbientLight(&hFFFFFF, 1.0))
+      return lights
+    end if
     m.camera.computeWorldToCameraMatrix()
     toEye = m.camera.worldToCamera
-    lights = [] as BGE.Light[]
     ' tint: baked brighter, for the tint to darken from
     boost = 1.0
     if m.tint
@@ -765,14 +804,6 @@ class Gun extends BGE.GameEntity
         end if
       end if
     end for
-    if m.tint
-      m.tintLights = BGE.Lighting.prepareLights(m.game.canvas.renderer.lights)
-      baked = m.tintLightNow()
-      ' capped as the bake's own light is
-      m.tintBakedR = BGE.Math.Min(baked.x * TINT_HEADROOM, 1)
-      m.tintBakedG = BGE.Math.Min(baked.y * TINT_HEADROOM, 1)
-      m.tintBakedB = BGE.Math.Min(baked.z * TINT_HEADROOM, 1)
-    end if
     return lights
   end function
 
@@ -814,6 +845,10 @@ class Gun extends BGE.GameEntity
     camera = renderer.camera as BGE.Camera3d
     target.Clear(&h00000000)
     if m.lit
+      m.bakedFlat = gunBakesFlat(m.tint, m.game.renderQuality.getLevel())
+      if m.room >= 0
+        m.bakedZone = m.roomZones[m.room]
+      end if
       renderer.lights = m.lightsFromEye()
       m.sinceBake = 0
       facing = m.camera.orientation
@@ -945,22 +980,4 @@ function gunAimSight(eye as BGE.Math.Vector, aimPoint as BGE.Math.Vector, candid
   end if
   ' a unit short: a drone hugging a wall still counts
   return sight.ship.traceShot(sight.room, eye.x, eye.y, eye.z, dx / distance, dy / distance, dz / distance, distance) >= distance - 1
-end function
-
-' How much a lit sprite's view must change within a room before it's baked again at a quality
-' level, or invalid for only on entering another light zone (Basic and Low). The tint follows
-' brightness in between, so these only move the shading round; a bake is ~41-70 ms on a Roku
-' Ultra.
-'
-' @param {BGE.RenderQualityLevel} level
-' @return {GunRelight}
-function gunRelightPolicy(level as BGE.RenderQualityLevel) as GunRelight
-  if level = BGE.RenderQualityLevel.ultra
-    return {turnDegrees: 30, moveMetres: 2.0, minSeconds: 1.0} as GunRelight
-  else if level = BGE.RenderQualityLevel.high
-    return {turnDegrees: 45, moveMetres: 3.0, minSeconds: 2.0} as GunRelight
-  else if level = BGE.RenderQualityLevel.medium
-    return {turnDegrees: 60, moveMetres: 5.0, minSeconds: 3.0} as GunRelight
-  end if
-  return invalid
 end function
