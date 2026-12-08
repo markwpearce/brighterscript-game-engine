@@ -4,6 +4,8 @@
 ' reskin of it, to the Roku Channel Store or any other game store.
 
 import "../Level/ShipLevel.bs"
+import "GunEffects.bs"
+import "GunFeel.bs"
 import "GunLighting.bs"
 import "ShotTarget.bs"
 
@@ -36,6 +38,10 @@ interface GunArgs extends roAssociativeArray
   aimAssist as boolean
   ' overrides for the assist's options, e.g. friction from a launch param
   assistTuning as BGE.AimAssistOptions
+  ' the shot's tracer, sparks and sounds
+  effects as GunEffects
+  ' the view's recoil and shake, which the player adds when it applies the camera
+  kick as ViewKick
 end interface
 
 ' Where an arms image goes (canvas pixels, 1280x720): images/arms.json. The image may be
@@ -72,7 +78,7 @@ end interface
 ' so it follows turning and walking with no bake. Optionally
 ' (relight), at Medium and up it's also baked again within a room once the view has turned or
 ' moved a way (gunRelightPolicy()). Fire ("fire", held for automatic) 5
-' rounds a second from a 30-round magazine; "reload", or firing empty, reloads in 1.2 s.
+' rounds a second from a 30-round magazine; "reload", or firing empty, reloads in 1.3 s.
 '
 ' Shots are hitscan from the eye along the view: the nearest registered ShotTarget whose sphere
 ' the ray crosses, unless the ship's walls, floor or ceiling are nearer (ShipLevel.traceShot()).
@@ -85,7 +91,7 @@ class Gun extends BGE.GameEntity
   ammo = 30
   ' seconds between shots, seconds to reload
   fireInterval = 0.2
-  reloadSeconds = 1.2
+  reloadSeconds = 1.3
   damage = 1
   ' metres; scaled in onCreate
   range = 60.0
@@ -93,6 +99,8 @@ class Gun extends BGE.GameEntity
   room = -1
   ' seconds left of a hit marker, for the HUD's crosshair
   hitMarkerSeconds = 0.0
+  ' seconds left of a kill marker, for the HUD's crosshair
+  killMarkerSeconds = 0.0
   ' reloading: seconds gone, or -1
   reloadTime = -1.0
   ' false holds fire (the game is over); the gun still settles
@@ -104,6 +112,9 @@ class Gun extends BGE.GameEntity
   private ship as ShipLevel
   private controls as BGE.FirstPersonControls
   private camera as BGE.Camera3d
+  private effects as GunEffects
+  private viewKick as ViewKick
+  private spray as GunSpray = invalid
   private targets = [] as ShotTarget[]
   ' aim assist: the targets still standing, handed to it each frame, and its sight context
   private assist as BGE.AimAssist = invalid
@@ -196,9 +207,12 @@ class Gun extends BGE.GameEntity
     m.ship = setup.ship
     m.controls = setup.controls
     m.camera = setup.camera
+    m.effects = setup.effects
+    m.viewKick = setup.kick
     u = setup.ship.metre
     m.unit = u
     m.range *= u
+    m.spray = new GunSpray()
     m.room = setup.room
     m.logBakes = setup.logBakes
     m.lastEyeX = m.camera.position.x
@@ -427,6 +441,12 @@ class Gun extends BGE.GameEntity
     if m.hitMarkerSeconds > 0
       m.hitMarkerSeconds -= dt
     end if
+    if m.killMarkerSeconds > 0
+      m.killMarkerSeconds -= dt
+    end if
+    ' before the player applies the camera this frame (entities update newest first)
+    m.viewKick.update(dt)
+    m.spray.update(dt)
     if m.bakeHolds.count() > 0
       for i = m.bakeHolds.count() - 1 to 0 step -1
         hold = m.bakeHolds[i]
@@ -474,16 +494,22 @@ class Gun extends BGE.GameEntity
         m.ammo = m.magazineSize
       end if
     else if controls.isActionPressed("reload") and m.ammo < m.magazineSize
-      m.reloadTime = 0
+      m.startReload()
     else if m.cooldown <= 0 and (controls.isActionHeld("fire") or controls.isActionPressed("fire"))
       ' pressed too: a tap shorter than a frame is never seen held
       if m.ammo > 0
         m.fire()
       else
-        m.reloadTime = 0
+        m.effects.emptyClick()
+        m.startReload()
       end if
     end if
     m.pose(dt)
+  end sub
+
+  private sub startReload()
+    m.reloadTime = 0
+    m.effects.reloadStarted()
   end sub
 
   ' One shot: ammo, recoil, flash, then the hitscan.
@@ -495,12 +521,15 @@ class Gun extends BGE.GameEntity
     end if
     m.kick = 1
     m.flashSeconds = 0.06
+    m.effects.fired()
 
     eye = m.camera.position
     aim = m.controls.getAimDirection()
     if invalid <> m.assist
       aim = m.assist.shotDirection(eye, aim)
     end if
+    aim = gunSprayDirection(aim, m.spray.radians(), Rnd(0), Rnd(0))
+    m.spray.shot()
     dx = aim.x
     dy = aim.y
     dz = aim.z
@@ -532,12 +561,44 @@ class Gun extends BGE.GameEntity
         end if
       end if
     end for
+    kind = GunHitKind.wall
+    if best >= m.range
+      kind = GunHitKind.none
+    end if
     if invalid <> hit
       m.hitMarkerSeconds = 0.15
       hitTarget = hit as ShotTarget
       hitTarget.onShot(m.damage, best)
+      kind = GunHitKind.drone
+      if not hitTarget.canBeShot
+        kind = GunHitKind.kill
+        m.killMarkerSeconds = 0.3
+      end if
     end if
+    if kind = GunHitKind.kill
+      m.viewKick.kick(1)
+    else
+      m.viewKick.kick(0.35)
+    end if
+    hitPoint = BGE.Math.VectorOps.create(eye.x + dx * best, eye.y + dy * best, eye.z + dz * best)
+    m.effects.shot(m.muzzleWorld(eye), hitPoint, kind)
   end sub
+
+  ' The muzzle in the world: the flash's camera space spot (or, with no gun drawn, about where
+  ' it would be) through the camera's basis.
+  private function muzzleWorld(eye as BGE.Math.Vector) as BGE.Math.Vector
+    u = m.unit
+    x = 0.2 * u
+    y = -0.22 * u
+    z = -1.1 * u
+    if invalid <> m.muzzleFlash
+      offset = m.muzzleFlash.offset
+      x = offset.x
+      y = offset.y
+      z = offset.z
+    end if
+    return gunCameraToWorld(eye, m.camera.orientation, m.camera.getRightVector(), m.camera.getUpVector(), x, y, z)
+  end function
 
   ' Bob, recoil, reload dip and the flash, on the view layer drawables.
   private sub pose(dt as float)
