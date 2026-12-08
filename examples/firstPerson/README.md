@@ -40,7 +40,7 @@ free camera with no collision (fast-forward/rewind or R1/L1 raise and lower it, 
 resets, and replay also reloads); `where=1` prints the room and position each second and starts the debug cycle at its last level;
 `drones=<n>` places only the first n drones (0 for none) and `drone=<i>` only drone i (from 0); `assist=0` turns aim assist off; `gun=0` hides the gun and `gun=model` draws the live model instead of
 the baked sprite; `gunShade=1` / `gunLight=0` light it with the ship's lights / bake it unlit;
-`gunTint=0` stops tinting it each frame by the light at the eye; `gunRelight=1` also draws it again within a room after a turn or move (Medium and up);
+`gunTint=0` stops tinting it each frame by the light at the eye; `gunRelight=1` also draws it again within a room after a turn or move (Medium and up); `gunArms=0` hides the arms holding it (`gunArms=<pose>` picks a pose from `src/images/arms.json`, default `rifle`; not drawn with `gun=model`);
 `quality=<0-4>` (default Medium); `debug=1` starts the debug cycle at its panels and `aimDebug=1` at its aim assist level; `perf=1` PERF console lines and gun
 bake times; `restart=<s>` restarts every s seconds (to check a restart frees the last visit's
 bitmaps, with `rokubot textures`); `fit=stretch`; `splash=0`.
@@ -70,7 +70,27 @@ the new image fading in over the old (0.8 s standing, 0.3 s at walking pace), so
 each area's light. At Basic and Low it's drawn flat, once, and the tint alone lights it. With
 `gunRelight=1` it's also
 drawn again within a room once the view has turned (60° / 45° / 30° at Medium / High / Ultra)
-or you've moved (5 / 3 / 2 m), at most every 3 / 2 / 1 s. It bobs while
+or you've moved (5 / 3 / 2 m), at most every 3 / 2 / 1 s.
+
+Arms hold it: a pre-rendered image per pose (`src/images/arms_<pose>.webp`), drawn over the gun
+and moving with it, lit by the same light (not with `gun=model`, which tips as it moves). Each is rendered from DJMaesen's FP Arms rig (see
+[CREDITS.md](CREDITS.md)) by `tools/render-arms.py`, seen from the eye with the gun held out, so
+one image covers the arms behind the gun and the fingers in front of it. The script cuts the
+rig down (30% of its faces), flat shades it with a 256 px texture to match the gun, and crops
+each image to its pixels, writing the crop to `src/images/arms.json`. A pose (`POSES` in the
+script) is the gun it holds, where the shoulders sit and, per hand, a wrist point and finger and
+palm directions in the gun model's own space, an elbow direction and finger curls. A new gun
+needs its entry in `GUNS` and a pose. With Blender 5:
+
+```
+Blender -b FPS_Arms.blend --disable-autoexec --python tools/render-arms.py -- [--pose rifle] [--preview --scratch <dir>]
+```
+
+`--preview` renders the gun in too, from the eye and from the side (`ARMS_COLOUR=1` colours the
+left arm blue and the right red), to pose by. To pose by hand instead, `--pose rifle --save
+<file>.blend` saves the posed rig with the gun and the eye's camera. Move the `R_IK` / `L_IK` hand
+controls, the `R_Pole` / `L_Pole` elbows and the finger bones in Blender, looking through the
+camera, and save. Running the script on that file renders its pose as it is. The gun bobs while
 walking, kicks with a 60 ms muzzle flash on each shot and dips while reloading. R2 or OK fires
 (hold for 5 rounds a second), X or replay reloads (1.2 s; firing empty reloads too), 30 rounds
 a magazine. Shots are hitscan from the eye: the nearest `ShotTarget`

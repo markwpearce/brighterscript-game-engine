@@ -26,6 +26,8 @@ interface GunArgs extends roAssociativeArray
   tint as boolean
   ' "sprite" look, lit only: bake it again within a room after a turn or move (gunRelightPolicy())
   relight as boolean
+  ' the arms holding it: a pose in images/arms.json (tools/render-arms.py), or "" for none
+  arms as string
   ' the eye's room to start with (-1 if not known)
   room as integer
   ' print how long each bake took
@@ -34,6 +36,15 @@ interface GunArgs extends roAssociativeArray
   aimAssist as boolean
   ' overrides for the assist's options, e.g. friction from a launch param
   assistTuning as BGE.AimAssistOptions
+end interface
+
+' Where an arms image goes (canvas pixels, 1280x720): images/arms.json. The image may be
+' smaller, to be stretched to fill it.
+interface GunArmsCrop extends roAssociativeArray
+  left as integer
+  top as integer
+  width as integer
+  height as integer
 end interface
 
 ' The aim assist's line of sight context (gunAimSight()): the ship, and the eye's room, kept
@@ -149,6 +160,12 @@ class Gun extends BGE.GameEntity
   private bakeTarget as roBitmap = invalid
   private bakeRenderer as BGE.Renderer = invalid
   private muzzleFlash as BGE.Image = invalid
+  ' the arms' image, drawn over the gun, and its offset at rest
+  private arms as BGE.Image = invalid
+  private armsX = 0.0
+  private armsY = 0.0
+  ' lit but untinted: the arms' colour, the light at the eye at the last bake
+  private untintedArmsColor = &hFFFFFF
   private cooldown = 0.0
   private flashSeconds = 0.0
   ' recoil, 1 just after a shot easing to 0
@@ -208,11 +225,11 @@ class Gun extends BGE.GameEntity
     if look = "none"
       return
     end if
-    ' the model is 7.1 long with its muzzles at +z, so it's turned round; about 0.45 m held
-    scale = 0.062 * u
+    ' the model is 7.1 long with its muzzles at +z, so it's turned round; about 0.66 m held, 0.85 m out
+    scale = 0.093 * u
     m.restX = 0.215 * u
     m.restY = -0.21 * u
-    m.restZ = -0.7 * u
+    m.restZ = -0.85 * u
     ' turned round, then a little in towards the crosshair: built facing +z, a model with
     ' rotation.y r faces (-sin r, 0, cos r)
     m.restYaw = BGE.Math.PI - 0.06
@@ -245,12 +262,21 @@ class Gun extends BGE.GameEntity
       end if
     end if
     m.game.getViewLayer().add(m.held)
+    ' not on the live model: it tips on recoil and reloading, which a flat image can't follow
+    if setup.arms <> "" and look <> "model"
+      m.addArms(setup.arms)
+      if m.tint
+        m.updateTint(1)
+      else if m.lit and invalid <> m.arms
+        m.arms.color = m.untintedArmsColor
+      end if
+    end if
 
     ' just past the muzzles, which end 2.75 along the model's +z
     m.muzzleX = -3.0 * scale * sin(m.restYaw)
     m.muzzleY = -0.1 * scale
     m.muzzleZ = 3.0 * scale * cos(m.restYaw)
-    flashSize = 0.22 * u
+    flashSize = 0.33 * u
     m.muzzleFlash = new BGE.Image(invalid, m.flashRegion())
     m.muzzleFlash.scale = BGE.Math.createScaleVector(flashSize / 64)
     m.muzzleFlash.setAnchor(0.5, 0.5)
@@ -313,6 +339,10 @@ class Gun extends BGE.GameEntity
     if invalid <> m.muzzleFlash
       m.game.getViewLayer().remove(m.muzzleFlash)
     end if
+    if invalid <> m.arms
+      m.game.getViewLayer().remove(m.arms)
+    end if
+    m.arms = invalid
     m.held = invalid
     m.model = invalid
     m.bakeModel = invalid
@@ -567,6 +597,12 @@ class Gun extends BGE.GameEntity
     offset.x = m.heldX + dx
     offset.y = m.heldY + dy
     offset.z = m.heldZ + dz
+    if invalid <> m.arms
+      offset = m.arms.offset
+      offset.x = m.armsX + dx
+      offset.y = m.armsY + dy
+      offset.z = m.restZ + dz
+    end if
     x = m.restX + dx
     y = m.restY + dy
     z = m.restZ + dz
@@ -618,6 +654,55 @@ class Gun extends BGE.GameEntity
     if color <> m.held.color
       m.held.color = color
     end if
+    if invalid <> m.arms
+      ' the arms are rendered in full light: theirs is the light now, eased as the gun's (its
+      ' tint times the light its bake was drawn in)
+      r = BGE.Math.Min(m.tintR * m.tintBakedR, 1)
+      g = BGE.Math.Min(m.tintG * m.tintBakedG, 1)
+      b = BGE.Math.Min(m.tintB * m.tintBakedB, 1)
+      color = (Int(r * 255 + 0.5) << 16) + (Int(g * 255 + 0.5) << 8) + Int(b * 255 + 0.5)
+      if color <> m.arms.color
+        m.arms.color = color
+      end if
+    end if
+  end sub
+
+  ' Loads the arms for a pose (images/arms_<pose>.webp, cut from a render at the eye's 90
+  ' degrees, its box on a 1280x720 canvas in images/arms.json) and places them over the gun at rest.
+  private sub addArms(pose as string)
+    boxes = ParseJson(ReadAsciiFile("pkg:/images/arms.json"))
+    if invalid = boxes or invalid = boxes[pose]
+      print "[Gun] no arms for pose "; pose
+      return
+    end if
+    crop = boxes[pose] as GunArmsCrop
+    name = "arms_" + pose
+    bitmap = m.game.getBitmap(name, false)
+    if invalid = bitmap
+      m.game.loadBitmap(name, "pkg:/images/" + name + ".webp")
+      bitmap = m.game.getBitmap(name)
+    end if
+    if invalid = bitmap
+      return
+    end if
+    ' the render's pixels to the canvas's, then to camera space at the gun's depth
+    canvas = m.game.canvas.bitmap
+    toCanvas = canvas.GetWidth() / 1280
+    focal = (canvas.GetWidth() / 2) / tan(BGE.Math.DegreesToRadians(m.camera.fieldOfViewDegrees) / 2)
+    perUnit = focal / -m.restZ
+    centreX = (crop.left + crop.width / 2) * toCanvas
+    centreY = (crop.top + crop.height / 2) * toCanvas
+    m.armsX = (centreX - canvas.GetWidth() / 2) / perUnit
+    m.armsY = -(centreY - canvas.GetHeight() / 2) / perUnit
+    m.arms = new BGE.Image(invalid, CreateObject("roRegion", bitmap, 0, 0, bitmap.GetWidth(), bitmap.GetHeight()), {regionId: name})
+    m.arms.setAnchor(0.5, 0.5)
+    ' rendered smaller than its box, for softer edges: stretched to fill it
+    m.arms.scale = BGE.Math.createScaleVector(crop.width * toCanvas / bitmap.GetWidth() / perUnit)
+    m.arms.isShaded = false
+    ' over the gun, at its depth; under the muzzle flash (sortBias u)
+    m.arms.sortBias = m.unit / 2
+    m.arms.offset = BGE.Math.VectorOps.create(m.armsX, m.armsY, m.restZ)
+    m.game.getViewLayer().add(m.arms)
   end sub
 
   ' At Medium and up, bakes again once the view has turned or the eye moved enough since the
@@ -693,12 +778,18 @@ class Gun extends BGE.GameEntity
   ' for a flat bake (bakedFlat), one full white ambient light instead.
   private function lightsFromEye() as BGE.Light[]
     lights = [] as BGE.Light[]
+    m.tintLights = BGE.Lighting.prepareLights(m.game.canvas.renderer.lights)
+    baked = m.tintLightNow()
     if m.tint
-      m.tintLights = BGE.Lighting.prepareLights(m.game.canvas.renderer.lights)
-      baked = m.tintLightNow()
       m.tintBakedR = gunBakedLight(baked.x, m.bakedFlat)
       m.tintBakedG = gunBakedLight(baked.y, m.bakedFlat)
       m.tintBakedB = gunBakedLight(baked.z, m.bakedFlat)
+    else
+      ' untinted, the bake shows the light here as it is: the arms (rendered in full light) take it too
+      m.untintedArmsColor = (Int(BGE.Math.Min(baked.x, 1) * 255 + 0.5) << 16) + (Int(BGE.Math.Min(baked.y, 1) * 255 + 0.5) << 8) + Int(BGE.Math.Min(baked.z, 1) * 255 + 0.5)
+      if invalid <> m.arms
+        m.arms.color = m.untintedArmsColor
+      end if
     end if
     if m.bakedFlat
       lights.push(new BGE.AmbientLight(&hFFFFFF, 1.0))
