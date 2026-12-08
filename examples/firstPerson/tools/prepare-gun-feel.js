@@ -6,6 +6,7 @@
 //
 // SHOOTER_DIR holds: q009/ (Sauerbraten weapon sounds), reloads/ (Gun reload sounds),
 // kenney_impact-sounds/, kenney_sci-fi-sounds/ and "RC Art - Muzzle Effects/".
+// All sounds together stay under 160 KB (the script prints the total).
 
 const path = require('path');
 const sharp = require('sharp');
@@ -35,6 +36,9 @@ const SOUNDS = [
   ['reloads/assaultriflereload1.wav', 'gun_reload.wav', { end: RELOAD_SECONDS }],
   ['kenney_impact-sounds/Audio/impactMetal_light_000.ogg', 'hit_wall.wav', {}],
   ['kenney_sci-fi-sounds/Audio/impactMetal_000.ogg', 'hit_drone.wav', {}],
+  ['kenney_sci-fi-sounds/Audio/laserLarge_000.ogg', 'drone_fire.wav', {}],
+  ['kenney_sci-fi-sounds/Audio/forceField_000.ogg', 'drone_hit_wall.wav', { end: 0.5 }],
+  ['kenney_impact-sounds/Audio/impactPunch_heavy_000.ogg', 'player_hurt.wav', { end: 0.4 }],
 ];
 
 async function muzzleFrames() {
