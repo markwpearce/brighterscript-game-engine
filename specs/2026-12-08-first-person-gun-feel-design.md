@@ -20,7 +20,7 @@ gains calls into it. MainScene adds it and hands it to the gun (and the shared b
 
 - `shot(muzzle as Vector, hit as Vector, hitKind as GunHitKind)`: tracer, impact burst, impact
   sound. `GunHitKind` is an enum: `None` (nothing in range), `Wall`, `Drone`, `Kill`.
-- `fired()`: the fire sound.
+- `fired()`: one of the three fire sounds, at random.
 - `emptyClick()`, `reloadStarted()`: their sounds.
 
 `Gun.fire()` keeps its hitscan; it adds the hit point (`eye + aim * best`, or the range's end)
@@ -28,9 +28,20 @@ and the muzzle's world position (the camera-space muzzle offset through the came
 
 ### Sound
 
-Five mono WAVs in `src/sounds/`, from a CC0 pack (e.g. Kenney's), built with
-`npm run audio -- sfx` and credited in `src/sounds/CREDITS.md`: `fire`, `empty`, `reload`,
-`hit_wall`, `hit_drone`.
+Mono WAVs in `src/sounds/`, built with `npm run audio -- sfx` and credited in
+`src/sounds/CREDITS.md`:
+
+| Sound | Source | License |
+| --- | --- | --- |
+| `fire_1..3` (one at random a shot) | q009's Sauerbraten weapon sounds: `minigun.ogg`, `minigun2.ogg`, `minigun3.ogg` (0.4-0.5 s) | CC-BY-SA 3.0, Q009 |
+| `empty` | q009: `outofammo.ogg` | CC-BY-SA 3.0, Q009 |
+| `reload` | [Gun reload sounds](https://opengameart.org/content/gun-reload-sounds): `assaultriflereload1.wav` (1.56 s) | to confirm from the page before committing |
+| `hit_wall` | Kenney Impact Sounds: `impactMetal_light_000.ogg` | CC0 |
+| `hit_drone` | Kenney Sci-Fi Sounds: `impactMetal_000.ogg` | CC0 |
+
+The trimmed sounds from CC-BY-SA sources stay CC-BY-SA (as the textures already are).
+`reloadSeconds` follows the trimmed reload sound's length if it's within 1.2-1.6 s; past
+that, the sound is cut to fit.
 
 - Fire and reload on channel 0: at 5 rounds a second each shot cutting the last one's tail is
   fine.
