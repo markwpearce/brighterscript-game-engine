@@ -35,7 +35,7 @@ Mono WAVs in `src/sounds/`, built with `npm run audio -- sfx` and credited in
 | --- | --- | --- |
 | `fire_1..3` (one at random a shot) | q009's Sauerbraten weapon sounds: `minigun.ogg`, `minigun2.ogg`, `minigun3.ogg` (0.4-0.5 s) | CC-BY-SA 3.0, Q009 |
 | `empty` | q009: `outofammo.ogg` | CC-BY-SA 3.0, Q009 |
-| `reload` | [Gun reload sounds](https://opengameart.org/content/gun-reload-sounds): `assaultriflereload1.wav` (1.56 s) | to confirm from the page before committing |
+| `reload` | [Gun reload sounds](https://opengameart.org/content/gun-reload-sounds): `assaultriflereload1.wav` (1.56 s) | CC0 |
 | `hit_wall` | Kenney Impact Sounds: `impactMetal_light_000.ogg` | CC0 |
 | `hit_drone` | Kenney Sci-Fi Sounds: `impactMetal_000.ogg` | CC0 |
 
