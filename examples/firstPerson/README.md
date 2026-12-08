@@ -40,7 +40,7 @@ free camera with no collision (fast-forward/rewind or R1/L1 raise and lower it, 
 resets, and replay also reloads); `where=1` prints the room and position each second and starts the debug cycle at its last level;
 `drones=<n>` places only the first n drones (0 for none) and `drone=<i>` only drone i (from 0); `assist=0` turns aim assist off; `gun=0` hides the gun and `gun=model` draws the live model instead of
 the baked sprite; `gunShade=1` / `gunLight=0` light it with the ship's lights / bake it unlit;
-`gunTint=1` (prototype) tints the bake each frame by the light at the eye instead of baking it again within a room;
+`gunTint=0` stops tinting it each frame by the light at the eye;
 `quality=<0-4>` (default Medium); `debug=1` starts the debug cycle at its panels and `aimDebug=1` at its aim assist level; `perf=1` PERF console lines and gun
 bake times; `restart=<s>` restarts every s seconds (to check a restart frees the last visit's
 bitmaps, with `rokubot textures`); `fit=stretch`; `splash=0`.
@@ -62,11 +62,11 @@ round door jambs. Left stick or d-pad up/down walks, right stick or d-pad left/r
 
 The gun (`src/source/Entities/Gun.bs`) is the `gun.obj` model (46 faces) in the engine's view
 layer, bottom right. It's drawn once into an image, lit by the ship's lights as they fall on the
-eye, and drawn again (about 40 ms on a Roku Ultra) once you've been 0.3 s in a room whose
-strongest light is another one (stair steps and doorways share their neighbours'), so it takes
-on each area's light. At High and Ultra quality it's also drawn again within a room once the
-view has turned (30° / 15°) or the eye moved (3 m / 1.5 m) and then held still a moment: a
-redraw while turning shows as a hitch, one on a still view doesn't. It bobs while
+eye, and drawn again (about 40 ms on a Roku Ultra) as soon as you step into a room whose
+strongest light is another one (stair steps and doorways share their neighbours'; at most once
+every 0.3 s, for lingering in a doorway; never at Basic quality), so it takes on each area's light. In between it's
+tinted each frame by the light falling on the eye, so it brightens and darkens as you turn and
+walk without being drawn again. It bobs while
 walking, kicks with a 60 ms muzzle flash on each shot and dips while reloading. R2 or OK fires
 (hold for 5 rounds a second), X or replay reloads (1.2 s; firing empty reloads too), 30 rounds
 a magazine. Shots are hitscan from the eye: the nearest `ShotTarget`

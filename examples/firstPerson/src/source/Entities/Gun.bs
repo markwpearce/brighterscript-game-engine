@@ -6,7 +6,7 @@
 import "../Level/ShipLevel.bs"
 import "ShotTarget.bs"
 
-' gunTint: how much brighter the bake is lit than the scene, so the tint can brighten it by
+' How much brighter the bake is lit than the scene when tinted, so the tint can brighten it by
 ' darkening less.
 const TINT_HEADROOM = 1.5
 
@@ -20,11 +20,11 @@ interface GunArgs extends roAssociativeArray
   look as string
   ' "model" look only: light it with the ship's lights (dearer still)
   shaded as boolean
-  ' "sprite" look only: bake it lit by the ship's lights as seen from the eye, again in each new
-  ' room the eye settles in
+  ' "sprite" look only: bake it lit by the ship's lights as seen from the eye, again on entering
+  ' each new light zone
   lit as boolean
   ' "sprite" look, lit only: tint the bake each frame by the light now against the light it was
-  ' baked in, instead of baking it again within a room (a prototype)
+  ' baked in
   tint as boolean
   ' the eye's room to start with (-1 if not known)
   room as integer
@@ -43,15 +43,6 @@ interface GunSight extends roAssociativeArray
   room as integer
 end interface
 
-' When a lit sprite is baked again within a room (gunRelightPolicy()): once the view has turned
-' by turnDegrees or the eye moved moveMetres since the last bake, and then held still for
-' stillSeconds (a bake's slow frame shows as a hitch while turning, not on a still view).
-interface GunRelight extends roAssociativeArray
-  turnDegrees as float
-  moveMetres as float
-  stillSeconds as float
-end interface
-
 ' A bake's canvas and renderer, and the image it replaced, kept a few frames (see bake()).
 interface GunBakeHold extends roAssociativeArray
   frames as integer
@@ -64,9 +55,10 @@ end interface
 ' 60 ms muzzle flash, and dips while reloading. The gun model, drawn every frame it moves, cost
 ' ~17 ms a frame on a Roku Ultra, so by default it's baked into an image (from the same pose)
 ' and that's what moves. The bake is lit by the ship's lights as they fall on the eye, and done
-' again once the eye has been in a new room for a moment, so the gun takes each room's light.
-' At High and Ultra quality it's also baked again within a room once the view has turned or
-' the eye moved and then held still (gunRelightPolicy()). Fire ("fire", held for automatic) 5
+' again as soon as the eye enters another light zone (not at Basic quality, where the tint
+' alone follows it), so the gun takes each area's light. In
+' between, it's tinted each frame by the light at the eye (updateTint()), so it follows turning
+' and walking with no bake. Fire ("fire", held for automatic) 5
 ' rounds a second from a 30-round magazine; "reload", or firing empty, reloads in 1.2 s.
 '
 ' Shots are hitscan from the eye along the view: the nearest registered ShotTarget whose sphere
@@ -116,31 +108,12 @@ class Gun extends BGE.GameEntity
   private lit = false
   private logBakes = false
   private bakeCount = 0
-  ' lit: per room, its light zone (ShipLevel.roomLightZones()); the zone the image was baked in;
-  ' the room the eye is settling in, and for how long
+  ' lit: per room, its light zone (ShipLevel.roomLightZones()); the zone the image was baked in,
+  ' and seconds since
   private roomZones = [] as integer[]
   private bakedZone = -1
-  private settlingRoom = -1
-  private settlingSeconds = 0.0
+  private sinceBake = 0.0
   private bakeHolds = [] as GunBakeHold[]
-  ' lit: the view and eye at the last bake; last frame's, and how long they've held still
-  private bakedFacingX = 0.0
-  private bakedFacingY = 0.0
-  private bakedFacingZ = -1.0
-  private bakedEyeX = 0.0
-  private bakedEyeY = 0.0
-  private bakedEyeZ = 0.0
-  private stillFacingX = 0.0
-  private stillFacingY = 0.0
-  private stillFacingZ = -1.0
-  private stillEyeX = 0.0
-  private stillEyeY = 0.0
-  private stillEyeZ = 0.0
-  private stillSeconds = 0.0
-  ' lit: gunRelightPolicy() for relightLevel, and its turn as a cosine
-  private relightLevel = -1
-  private relight as GunRelight = invalid
-  private relightCos = 1.0
   ' tint: the ship's lights prepared at the last bake, the light the bake used (per channel,
   ' already scaled by TINT_HEADROOM), and the tint shown, eased (0-1 per channel)
   private tint = false
@@ -191,7 +164,6 @@ class Gun extends BGE.GameEntity
     m.unit = u
     m.range *= u
     m.room = setup.room
-    m.settlingRoom = setup.room
     m.logBakes = setup.logBakes
     m.lastEyeX = m.camera.position.x
     m.lastEyeZ = m.camera.position.z
@@ -406,12 +378,17 @@ class Gun extends BGE.GameEntity
     end if
     ' only into another light zone: stair steps and doorways share their neighbours' light
     if m.lit and m.room >= 0
-      if m.roomZones[m.room] <> m.bakedZone
-        m.settleInRoom(dt)
-      else if m.tint
+      m.sinceBake += dt
+      ' at once, but not again within 0.3 s: lingering in a doorway between zones. Basic
+      ' leaves it to the tint.
+      if m.roomZones[m.room] <> m.bakedZone and m.sinceBake >= 0.3
+        if not m.tint or m.game.renderQuality.getLevel() <> BGE.RenderQualityLevel.basic
+          m.bakedZone = m.roomZones[m.room]
+          m.rebake()
+        end if
+      end if
+      if m.tint
         m.updateTint(dt)
-      else
-        m.relightIfTurned(dt)
       end if
     end if
     if not m.canFire
@@ -566,68 +543,6 @@ class Gun extends BGE.GameEntity
     end if
   end sub
 
-  ' The eye is in a room of another light zone than the image was baked in: once it has stayed
-  ' there a moment (so a zone only passed through costs no bake), bakes it again there.
-  private sub settleInRoom(dt as float)
-    if m.room <> m.settlingRoom
-      m.settlingRoom = m.room
-      m.settlingSeconds = 0
-      return
-    end if
-    m.settlingSeconds += dt
-    if m.settlingSeconds < 0.3
-      return
-    end if
-    m.bakedZone = m.roomZones[m.room]
-    m.rebake()
-  end sub
-
-  ' At High and Ultra quality, bakes again once the view has turned or the eye moved enough
-  ' since the last bake and then held still a moment (gunRelightPolicy()).
-  private sub relightIfTurned(dt as float)
-    level = m.game.renderQuality.getLevel()
-    if level <> m.relightLevel
-      m.relightLevel = level
-      m.relight = gunRelightPolicy(level)
-      if invalid <> m.relight
-        m.relightCos = cos(BGE.Math.DegreesToRadians(m.relight.turnDegrees))
-      end if
-    end if
-    policy = m.relight
-    if invalid = policy
-      return
-    end if
-    facing = m.camera.orientation
-    eye = m.camera.position
-    ' still: under ~0.5 degrees and 1 cm since last frame (unit vectors: the dot is the cosine)
-    dx = eye.x - m.stillEyeX
-    dy = eye.y - m.stillEyeY
-    dz = eye.z - m.stillEyeZ
-    nudge = 0.01 * m.unit
-    if facing.x * m.stillFacingX + facing.y * m.stillFacingY + facing.z * m.stillFacingZ > 0.99996 and dx * dx + dy * dy + dz * dz < nudge * nudge
-      m.stillSeconds += dt
-    else
-      m.stillSeconds = 0
-    end if
-    m.stillFacingX = facing.x
-    m.stillFacingY = facing.y
-    m.stillFacingZ = facing.z
-    m.stillEyeX = eye.x
-    m.stillEyeY = eye.y
-    m.stillEyeZ = eye.z
-    if m.stillSeconds < policy.stillSeconds
-      return
-    end if
-    turnCos = facing.x * m.bakedFacingX + facing.y * m.bakedFacingY + facing.z * m.bakedFacingZ
-    dx = eye.x - m.bakedEyeX
-    dy = eye.y - m.bakedEyeY
-    dz = eye.z - m.bakedEyeZ
-    move = policy.moveMetres * m.unit
-    if turnCos <= m.relightCos or dx * dx + dy * dy + dz * dz >= move * move
-      m.rebake()
-    end if
-  end sub
-
   ' tint: the light on the gun now, per channel, from the ship's lights at the eye: the mean of
   ' a face looking back at the eye and one looking up, like most of the gun's visible faces.
   private function tintLightNow() as BGE.Math.Vector
@@ -759,14 +674,7 @@ class Gun extends BGE.GameEntity
     target.Clear(&h00000000)
     if m.lit
       renderer.lights = m.lightsFromEye()
-      facing = m.camera.orientation
-      eye = m.camera.position
-      m.bakedFacingX = facing.x
-      m.bakedFacingY = facing.y
-      m.bakedFacingZ = facing.z
-      m.bakedEyeX = eye.x
-      m.bakedEyeY = eye.y
-      m.bakedEyeZ = eye.z
+      m.sinceBake = 0
     end if
     renderer.setupCameraForFrame()
     renderer.render()
@@ -888,19 +796,4 @@ function gunAimSight(eye as BGE.Math.Vector, aimPoint as BGE.Math.Vector, candid
   end if
   ' a unit short: a drone hugging a wall still counts
   return sight.ship.traceShot(sight.room, eye.x, eye.y, eye.z, dx / distance, dy / distance, dz / distance, distance) >= distance - 1
-end function
-
-' How much a lit sprite's view must change within a room before it's baked again at a quality
-' level, or invalid for only on entering another light zone (Medium and below). A bake costs
-' ~42-60 ms on a Roku Ultra.
-'
-' @param {BGE.RenderQualityLevel} level
-' @return {GunRelight}
-function gunRelightPolicy(level as BGE.RenderQualityLevel) as GunRelight
-  if level = BGE.RenderQualityLevel.ultra
-    return {turnDegrees: 15, moveMetres: 1.5, stillSeconds: 0.1} as GunRelight
-  else if level = BGE.RenderQualityLevel.high
-    return {turnDegrees: 30, moveMetres: 3.0, stillSeconds: 0.25} as GunRelight
-  end if
-  return invalid
 end function
