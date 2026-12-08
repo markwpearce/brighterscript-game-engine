@@ -40,7 +40,7 @@ free camera with no collision (fast-forward/rewind or R1/L1 raise and lower it, 
 resets, and replay also reloads); `where=1` prints the room and position each second and starts the debug cycle at its last level;
 `drones=<n>` places only the first n drones (0 for none) and `drone=<i>` only drone i (from 0); `assist=0` turns aim assist off; `gun=0` hides the gun and `gun=model` draws the live model instead of
 the baked sprite; `gunShade=1` / `gunLight=0` light it with the ship's lights / bake it unlit;
-`gunTint=0` stops tinting it each frame by the light at the eye; `gunRelight=1` also draws it again within a room after a turn or move (Medium and up); `gunArms=0` hides the arms holding it (`gunArms=<pose>` picks a pose from `src/images/arms.json`, default `rifle`);
+`gunTint=0` stops tinting it each frame by the light at the eye; `gunRelight=1` also draws it again within a room after a turn or move (Medium and up); `gunArms=0` hides the arms holding it (`gunArms=<pose>` picks a pose from `src/images/arms.json`, default `rifle`; not drawn with `gun=model`);
 `quality=<0-4>` (default Medium); `debug=1` starts the debug cycle at its panels and `aimDebug=1` at its aim assist level; `perf=1` PERF console lines and gun
 bake times; `restart=<s>` restarts every s seconds (to check a restart frees the last visit's
 bitmaps, with `rokubot textures`); `fit=stretch`; `splash=0`.
@@ -73,7 +73,7 @@ drawn again within a room once the view has turned (60° / 45° / 30° at Medium
 or you've moved (5 / 3 / 2 m), at most every 3 / 2 / 1 s.
 
 Arms hold it: a pre-rendered image per pose (`src/images/arms_<pose>.webp`), drawn over the gun
-and moving with it, tinted by the same light. Each is rendered from DJMaesen's FP Arms rig (see
+and moving with it, lit by the same light (not with `gun=model`, which tips as it moves). Each is rendered from DJMaesen's FP Arms rig (see
 [CREDITS.md](CREDITS.md)) by `tools/render-arms.py`, seen from the eye with the gun held out, so
 one image covers the arms behind the gun and the fingers in front of it. The script cuts the
 rig down (30% of its faces), flat shades it with a 256 px texture to match the gun, and crops
