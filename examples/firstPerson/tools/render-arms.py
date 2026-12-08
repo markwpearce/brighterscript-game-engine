@@ -21,6 +21,8 @@ REPO = os.path.dirname(os.path.dirname(EXAMPLE))
 
 # the game's canvas and eye: 90 degrees across (Camera3d's default)
 CANVAS = (1280, 720)
+# rendered at this fraction of the canvas and drawn stretched back up, softer than the gun
+RENDER_SCALE = 0.5
 FOV_DEGREES = 90
 # rig units per metre (its upper arm is 8.7, forearm 9): a little small, so the gun reads big;
 # the poses move the shoulders forward to reach it
@@ -218,8 +220,8 @@ def setup_scene():
     world.node_tree.nodes["Background"].inputs[1].default_value = 0.8
     sc.render.engine = "BLENDER_EEVEE"
     sc.render.resolution_x, sc.render.resolution_y = CANVAS
-    sc.render.resolution_percentage = 100
-    sc.render.filter_size = 0.75
+    sc.render.resolution_percentage = int(RENDER_SCALE * 100)
+    sc.render.filter_size = 1.5
     sc.render.film_transparent = True
     sc.view_settings.view_transform = "Standard"
 
@@ -296,7 +298,9 @@ def render(name, gun, preview, scratch):
     subprocess.run(["node", "-e", js, os.path.join(REPO, "scripts", "webp.js"), full, out,
                     str(left), str(top), str(width), str(height)], check=True, cwd=REPO)
     print("[arms]", name, out, left, top, width, height)
-    return {"left": left, "top": top, "width": width, "height": height}
+    # the box in canvas pixels; the game stretches the image to fill it
+    return {"left": round(left / RENDER_SCALE), "top": round(top / RENDER_SCALE),
+            "width": round(width / RENDER_SCALE), "height": round(height / RENDER_SCALE)}
 
 
 def main():
