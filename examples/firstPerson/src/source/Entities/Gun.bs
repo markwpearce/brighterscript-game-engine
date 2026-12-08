@@ -6,6 +6,10 @@
 import "../Level/ShipLevel.bs"
 import "ShotTarget.bs"
 
+' gunTint: how much brighter the bake is lit than the scene, so the tint can brighten it by
+' darkening less.
+const TINT_HEADROOM = 1.5
+
 ' What MainScene hands the gun when it adds it.
 interface GunArgs extends roAssociativeArray
   ship as ShipLevel
@@ -19,6 +23,9 @@ interface GunArgs extends roAssociativeArray
   ' "sprite" look only: bake it lit by the ship's lights as seen from the eye, again in each new
   ' room the eye settles in
   lit as boolean
+  ' "sprite" look, lit only: tint the bake each frame by the light now against the light it was
+  ' baked in, instead of baking it again within a room (a prototype)
+  tint as boolean
   ' the eye's room to start with (-1 if not known)
   room as integer
   ' print how long each bake took
@@ -134,6 +141,18 @@ class Gun extends BGE.GameEntity
   private relightLevel = -1
   private relight as GunRelight = invalid
   private relightCos = 1.0
+  ' tint: the ship's lights prepared at the last bake, the light the bake used (per channel,
+  ' already scaled by TINT_HEADROOM), and the tint shown, eased (0-1 per channel)
+  private tint = false
+  private tintLights = [] as BGE.Lighting.PreparedLight[]
+  private tintBakedR = 1.0
+  private tintBakedG = 1.0
+  private tintBakedB = 1.0
+  private tintR = 1.0
+  private tintG = 1.0
+  private tintB = 1.0
+  private tintUp as BGE.Math.Vector = invalid
+  private tintBack as BGE.Math.Vector = invalid
   ' lit: the bake's canvas and renderer, kept for the next
   private bakeTarget as roBitmap = invalid
   private bakeRenderer as BGE.Renderer = invalid
@@ -221,6 +240,9 @@ class Gun extends BGE.GameEntity
       m.bakeModel = model
       m.bakeScale = scale
       m.lit = setup.lit
+      m.tint = setup.lit and setup.tint
+      m.tintUp = BGE.Math.VectorOps.create(0, 1, 0)
+      m.tintBack = BGE.Math.VectorOps.create(0, 0, 1)
       if m.lit
         m.roomZones = m.ship.roomLightZones(1.6 * u)
         if m.room >= 0
@@ -228,6 +250,10 @@ class Gun extends BGE.GameEntity
         end if
       end if
       m.held = m.bake()
+      if m.tint
+        ' settled at once rather than easing in from untinted
+        m.updateTint(1)
+      end if
     end if
     m.game.getViewLayer().add(m.held)
 
@@ -382,6 +408,8 @@ class Gun extends BGE.GameEntity
     if m.lit and m.room >= 0
       if m.roomZones[m.room] <> m.bakedZone
         m.settleInRoom(dt)
+      else if m.tint
+        m.updateTint(dt)
       else
         m.relightIfTurned(dt)
       end if
@@ -600,6 +628,50 @@ class Gun extends BGE.GameEntity
     end if
   end sub
 
+  ' tint: the light on the gun now, per channel, from the ship's lights at the eye: the mean of
+  ' a face looking back at the eye and one looking up, like most of the gun's visible faces.
+  private function tintLightNow() as BGE.Math.Vector
+    eye = m.camera.position
+    facing = m.camera.orientation
+    back = m.tintBack
+    back.x = -facing.x
+    back.y = -facing.y
+    back.z = -facing.z
+    toward = BGE.Lighting.computeLightAmount(m.tintLights, eye, back)
+    up = BGE.Lighting.computeLightAmount(m.tintLights, eye, m.tintUp)
+    return BGE.Math.VectorOps.create((toward.x + up.x) / 2, (toward.y + up.y) / 2, (toward.z + up.z) / 2)
+  end function
+
+  ' tint: eases the bake's tint toward the light now over the light it was baked in. A tint
+  ' can only darken, so the bake is made TINT_HEADROOM brighter (lightsFromEye()).
+  private sub updateTint(dt as float)
+    if invalid = m.held
+      return
+    end if
+    now = m.tintLightNow()
+    r = 1.0
+    if m.tintBakedR > 0
+      r = BGE.Math.Min(now.x / m.tintBakedR, 1)
+    end if
+    g = 1.0
+    if m.tintBakedG > 0
+      g = BGE.Math.Min(now.y / m.tintBakedG, 1)
+    end if
+    b = 1.0
+    if m.tintBakedB > 0
+      b = BGE.Math.Min(now.z / m.tintBakedB, 1)
+    end if
+    ease = BGE.Math.Min(dt * 8, 1)
+    m.tintR += (r - m.tintR) * ease
+    m.tintG += (g - m.tintG) * ease
+    m.tintB += (b - m.tintB) * ease
+    ' whole steps only, so a settled tint stops changing (and the sprite's draw replays)
+    color = (Int(m.tintR * 255 + 0.5) << 16) + (Int(m.tintG * 255 + 0.5) << 8) + Int(m.tintB * 255 + 0.5)
+    if color <> m.held.color
+      m.held.color = color
+    end if
+  end sub
+
   ' Swaps in a fresh bake on the view layer.
   private sub rebake()
     layer = m.game.getViewLayer()
@@ -607,6 +679,9 @@ class Gun extends BGE.GameEntity
     m.held = m.bake()
     layer.remove(old)
     layer.add(m.held)
+    if m.tint
+      m.held.color = old.color
+    end if
     ' its picture may still have draws queued
     m.bakeHolds.push({frames: 30, source: invalid, renderer: invalid, replaced: old} as GunBakeHold)
   end sub
@@ -616,19 +691,32 @@ class Gun extends BGE.GameEntity
     m.camera.computeWorldToCameraMatrix()
     toEye = m.camera.worldToCamera
     lights = [] as BGE.Light[]
+    ' tint: baked brighter, for the tint to darken from
+    boost = 1.0
+    if m.tint
+      boost = TINT_HEADROOM
+    end if
     for each light in m.game.canvas.renderer.lights
       if light.enabled
         if light.type = BGE.LightType.point
           point = light as BGE.PointLight
-          lights.push(new BGE.PointLight(BGE.Math.Matrix44.multVecMatrix(point.position, toEye), point.range, point.color, point.intensity))
+          lights.push(new BGE.PointLight(BGE.Math.Matrix44.multVecMatrix(point.position, toEye), point.range, point.color, point.intensity * boost))
         else if light.type = BGE.LightType.directional
           sun = light as BGE.DirectionalLight
-          lights.push(new BGE.DirectionalLight(BGE.Math.Matrix44.multDirMatrix(sun.direction, toEye), sun.color, sun.intensity))
+          lights.push(new BGE.DirectionalLight(BGE.Math.Matrix44.multDirMatrix(sun.direction, toEye), sun.color, sun.intensity * boost))
         else
-          lights.push(new BGE.AmbientLight(light.color, light.intensity))
+          lights.push(new BGE.AmbientLight(light.color, light.intensity * boost))
         end if
       end if
     end for
+    if m.tint
+      m.tintLights = BGE.Lighting.prepareLights(m.game.canvas.renderer.lights)
+      baked = m.tintLightNow()
+      ' capped as the bake's own light is
+      m.tintBakedR = BGE.Math.Min(baked.x * TINT_HEADROOM, 1)
+      m.tintBakedG = BGE.Math.Min(baked.y * TINT_HEADROOM, 1)
+      m.tintBakedB = BGE.Math.Min(baked.z * TINT_HEADROOM, 1)
+    end if
     return lights
   end function
 
