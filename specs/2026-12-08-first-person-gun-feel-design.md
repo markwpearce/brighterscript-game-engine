@@ -116,3 +116,21 @@ into a room with drones: done when within noise of today's frame rate.
 ## Out of scope
 
 More weapons (#945), the player's own hurt feedback, decals, sounds for drone death.
+
+## Changes after device checks (Ultra)
+
+- **Level kick.** A pitched camera takes the walls' slower path (`BGE.WallsView`): 5-15 ms a
+  frame more while firing. The kick is now a small eye rise (2 cm a shot, up to 6 cm) and a side
+  to side shake; the view stays level. Any camera motion still stops the walls replaying a still
+  frame, so standing and firing runs ~30 fps against ~60 idle on the Ultra; kept by choice.
+- **Muzzle flash** sits at the barrel tip, half see-through, 0.45 m. **Tracer** glows 0.32 m,
+  soft and round, starting 1.5 m out (a glow at the muzzle filled the view); sparks are line
+  streaks, sized to show at corridor range.
+- **Muzzle light** (Medium and up): a warm point light (6 m) at the muzzle while the flash
+  shows, ~1-2 ms a frame while firing (the walls in view re-shade). The gun's bake and tint
+  leave it out.
+- **Drone bolts** read as phaser bolts: a ~1 m red-violet streak of glows, a phaser sound on
+  firing, a fizzle and sparks on a wall, a hit sound on the player (Kenney sci-fi and impact
+  packs, CC0). Drone sounds play on channel 1 only, fading with distance; gameplay unchanged.
+- Sounds total ~146 KB (budget raised to 160 KB).
+
