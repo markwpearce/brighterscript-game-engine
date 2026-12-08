@@ -33,26 +33,30 @@ TEXTURE_SIZE = 256
 # Each gun as Gun.bs holds it at rest, in the eye's space (metres; +x right, +y up, -z ahead):
 # its model, scale, offset and yaw (a model with rotation.y r faces (-sin r, 0, cos r)).
 GUNS = {
-    "gun": {"obj": "src/models/gun.obj", "texture": "src/models/gun.webp", "scale": 0.062,
-            "rest": (0.215, -0.21, -0.7), "yaw": math.pi - 0.06},
+    "gun": {"obj": "src/models/gun.obj", "texture": "src/models/gun.webp", "scale": 0.093,
+            "rest": (0.215, -0.21, -0.85), "yaw": math.pi - 0.06},
 }
 
+# The rig file's own scale (Blender units per rig unit)
+RIG_SCALE = 32.0
+
 # A pose: the gun it holds; where the shoulders sit (metres, eye space; the rig's are level with
-# the eye); and each hand: where its wrist goes, which way its fingers point and its palm faces
+# the eye) and the arms' size (armScale, against K); and each hand: where its wrist goes, which way its fingers point and its palm faces
 # (all in the gun model's own space, so the hands move with the gun), where its elbow points
 # (eye space), and how far each finger curls at each joint (degrees; thumb: x, y, z turns).
 POSES = {
     "rifle": {
         "gun": "gun",
-        "shoulders": (0.0, -0.3, -0.42),
+        "shoulders": (-0.1075, -0.345, -0.43),
+        "armScale": 1.5,
         # pistol grip under the rear: hand upright, palm in, the index finger looser on the trigger
         "R": {"wrist": (-0.45, -1.9, -3.4), "fingers": (0, 1, 0.35), "palm": (1, 0, 0),
-              "elbow": (0.9, -0.9, 0),
+              "elbow": (1.2425, -1.245, 0.2),
               "curl": {"Index": (65, 50, 15), "Middle": (90, 90, 40), "Ring": (90, 90, 40), "Pinky": (90, 90, 40)},
               "thumb": (0, 0, 0)},
         # cupped under the barrel, palm up, fingers along it curling up its sides
         "L": {"wrist": (0.15, -0.95, 0.3), "fingers": (-0.25, 0.15, 1), "palm": (0, 1, 0),
-              "elbow": (-0.3, -0.7, -0.1),
+              "elbow": (-0.5575, -0.945, 0.05),
               "curl": {"Index": (60, 55, 25), "Middle": (65, 60, 25), "Ring": (70, 60, 25), "Pinky": (75, 60, 25)},
               "thumb": (0, 0, 30)},
     },
@@ -246,6 +250,7 @@ def pose_rig(name):
     pose = POSES[name]
     arm = bpy.data.objects["FP Arms Skeleton"]
     arm.location = eye_to_blender(pose["shoulders"])
+    arm.scale = (RIG_SCALE * pose.get("armScale", 1),) * 3
     bpy.context.view_layer.update()
     gun = load_gun(GUNS[pose["gun"]])
     for side in ("R", "L"):
