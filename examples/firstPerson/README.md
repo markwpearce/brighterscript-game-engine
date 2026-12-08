@@ -85,7 +85,10 @@ Blender -b FPS_Arms.blend --disable-autoexec --python tools/render-arms.py -- [-
 ```
 
 `--preview` renders the gun in too, from the eye and from the side (`ARMS_COLOUR=1` colours the
-left arm blue and the right red), to pose by. The gun bobs while
+left arm blue and the right red), to pose by. To pose by hand instead, `--pose rifle --save
+<file>.blend` saves the posed rig with the gun and the eye's camera. Move the `R_IK` / `L_IK` hand
+controls, the `R_Pole` / `L_Pole` elbows and the finger bones in Blender, looking through the
+camera, and save. Running the script on that file renders its pose as it is. The gun bobs while
 walking, kicks with a 60 ms muzzle flash on each shot and dips while reloading. R2 or OK fires
 (hold for 5 rounds a second), X or replay reloads (1.2 s; firing empty reloads too), 30 rounds
 a magazine. Shots are hitscan from the eye: the nearest `ShotTarget`

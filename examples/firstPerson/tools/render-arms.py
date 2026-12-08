@@ -4,6 +4,11 @@
 #
 #   Blender -b FPS_Arms.blend --disable-autoexec --python tools/render-arms.py -- [--pose rifle] [--preview]
 #
+# --save <file.blend> poses the rig for --pose and saves it with the gun and the eye's camera, to
+# adjust by hand in Blender (move the R_IK / L_IK hand controls, the R_Pole / L_Pole elbows, turn
+# the finger bones; look through the camera). Run this script on that saved file and it renders
+# the file's pose as it is, in place of POSES (the pose's name is kept in the file).
+#
 # --preview renders the gun in too, unclipped, to <pose>_preview.png in the scratch dir. The
 # arms are cut down (DECIMATE) and flat shaded with a 256 px texture, like the gun. Each image is
 # cropped to its pixels; the crop's box (canvas pixels, 1280x720) goes in src/images/arms.json.
@@ -54,7 +59,7 @@ POSES = {
 
 def args():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-    out = {"pose": None, "preview": False, "scratch": tempfile.gettempdir()}
+    out = {"pose": None, "preview": False, "scratch": tempfile.gettempdir(), "save": None}
     i = 0
     while i < len(argv):
         if argv[i] == "--pose":
@@ -62,6 +67,9 @@ def args():
             i += 1
         elif argv[i] == "--preview":
             out["preview"] = True
+        elif argv[i] == "--save":
+            out["save"] = argv[i + 1]
+            i += 1
         elif argv[i] == "--scratch":
             out["scratch"] = argv[i + 1]
             i += 1
@@ -158,9 +166,9 @@ def pose_hand(arm, gun, side, hand):
     bpy.context.view_layer.update()
 
 
-def low_poly(arm):
+def low_poly(arm, textures=True):
     for obj in arm.children:
-        if obj.type != "MESH":
+        if obj.type != "MESH" or "decimate" in obj.modifiers:
             continue
         mod = obj.modifiers.new("decimate", "DECIMATE")
         mod.ratio = DECIMATE
@@ -168,6 +176,8 @@ def low_poly(arm):
         obj.modifiers.move(obj.modifiers.find(mod.name), 0)
         for poly in obj.data.polygons:
             poly.use_smooth = False
+    if not textures:
+        return
     for mat in bpy.data.materials:
         if not mat.use_nodes:
             continue
@@ -196,10 +206,11 @@ def setup_scene():
     sc.camera = cam
     # even light from above and behind the eye, plus some from all round: the game tints it by
     # the light where the eye is
-    key = bpy.data.lights.new("key", "SUN")
-    key.energy = 2.5
-    key_obj = bpy.data.objects.new("key", key)
-    sc.collection.objects.link(key_obj)
+    key_obj = bpy.data.objects.get("key")
+    if key_obj is None:
+        key_obj = bpy.data.objects.new("key", bpy.data.lights.new("key", "SUN"))
+        sc.collection.objects.link(key_obj)
+    key_obj.data.energy = 2.5
     key_obj.rotation_euler = (math.radians(35), 0, math.radians(170))
     world = sc.world or bpy.data.worlds.new("world")
     sc.world = world
@@ -229,14 +240,19 @@ def crop(path):
     return left, top, right - left + 1, bottom - top + 1
 
 
-def render(name, pose, preview, scratch):
-    gun_def = GUNS[pose["gun"]]
+def pose_rig(name):
+    pose = POSES[name]
     arm = bpy.data.objects["FP Arms Skeleton"]
     arm.location = eye_to_blender(pose["shoulders"])
     bpy.context.view_layer.update()
-    gun = load_gun(gun_def)
+    gun = load_gun(GUNS[pose["gun"]])
     for side in ("R", "L"):
-        pose_hand(arm, gun_def, side, pose[side])
+        pose_hand(arm, GUNS[pose["gun"]], side, pose[side])
+    return gun
+
+
+def render(name, gun, preview, scratch):
+    gun_def = GUNS[POSES[name]["gun"]]
     sc = bpy.context.scene
     if preview:
         sc.render.film_transparent = False
@@ -286,15 +302,39 @@ def render(name, pose, preview, scratch):
 def main():
     opts = args()
     arm = bpy.data.objects["FP Arms Skeleton"]
-    freeze_pose(arm)
-    low_poly(arm)
-    setup_scene()
-    names = [opts["pose"]] if opts["pose"] else list(POSES)
+    sc = bpy.context.scene
+    saved = sc.get("arms_pose")
+    if opts["save"]:
+        name = opts["pose"] or "rifle"
+        freeze_pose(arm)
+        gun = pose_rig(name)
+        # cut down but full textures, to see the shape while keeping the detail to pose by
+        low_poly(arm, textures=False)
+        setup_scene()
+        sc["arms_pose"] = name
+        bpy.ops.file.pack_all()
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(opts["save"]), copy=True)
+        print("[arms] saved", name, "to", opts["save"])
+        return
     boxes = {}
-    for name in names:
-        box = render(name, POSES[name], opts["preview"], opts["scratch"])
+    if saved:
+        # a file saved with --save, posed by hand: render it as it is
+        low_poly(arm)
+        setup_scene()
+        box = render(saved, bpy.data.objects["Gun"], opts["preview"], opts["scratch"])
         if box:
-            boxes[name] = box
+            boxes[saved] = box
+    else:
+        freeze_pose(arm)
+        low_poly(arm)
+        setup_scene()
+        for name in [opts["pose"]] if opts["pose"] else list(POSES):
+            gun = pose_rig(name)
+            box = render(name, gun, opts["preview"], opts["scratch"])
+            # the next pose holds its own
+            bpy.data.objects.remove(gun)
+            if box:
+                boxes[name] = box
     if boxes:
         path = os.path.join(EXAMPLE, "src", "images", "arms.json")
         data = {}
