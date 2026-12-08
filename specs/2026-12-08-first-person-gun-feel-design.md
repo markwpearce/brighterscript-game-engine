@@ -129,7 +129,7 @@ More weapons (#945), the player's own hurt feedback, decals, sounds for drone de
 - **Muzzle light** (Medium and up): a warm point light (6 m) at the muzzle while the flash
   shows, ~1-2 ms a frame while firing (the walls in view re-shade). The gun's bake and tint
   leave it out.
-- **Drone bolts** read as phaser bolts: a ~1 m red-violet streak of glows, a phaser sound on
+- **Drone bolts** read as phaser bolts: a ~1 m bright red-violet streak of glows, an 80 ms pink-white starburst at the drone's nose, a phaser sound on
   firing, a fizzle and sparks on a wall, a hit sound on the player (Kenney sci-fi and impact
   packs, CC0). Drone sounds play on channel 1 only, fading with distance; gameplay unchanged.
 - Sounds total ~146 KB (budget raised to 160 KB).
