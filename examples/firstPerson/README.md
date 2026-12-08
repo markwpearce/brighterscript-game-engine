@@ -63,7 +63,9 @@ The gun (`src/source/Entities/Gun.bs`) is the `gun.obj` model (46 faces) in the 
 layer, bottom right. It's drawn once into an image, lit by the ship's lights as they fall on the
 eye, and drawn again (about 40 ms on a Roku Ultra) once you've been 0.3 s in a room whose
 strongest light is another one (stair steps and doorways share their neighbours'), so it takes
-on each area's light; turning on the spot doesn't relight it. It bobs while
+on each area's light. At High and Ultra quality it's also drawn again within a room once the
+view has turned (30° / 15°) or the eye moved (3 m / 1.5 m) and then held still a moment: a
+redraw while turning shows as a hitch, one on a still view doesn't. It bobs while
 walking, kicks with a 60 ms muzzle flash on each shot and dips while reloading. R2 or OK fires
 (hold for 5 rounds a second), X or replay reloads (1.2 s; firing empty reloads too), 30 rounds
 a magazine. Shots are hitscan from the eye: the nearest `ShotTarget`
