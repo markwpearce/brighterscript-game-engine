@@ -18,7 +18,8 @@ if (!SRC) {
 }
 const OUT = path.join(__dirname, '..', 'src');
 const RATE = 16000;
-// the gun's reload, seconds: the reload sound is cut to it (Gun.reloadSeconds matches)
+// the reload sound is cut at 1.5 s; trimming silence leaves ~1.32 s, which Gun.reloadSeconds (1.3)
+// follows
 const RELOAD_SECONDS = 1.5;
 // fire takes are cut short: at 5 rounds a second the next shot cuts the tail anyway
 const FIRE_SECONDS = 0.35;

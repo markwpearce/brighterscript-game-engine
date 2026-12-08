@@ -98,11 +98,12 @@ the gun) and dips while reloading. R2 or OK fires (hold for 5 rounds a second), 
 reloads (1.3 s; firing empty clicks, then reloads), 30 rounds a magazine. Each shot has a sound,
 kicks the view up a little and shakes it (more on a kill), and sprays: it goes a little off the aim,
 more the longer you hold fire. `GunEffects.bs` draws a short tracer from the muzzle to where it
-landed, then sparks and an impact sound there (none on a miss). Shots are hitscan from the eye: the nearest `ShotTarget`
-(the drones extend it and register with `Gun.addTarget()`) whose sphere the ray crosses before a
-wall, floor or ceiling (`ShipLevel.traceShot()`, a walk through the rooms the ray passes). The HUD
-(`src/source/Hud.bs`, drawn on the UI canvas inside the title-safe area) shows a crosshair (red
-with four diagonal ticks for a moment on a hit, longer ticks on a kill), the drones left, health and ammo.
+landed, then sparks and an impact sound there (none on a miss). Shots are hitscan from the eye: the
+nearest `ShotTarget` (the drones extend it and register with `Gun.addTarget()`) whose sphere the ray
+crosses before a wall, floor or ceiling (`ShipLevel.traceShot()`, a walk through the rooms the ray
+passes). The HUD (`src/source/Hud.bs`, drawn on the UI canvas inside the title-safe area) shows a
+crosshair (red with four diagonal ticks for a moment on a hit, longer ticks on a kill), the drones
+left, health and ammo.
 
 Aim assist is `BGE.AimAssist` (see `docs/controller-input.md`), set up in `Gun.bs` and attached to
 the player's `FirstPersonControls`. Each frame, before the player's controls update, the scene
