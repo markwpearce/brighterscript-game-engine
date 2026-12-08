@@ -66,7 +66,9 @@ eye, and drawn again (about 40 ms on a Roku Ultra) as soon as you step into a ro
 strongest light is another one (stair steps and doorways share their neighbours'; at most once
 every 0.3 s, for lingering in a doorway; never at Basic quality), so it takes on each area's light. In between it's
 tinted each frame by the light falling on the eye, so it brightens and darkens as you turn and
-walk without being drawn again. It bobs while
+walk without being drawn again. At Medium and up it's also drawn again now and then within a
+room, once the view has turned (60° / 45° / 30° at Medium / High / Ultra) or you've moved
+(5 / 3 / 2 m) and then held still a moment (a redraw while turning would show as a hitch). It bobs while
 walking, kicks with a 60 ms muzzle flash on each shot and dips while reloading. R2 or OK fires
 (hold for 5 rounds a second), X or replay reloads (1.2 s; firing empty reloads too), 30 rounds
 a magazine. Shots are hitscan from the eye: the nearest `ShotTarget`
