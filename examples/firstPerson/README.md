@@ -66,7 +66,7 @@ eye, and tinted each frame by the light falling on the eye, so it brightens and 
 turn and walk. At Medium quality and up it's also drawn again (about 40 ms on a Roku Ultra) as
 soon as you step into a room whose strongest light is another one (stair steps and doorways
 share their neighbours'; at most once every 0.3 s, for lingering in a doorway), the new image
-fading in over the old for 0.5 s, so it takes on each area's light; at Basic and Low the tint alone follows it. With `gunRelight=1` it's also
+fading in over the old (0.8 s standing, 0.3 s at walking pace), so it takes on each area's light; at Basic and Low the tint alone follows it. With `gunRelight=1` it's also
 drawn again within a room once the view has turned (60° / 45° / 30° at Medium / High / Ultra)
 or you've moved (5 / 3 / 2 m), at most every 3 / 2 / 1 s. It bobs while
 walking, kicks with a 60 ms muzzle flash on each shot and dips while reloading. R2 or OK fires
