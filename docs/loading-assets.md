@@ -298,6 +298,43 @@ m.game.playSound("announceFight", 100, 1)
 m.game.playSound("punch", 80)
 ```
 
+### Louder the nearer it is
+
+`game.playSoundAt()` sets the volume by how far a world position is from the game camera:
+`maxVolume` (default 100) at the camera, falling in a straight line to `minVolume` (default 0)
+at `range` world units (default 1000). Beyond `range` it plays at `minVolume`, or not at all
+when that's 0. It returns whether the sound played.
+
+```brighterscript
+m.game.playSoundAt("droneFire", m.position, {range: 25 * metre, minVolume: 25, channel: 1})
+```
+
+A `Camera3d` measures straight-line distance; a `Camera2d` measures across x and y from the
+centre of the view. Unlike `playSound()`, a channel the device doesn't have skips the sound
+instead of playing it on channel 0, so far-off world sounds never cut off the player's own
+sounds there. `game.soundVolumeAt(position, options)` gives the volume without playing anything.
+
+### Sound pools
+
+The same sample on every gunshot or footstep sounds mechanical. A sound pool holds a few
+interchangeable sounds and picks one each time it plays, at random but never the same one twice
+in a row:
+
+```brighterscript
+' in setup: loaded as "gunFire#1", "gunFire#2", "gunFire#3"
+m.game.addSoundPool("gunFire", ["pkg:/sounds/gun_fire_1.wav", "pkg:/sounds/gun_fire_2.wav", "pkg:/sounds/gun_fire_3.wav"])
+
+m.game.playSoundPool("gunFire", 100, 0)
+m.game.playSoundPoolAt("gunFire", enemy.position, {range: 800})   ' by distance, like playSoundAt()
+```
+
+Options (`BGE.SoundPoolOptions`): `shuffle: true` plays every sound once, in a random order,
+before any repeats; `volumeVariation: 0.1` varies each play's volume by up to 10% either way
+(off by default). `addSoundPool()` loads local files only, like `loadSound()`. For sounds that
+are already loaded, such as through an `AssetLoader` or from URLs, make the pool from their keys with
+`addLoadedSoundPool(name, soundNames, options)`. `unloadSoundPool(name)` unloads its sounds
+and forgets the pool. Playing an unknown pool logs a warning and returns `false`.
+
 ## Errors
 
 A failed task is logged and its message kept. Check for them in `onCreate()`:
