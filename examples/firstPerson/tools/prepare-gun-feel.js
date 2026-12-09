@@ -5,7 +5,8 @@
 //   SHOOTER_DIR=.../shooter node examples/firstPerson/tools/prepare-gun-feel.js
 //
 // SHOOTER_DIR holds: q009/ (Sauerbraten weapon sounds), reloads/ (Gun reload sounds),
-// kenney_impact-sounds/, kenney_sci-fi-sounds/ and "RC Art - Muzzle Effects/".
+// kenney_impact-sounds/, kenney_sci-fi-sounds/, qubodup-rts_warsounds_v2/ and
+// "RC Art - Muzzle Effects/".
 // All sounds together stay under 240 KB (the script prints the total).
 
 const path = require('path');
