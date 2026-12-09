@@ -50,6 +50,7 @@ import "quality/RenderQualityLevel.bs"
 import "quality/RenderQualityManager.bs"
 import "ScreenFade.bs"
 import "TweenManager.bs"
+import "SoundPool.bs"
 import "ui/FocusManager.bs"
 import "ui/Style.bs"
 import "ui/Theme.bs"
@@ -258,6 +259,8 @@ namespace BGE
     Bitmaps = {}
     ' The loaded sounds by name
     Sounds = {}
+    ' The sound pools by name (addSoundPool())
+    SoundPools = {}
     private soundChannelCount as integer = 0
     ' The loaded fonts by name
     Fonts = {}
@@ -4414,6 +4417,176 @@ namespace BGE
         return 1
       end if
       return m.soundChannelCount
+    end function
+
+    ' Plays a sound louder the nearer `position` is to the game camera: `maxVolume` at the
+    ' camera, falling in a straight line to `minVolume` at `range` world units and staying there
+    ' beyond. With `minVolume` 0 a sound that far away doesn't play. Distance is from the game
+    ' canvas camera (Camera.listenerDistanceTo(): straight-line for a Camera3d, across x and y
+    ' for a Camera2d).
+    ' Unlike playSound(), a channel the device doesn't have skips the sound rather than playing
+    ' on channel 0, so a world sound never cuts off the player's own sounds there.
+    '
+    ' @example
+    ' m.game.playSoundAt("droneFire", m.position, {range: 25 * metre, minVolume: 25, channel: 1})
+    '
+    ' @param {string} soundName - a loadSound() key
+    ' @param {BGE.Math.Vector} position - where the sound comes from, in world space
+    ' @param {BGE.SoundAtOptions} [options]
+    ' @return {boolean} whether it played
+    function playSoundAt(soundName as string, position as BGE.Math.Vector, options = {} as BGE.SoundAtOptions) as boolean
+      channel = m.soundAtChannel(options)
+      if channel < 0
+        return false
+      end if
+      volume = m.soundVolumeAt(position, options)
+      if volume <= 0
+        return false
+      end if
+      return m.playSound(soundName, volume, channel)
+    end function
+
+    ' The volume (0-100) playSoundAt() would play a sound at from `position`.
+    '
+    ' @param {BGE.Math.Vector} position - world space
+    ' @param {BGE.SoundAtOptions} [options]
+    ' @return {integer}
+    function soundVolumeAt(position as BGE.Math.Vector, options = {} as BGE.SoundAtOptions) as integer
+      range = 1000.0
+      if invalid <> options.range
+        range = options.range
+      end if
+      minVolume = 0
+      if invalid <> options.minVolume
+        minVolume = options.minVolume
+      end if
+      maxVolume = 100
+      if invalid <> options.maxVolume
+        maxVolume = options.maxVolume
+      end if
+      distance = m.canvas.renderer.camera.listenerDistanceTo(position)
+      if distance >= range
+        volume = minVolume
+      else
+        volume = cint(maxVolume - (maxVolume - minVolume) * distance / range)
+      end if
+      return cint(BGE.Math.Clamp(volume, 0, 100))
+    end function
+
+    ' options.channel (default 0), or -1 when the device doesn't have it
+    private function soundAtChannel(options as BGE.SoundAtOptions) as integer
+      channel = 0
+      if invalid <> options.channel
+        channel = options.channel
+      end if
+      if channel < 0
+        return 0
+      end if
+      if channel >= m.getSoundChannelCount()
+        return -1
+      end if
+      return channel
+    end function
+
+    ' Loads a set of interchangeable sounds (gunshots, footsteps, impacts) to play with
+    ' playSoundPool(), which picks one each time so the same sample doesn't repeat.
+    ' Each file is loaded with loadSound() as "<poolName>#1", "<poolName>#2", ...
+    ' Local files only, like loadSound() - for URLs, load them with an AssetLoader and use
+    ' addLoadedSoundPool().
+    '
+    ' @example
+    ' m.game.addSoundPool("gunFire", ["pkg:/sounds/gun_fire_1.wav", "pkg:/sounds/gun_fire_2.wav"])
+    ' m.game.playSoundPool("gunFire", 100, 0)
+    '
+    ' @param {string} poolName - the name to play it by
+    ' @param {string[]} paths - the WAV files
+    ' @param {BGE.SoundPoolOptions} [options]
+    ' @return {BGE.SoundPool}
+    function addSoundPool(poolName as string, paths as string[], options = {} as BGE.SoundPoolOptions) as BGE.SoundPool
+      soundNames = [] as string[]
+      for i = 0 to paths.count() - 1
+        soundName = poolName + "#" + (i + 1).toStr()
+        m.loadSound(soundName, paths[i])
+        if invalid <> m.Sounds[soundName]
+          soundNames.push(soundName)
+        end if
+      end for
+      return m.addLoadedSoundPool(poolName, soundNames, options)
+    end function
+
+    ' Makes a sound pool (see addSoundPool()) from sounds already loaded with loadSound() or an
+    ' AssetLoader. Replaces any pool of the same name.
+    '
+    ' @param {string} poolName - the name to play it by
+    ' @param {string[]} soundNames - loadSound() keys
+    ' @param {BGE.SoundPoolOptions} [options]
+    ' @return {BGE.SoundPool}
+    function addLoadedSoundPool(poolName as string, soundNames as string[], options = {} as BGE.SoundPoolOptions) as BGE.SoundPool
+      pool = new BGE.SoundPool(soundNames, options)
+      m.SoundPools[poolName] = pool
+      return pool
+    end function
+
+    ' Unloads a sound pool's sounds (unloadSound()) and forgets the pool.
+    '
+    ' @param {string} poolName
+    ' @return {void}
+    sub unloadSoundPool(poolName as string)
+      pool = m.SoundPools[poolName]
+      if invalid = pool
+        return
+      end if
+      for each soundName in pool.soundNames
+        m.unloadSound(soundName)
+      end for
+      m.SoundPools.Delete(poolName)
+    end sub
+
+    ' Plays one of a sound pool's sounds (see addSoundPool()), as playSound() would.
+    '
+    ' @param {string} poolName
+    ' @param {integer} [volume=100] - volume (0-100), before the pool's volumeVariation
+    ' @param {integer} [channel=0] - which sound channel to play it on
+    ' @return {boolean} false for an unknown or empty pool
+    function playSoundPool(poolName as string, volume = 100 as integer, channel = 0 as integer) as boolean
+      pool = m.findSoundPool(poolName)
+      if invalid = pool
+        return false
+      end if
+      return m.playSound(pool.nextSoundName(), pool.varyVolume(volume), channel)
+    end function
+
+    ' Plays one of a sound pool's sounds louder the nearer `position` is to the game camera, as
+    ' playSoundAt() would.
+    '
+    ' @param {string} poolName
+    ' @param {BGE.Math.Vector} position - where the sound comes from, in world space
+    ' @param {BGE.SoundAtOptions} [options]
+    ' @return {boolean} whether it played
+    function playSoundPoolAt(poolName as string, position as BGE.Math.Vector, options = {} as BGE.SoundAtOptions) as boolean
+      pool = m.findSoundPool(poolName)
+      if invalid = pool
+        return false
+      end if
+      channel = m.soundAtChannel(options)
+      if channel < 0
+        return false
+      end if
+      volume = m.soundVolumeAt(position, options)
+      if volume <= 0
+        return false
+      end if
+      return m.playSound(pool.nextSoundName(), pool.varyVolume(volume), channel)
+    end function
+
+    ' The named pool, or invalid (logged) when there isn't one or it has no sounds
+    private function findSoundPool(poolName as string) as dynamic
+      pool = m.SoundPools[poolName]
+      if invalid = pool or pool.soundNames.count() = 0
+        m.log("Game - No sound pool with sounds under the name: " + poolName, BGE.Debug.LogLevel.warning)
+        return invalid
+      end if
+      return pool
     end function
 
     ' --------------------------------Begin Url Functions----------------------------------------
