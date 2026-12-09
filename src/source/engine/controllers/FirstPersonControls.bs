@@ -43,14 +43,20 @@ namespace BGE
     optional minPitch as float
     ' Highest pitch in radians. Default 0.26 (15 degrees up).
     optional maxPitch as float
-    ' Stick up looks down instead of up.
+    ' Stick up looks down instead of up (and so does mouse up).
     optional invertLook as boolean
+    ' Mouse look from the browser controller page: radians turned per page pixel the mouse
+    ' moves. Applied directly, with no dead zone, curve or edge boost. Default 0.002.
+    optional mouseSensitivity as float
+    ' Which player's controls bindDefaults() binds and whose mouse look update() reads. Default 0.
+    optional playerIndex as integer
   end interface
 
   ' A standard first-person control scheme over a BGE.Controller.ControlMap.
   '
   ' With a dual-stick controller: the left stick walks and strafes, the right stick turns
-  ' and pitches. With only a Roku remote (or a lone d-pad), it plays like classic DOOM: up/down
+  ' and pitches. Mouse look from the browser controller page (ControlMap.consumeLookDelta())
+  ' turns and pitches by mouseSensitivity, and its WASD keys drive the left stick. With only a Roku remote (or a lone d-pad), it plays like classic DOOM: up/down
   ' walk forward/back, left/right turn, no strafe and no pitch.
   '
   ' Each frame: update(dt), then getWantedMove() (apply your own collision to it), then
@@ -86,6 +92,8 @@ namespace BGE
     minPitch = -0.61
     maxPitch = 0.26
     invertLook = false
+    mouseSensitivity = 0.002
+    playerIndex = 0
 
     private controls as BGE.Controller.ControlMap
     private wantedMove as BGE.Math.Vector
@@ -93,6 +101,10 @@ namespace BGE
     private aimAssist as BGE.AimAssist = invalid
     ' Seconds the look stick has been at the edge, signed by the way it's turning
     private edgeTime = 0.0
+    ' Seconds since mouse look last moved. Look messages arrive on the page's own timer, so
+    ' some frames get none: mouse look stays the active look source for mouseLookHold after one.
+    private mouseIdleTime = 1000.0
+    private mouseLookHold = 0.25
 
     ' @param {BGE.Controller.ControlMap} controls
     ' @param {BGE.FirstPersonControlsOptions} [options={}]
@@ -112,21 +124,30 @@ namespace BGE
     '
     ' Remote Back is left to the game (see GameInput.isRemoteBack(), false for Start's "back").
     sub bindDefaults()
-      m.controls.bindAxis(m.moveAxis, "1")
-      m.controls.bindAxis(m.lookAxis, "2")
-      m.controls.bindAction("fire", ["OK", "r2"], "r2")
-      m.controls.bindAction("alt", "l2", "l2")
-      m.controls.bindAction("reload", ["x", "replay"], "x")
-      m.controls.bindAction("menu", "options", "back")
+      m.controls.bindAxis(m.moveAxis, "1", m.playerIndex)
+      m.controls.bindAxis(m.lookAxis, "2", m.playerIndex)
+      m.controls.bindAction("fire", ["OK", "r2"], "r2", m.playerIndex)
+      m.controls.bindAction("alt", "l2", "l2", m.playerIndex)
+      m.controls.bindAction("reload", ["x", "replay"], "x", m.playerIndex)
+      m.controls.bindAction("menu", "options", "back", m.playerIndex)
     end sub
 
-    ' Reads the sticks, turns yaw/pitch and works out this frame's wanted move.
+    ' Reads the sticks and mouse look, turns yaw/pitch and works out this frame's wanted move.
+    ' Takes this frame's mouse look (ControlMap.consumeLookDelta()), so call it once a frame.
     '
     ' @param {float} dt seconds since the last frame
     sub update(dt as float)
       moveRaw = m.controls.getRawAxis(m.moveAxis)
       lookRaw = m.controls.getRawAxis(m.lookAxis)
-      m.dualStick = moveRaw.x <> 0 or moveRaw.y <> 0 or lookRaw.x <> 0 or lookRaw.y <> 0
+      mouse = m.controls.consumeLookDelta(m.playerIndex)
+      mouseMoved = mouse.x <> 0 or mouse.y <> 0
+      if mouseMoved
+        m.mouseIdleTime = 0.0
+      else
+        m.mouseIdleTime += dt
+      end if
+      mouseLooking = m.mouseIdleTime < m.mouseLookHold
+      m.dualStick = mouseLooking or moveRaw.x <> 0 or moveRaw.y <> 0 or lookRaw.x <> 0 or lookRaw.y <> 0
 
       strafe = 0.0
       drive = 0.0
@@ -141,13 +162,24 @@ namespace BGE
         end if
         yawDelta = -lookStick.x * turnRate * dt
         pitchDelta = lookStick.y * m.pitchSpeed * dt
+        if mouseMoved
+          ' relative: turn by this much, not at this rate, so no dt
+          yawDelta -= mouse.x * m.mouseSensitivity
+          pitchDelta += mouse.y * m.mouseSensitivity
+        end if
         if m.invertLook
           pitchDelta = -pitchDelta
         end if
         if invalid <> m.aimAssist
           m.aimAssist.hasPitchControl = true
-          hasInput = drive <> 0 or strafe <> 0 or lookStick.x <> 0 or lookStick.y <> 0
-          assisted = m.aimAssist.assistLook(m.yaw, m.pitch, yawDelta, pitchDelta, hasInput, dt)
+          if mouseLooking and lookStick.x = 0 and lookStick.y = 0
+            ' mouse aim gets light friction only, never magnetism or pull (a moving stick
+            ' takes over)
+            assisted = m.aimAssist.assistMouseLook(m.yaw, m.pitch, yawDelta, pitchDelta, dt)
+          else
+            hasInput = drive <> 0 or strafe <> 0 or lookStick.x <> 0 or lookStick.y <> 0
+            assisted = m.aimAssist.assistLook(m.yaw, m.pitch, yawDelta, pitchDelta, hasInput, dt)
+          end if
           yawDelta = assisted.x
           pitchDelta = assisted.y
         end if
@@ -221,7 +253,7 @@ namespace BGE
       m.pitch = BGE.Math.Clamp(BGE.Math.Atan2(direction.y, flat), m.minPitch, m.maxPitch)
     end sub
 
-    ' @return {boolean} true when a controller stick (not just a remote) is driving the controls this frame
+    ' @return {boolean} true when a controller stick or mouse look (not just a remote) is driving the controls this frame
     function isDualStick() as boolean
       return m.dualStick
     end function
