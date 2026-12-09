@@ -12,19 +12,22 @@ Medium quality, 13-14 fps on an Express.
 
 ## Controls
 
-| | Remote | Gamepad / browser controller |
-| --- | --- | --- |
-| Walk | Up / down | Left stick |
-| Turn | Left / right | Right stick |
-| Fire | OK (hold to repeat) | R2 |
-| Reload | Replay | X |
-| Pause menu | Back or `*` | Back |
-| Debug info (next level) | Play | Select |
+| | Remote | Gamepad / browser controller | Laptop browser |
+| --- | --- | --- | --- |
+| Walk | Up / down | Left stick | WASD / arrows |
+| Turn | Left / right | Right stick | Mouse (click the page to capture it) |
+| Fire | OK (hold to repeat) | R2 | Left click |
+| Reload | Replay | X | R |
+| Pause menu | Back or `*` | Back | Tab or P |
+| Debug info (next level) | Play | Select | `` ` `` |
 
 Pause offers Resume, Quality (steps through the render quality levels) and Quit, and shows the
 phone/browser controller's address, `http://<roku ip>:8888`. Open that page in a browser on
-the same network to play with its two sticks and Fire / Reload / Back buttons. On the win and
-death screens OK restarts and Back quits.
+the same network to play with its two sticks and Fire / Reload / Back buttons. In a laptop
+browser, click the page to capture the mouse for mouse look (Esc lets it go); `mouse=<radians
+per pixel>` sets the sensitivity (default 0.002). Whether a browser allows that capture on the
+plain `http://` page hasn't been checked yet. On the win and death screens OK restarts and Back
+quits.
 
 Play (or a gamepad's Select) steps through the debug views (`src/source/ShipDebug.bs`), then
 back to Off: FPS and memory panels; + the input panel (raw stick values); + the aim assist's
@@ -109,6 +112,7 @@ Aim assist is `BGE.AimAssist` (see `docs/controller-input.md`), set up in `Gun.b
 the player's `FirstPersonControls`. Each frame, before the player's controls update, the scene
 calls `Gun.updateAim()`, which hands it the drones still standing and the eye. With a controller's
 sticks, the view slows over a drone near the crosshair and follows it a little while you turn.
+Mouse look only gets a lighter slow-down, with no following.
 A shot within a few degrees of a drone bends onto it. With the remote, which has no look up or
 down, the shot also picks the pitch that hits it (DOOM-style vertical auto-aim), so drones above
 or below the eye can be hit. Walls block it by the same `ShipLevel.traceShot()` the shots use,

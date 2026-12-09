@@ -114,8 +114,8 @@ if game.controls.isActionPressed("fire") then ...
 ```
 
 Pass options as the second argument (`walkSpeed`, `strafeSpeed`, `turnSpeed`, `pitchSpeed`,
-`deadZone`, `lookExponent`, `minPitch`, `maxPitch`, `invertLook`, or other axis names with
-`moveAxis`/`lookAxis`). `yaw` and `pitch` are readable and writable; yaw 0 faces -z.
+`deadZone`, `lookExponent`, `minPitch`, `maxPitch`, `invertLook`, `mouseSensitivity`, `playerIndex`,
+or other axis names with `moveAxis`/`lookAxis`). `yaw` and `pitch` are readable and writable; yaw 0 faces -z.
 `getAimDirection()` is the unit vector the view faces, and `aimAt(direction)` turns to face one.
 
 The defaults are tuned so small stick pushes make small turns:
@@ -133,13 +133,13 @@ The defaults are tuned so small stick pushes make small turns:
   turns it off.
 - Pitch has its own rate, `pitchSpeed` (1.6), slower than `turnSpeed`.
 
-| Action | Remote | Controller |
-| --- | --- | --- |
-| move / look | d-pad (see below) | left stick walks and strafes, right stick turns and pitches |
-| `fire` | OK, R2 | R2 (A also fires: it sends `"ok"`) |
-| `alt` | L2 | L2 |
-| `reload` | X, Replay | X |
-| `menu` | Options | Start / Menu (sends `"back"`) |
+| Action | Remote | Controller | Laptop browser (see below) |
+| --- | --- | --- | --- |
+| move / look | d-pad (see below) | left stick walks and strafes, right stick turns and pitches | WASD / arrows walk and strafe, the mouse looks |
+| `fire` | OK, R2 | R2 (A also fires: it sends `"ok"`) | left click (Space and Enter send `"ok"`) |
+| `alt` | L2 | L2 | right click |
+| `reload` | X, Replay | X | R |
+| `menu` | Options | Start / Menu (sends `"back"`) | Tab or P |
 
 Remote Back is left to your game (`input.isRemoteBack()`, which is false for Start's `"back"`,
 so quitting on it doesn't stop the menu opening).
@@ -148,6 +148,71 @@ With only a remote there is no second stick, so it plays like classic DOOM: up/d
 forward/back, left/right turn, and there is no strafe or pitch. `update()` picks between the
 two each frame from whether a controller stick has any data, and `isDualStick()` tells you
 which is active (e.g. to choose a hint line).
+
+Mouse look from the controller page (see [Mouse and keyboard](#mouse-and-keyboard)) turns the
+view by `mouseSensitivity` radians per pixel (default 0.002, about 3100 pixels for a full turn).
+It's applied directly: no dead zone, response curve or edge-turn boost, and not scaled by `dt`.
+It counts as a controller, so it walks and strafes with WASD and keeps pitch control. `update()`
+takes the frame's mouse look, so call it once a frame.
+
+## Mouse and keyboard
+
+In a laptop browser the controller page also takes the keyboard and mouse, so a first-person game
+can be played with mouse look. Nothing in the game needs to change for it beyond reading the look
+delta (`BGE.FirstPersonControls` does).
+
+- **Mouse look.** Clicking the page (not one of its buttons) captures the mouse with the browser's
+  Pointer Lock API. The page sums the mouse's movement and sends the total as `look` with its next
+  message, at most every 15 ms, so none is lost between sends. Esc lets go of the mouse (the
+  browser's rule), and so does switching away from the tab.
+- **Keys.** WASD and the arrows drive stick `"1"`, diagonals at length 1 like the gamepad D-pad
+  (the arrows also send `"up"`/`"down"`/`"left"`/`"right"`, as the D-pad does, so they move
+  through menus). Space and Enter send `"ok"`, R `"x"`, E `"y"`, Q `"b"`, and Tab and P `"back"`.
+  Keys held with Ctrl, Alt or Cmd are left to the browser.
+- **Mouse buttons.** While the mouse is captured, left click sends `"r2"` and right click `"l2"`
+  (a gamepad's triggers: fire and alt-fire in `FirstPersonControls`).
+
+Mouse look is a relative amount ("turn by this much"), not a stick position ("turn at this rate"),
+so it never goes through the stick path. Read it once a frame with `consumeLookDelta()`:
+
+```brighterscript
+look = game.controls.consumeLookDelta()   ' playerIndex 0 by default
+m.yaw -= look.x * mouseSensitivity        ' page pixels, +x right
+m.pitch += look.y * mouseSensitivity      ' +y up, like the sticks
+```
+
+It returns the mouse movement that arrived before this frame, then zero for the rest of the
+frame. Movement nobody reads by the next frame is dropped, so look that arrives during a pause
+doesn't jerk the view when it ends. A `look` message sent with any message carries `{"x", "y"}`
+in page pixels (+y up); a custom page can send it too.
+
+With an aim assist attached, mouse look gets only `mouseFriction` (0.2, lighter than the stick's
+`friction`), and never magnetism or pull: the PC shooter convention, as a mouse already aims
+precisely and pulling it fights the player's hand.
+
+To change the keys or mouse buttons, give the layout `keyboard` and `mouse` maps (see
+[Choosing the page's buttons and sticks](#choosing-the-pages-buttons-and-sticks)):
+
+```brighterscript
+game.controls.setControllerLayout({
+  keyboard: {"KeyF": "y", "KeyQ": "", "ShiftLeft": "l3"},   ' KeyboardEvent.code -> button name
+  mouse: {"middle": "r3"}                                  ' left / middle / right
+})
+```
+
+They're added to the defaults above; `""` unbinds a key or button, and naming WASD or an arrow
+makes it a button instead of a direction. Keys are `KeyboardEvent.code` values, matched ignoring
+case (an unquoted key in a BrightScript AA literal arrives lowercased). Esc can't be bound: the
+browser keeps it for letting go of the mouse.
+
+Caveats:
+
+- **Unverified:** whether current Chrome, Safari and Firefox allow Pointer Lock on a plain
+  `http://` LAN page like this one has not been checked yet. If a browser refuses, the page says
+  so and the keys still work.
+- A fast mouse turn shows the Roku's frame rate and input lag more than a stick does. Measure it
+  with the page's `?lag=1` probe (see [Measuring input lag](#measuring-input-lag)).
+- Each tab is one connection, so a mouse and keyboard player takes a player slot like a phone.
 
 ## Aim assist
 
@@ -404,7 +469,8 @@ worked example).
 
 By default the page draws two sticks (`"1"`, `"2"`) plus A, B and Back (sending `"ok"`,
 `"b"` and `"back"`). A game that binds more than that can choose what the page draws with
-`game.controls.setControllerLayout()`. The page fetches the layout from the Roku
+`game.controls.setControllerLayout()` (which can also set the page's `keyboard` and `mouse`
+maps - see [Mouse and keyboard](#mouse-and-keyboard)). The page fetches the layout from the Roku
 (`GET /layout.json`) when it loads, and falls back to the default if it can't.
 
 ```brighterscript
@@ -449,6 +515,8 @@ and `clearControllerLayout()` goes back to the default.
 ```json
 {"sticks": ["1", "2"], "buttons": [{"name": "ok", "label": "Attack"}, {"name": "back", "label": "Menu"}]}
 ```
+
+plus `"keyboard"` and `"mouse"` when the layout sets them.
 
 ## Labels and the raw custom payload
 
