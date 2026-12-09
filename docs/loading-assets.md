@@ -325,7 +325,7 @@ in a row:
 m.game.addSoundPool("gunFire", ["pkg:/sounds/gun_fire_1.wav", "pkg:/sounds/gun_fire_2.wav", "pkg:/sounds/gun_fire_3.wav"])
 
 m.game.playSoundPool("gunFire", 100, 0)
-m.game.playSoundPoolAt("footstep", m.position, {range: 800})   ' by distance, like playSoundAt()
+m.game.playSoundPoolAt("gunFire", enemy.position, {range: 800})   ' by distance, like playSoundAt()
 ```
 
 Options (`BGE.SoundPoolOptions`): `shuffle: true` plays every sound once, in a random order,
