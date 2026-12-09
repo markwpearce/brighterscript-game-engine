@@ -48,7 +48,9 @@ bitmaps, with `rokubot textures`); `fit=stretch`; `splash=0`.
 ## How it works
 
 Assets are rebuilt with `tools/prepare-assets.sh` (needs ImageMagick; set `TEXTURES_DIR` and
-`GUNS_DIR` to the downloaded packs). The skybox alone: `tools/make-skybox.sh`.
+`GUNS_DIR` to the downloaded packs). The skybox alone: `tools/make-skybox.sh`. The gun's sounds and
+muzzle flash frames: `node tools/prepare-gun-feel.js` (needs ffmpeg; set `SHOOTER_DIR` to the folder
+holding the sound and muzzle packs, see the script).
 
 The ship is `src/levels/ship.json` (metres, 32 world units each): rooms for
 `BGE.roomsFromData()`, plus the game's own `player`, `drones`, `lights` and `ambient` keys
@@ -91,13 +93,17 @@ left arm blue and the right red), to pose by. To pose by hand instead, `--pose r
 <file>.blend` saves the posed rig with the gun and the eye's camera. Move the `R_IK` / `L_IK` hand
 controls, the `R_Pole` / `L_Pole` elbows and the finger bones in Blender, looking through the
 camera, and save. Running the script on that file renders its pose as it is. The gun bobs while
-walking, kicks with a 60 ms muzzle flash on each shot and dips while reloading. R2 or OK fires
-(hold for 5 rounds a second), X or replay reloads (1.2 s; firing empty reloads too), 30 rounds
-a magazine. Shots are hitscan from the eye: the nearest `ShotTarget`
-(the drones extend it and register with `Gun.addTarget()`) whose sphere the ray crosses before a
-wall, floor or ceiling (`ShipLevel.traceShot()`, a walk through the rooms the ray passes). The HUD
-(`src/source/Hud.bs`, drawn on the UI canvas inside the title-safe area) shows a crosshair (red
-for a moment on a hit), the drones left, health and ammo.
+walking, kicks with a 60 ms muzzle flash on each shot (one of three frames, at random, lighting
+the gun) and dips while reloading. R2 or OK fires (hold for 5 rounds a second), X or replay
+reloads (1.3 s; firing empty clicks, then reloads), 30 rounds a magazine. Each shot has a sound,
+kicks the view up a little and shakes it (more on a kill), and sprays: it goes a little off the aim,
+more the longer you hold fire. `GunEffects.bs` draws a short tracer from the muzzle to where it
+landed, then sparks and an impact sound there (none on a miss). Shots are hitscan from the eye: the
+nearest `ShotTarget` (the drones extend it and register with `Gun.addTarget()`) whose sphere the ray
+crosses before a wall, floor or ceiling (`ShipLevel.traceShot()`, a walk through the rooms the ray
+passes). The HUD (`src/source/Hud.bs`, drawn on the UI canvas inside the title-safe area) shows a
+crosshair (red with four diagonal ticks for a moment on a hit, longer ticks on a kill), the drones
+left, health and ammo.
 
 Aim assist is `BGE.AimAssist` (see `docs/controller-input.md`), set up in `Gun.bs` and attached to
 the player's `FirstPersonControls`. Each frame, before the player's controls update, the scene
@@ -112,8 +118,8 @@ Drones (`src/source/Entities/Drone.bs`, one shared 14-triangle mesh from `DroneM
 lighting them cost more than it gave) hover at the spawns in `ship.json`. While the player is in
 another part of the ship they don't move at all. Once the player is within two openings of a
 drone's room, it bobs while on screen; within 15 m and in sight, or once shot, it turns alert,
-closes to 6-8 m, strafes, and fires a slow glowing bolt (`DroneShot.bs`, 6 m/s, 10 damage) every
-1.5-2.5 s. A drone keeps to its room and the rooms joined to it, clear of the walls. Three hits bring one down in a burst of sparks. Down every drone to win; health 0 is death;
+closes to 6-8 m, strafes, and fires a slow phaser bolt (`DroneShot.bs`, 6 m/s, 10 damage) every
+1.5-2.5 s: a bright red-violet streak with a pink-white flash at its nose and a phaser sound, sparks where it hits a wall, and a hit sound when it hits you. A drone keeps to its room and the rooms joined to it, clear of the walls. Three hits bring one down in a burst of sparks. Down every drone to win; health 0 is death;
 either way OK restarts. On the tour (`tour=1`) the player takes no damage.
 
 The ship's point lights set each area's mood: a dim cargo bay, cool halls, a warm engine room

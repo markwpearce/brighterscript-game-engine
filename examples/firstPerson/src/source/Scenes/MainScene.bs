@@ -4,6 +4,8 @@
 ' reskin of it, to the Roku Channel Store or any other game store.
 
 import "../Entities/Gun.bs"
+import "../Entities/GunEffects.bs"
+import "../Entities/GunFeel.bs"
 import "../Entities/Player.bs"
 import "../Entities/Drone.bs"
 import "../Entities/DroneModel.bs"
@@ -50,6 +52,8 @@ class MainScene extends BGE.GameScene
   private gun as Gun
   private hud as Hud
   private hudState as HudState
+  private bursts as BGE.ParticleBurstPool
+  private viewKick as ViewKick
   ' debug: the target / position panel, while a debug level shows it
   private debugPanel as ShipDebugPanel = invalid
   private sceneArgs as roAssociativeArray
@@ -176,6 +180,10 @@ class MainScene extends BGE.GameScene
     m.spinning = params.getString("spin") = "1"
     m.flying = params.getString("fly") = "1"
     m.restartSeconds = params.getFloat("restart")
+    m.viewKick = new ViewKick()
+    ' shared by the gun's sparks and the drones' death bursts
+    m.bursts = new BGE.ParticleBurstPool(m.game)
+    m.game.addEntity(m.bursts)
     if m.flying
       m.fps.yaw = heading * BGE.Math.PI / 180
       m.eye = BGE.Math.VectorOps.create(x, m.floorY + m.eyeHeight, z)
@@ -183,17 +191,19 @@ class MainScene extends BGE.GameScene
       m.fps.applyToCamera(m.camera, m.eye)
     else
       walker = new Player(m.game)
-      m.game.addEntity(walker, {ship: m.ship, controls: m.fps, camera: m.camera, x: x, z: z, feetY: m.floorY, yaw: heading * BGE.Math.PI / 180} as PlayerArgs)
+      m.game.addEntity(walker, {ship: m.ship, controls: m.fps, camera: m.camera, x: x, z: z, feetY: m.floorY, yaw: heading * BGE.Math.PI / 180, kick: m.viewKick} as PlayerArgs)
       walker.logPosition = params.getString("where") = "1"
       m.player = walker
     end if
 
+    effects = new GunEffects(m.game)
+    m.game.addEntity(effects, {bursts: m.bursts, metre: m.metre} as GunEffectsArgs)
     weapon = new Gun(m.game)
     eyeRoom = -1
     if invalid <> m.player
       eyeRoom = m.player.room
     end if
-    m.game.addEntity(weapon, {ship: m.ship, controls: m.fps, camera: m.camera, look: m.gunLook(params.getString("gun")), shaded: params.getString("gunShade") = "1", lit: params.getString("gunLight") <> "0", tint: params.getString("gunTint") <> "0", relight: params.getString("gunRelight") = "1", arms: m.gunArms(params.getString("gunArms")), room: eyeRoom, logBakes: params.getString("perf") = "1", aimAssist: params.getString("assist") <> "0", assistTuning: m.assistTuning(params)} as GunArgs)
+    m.game.addEntity(weapon, {ship: m.ship, controls: m.fps, camera: m.camera, look: m.gunLook(params.getString("gun")), shaded: params.getString("gunShade") = "1", lit: params.getString("gunLight") <> "0", tint: params.getString("gunTint") <> "0", relight: params.getString("gunRelight") = "1", arms: m.gunArms(params.getString("gunArms")), room: eyeRoom, logBakes: params.getString("perf") = "1", aimAssist: params.getString("assist") <> "0", assistTuning: m.assistTuning(params), effects: effects, kick: m.viewKick} as GunArgs)
     m.gun = weapon
     if invalid <> m.player
       m.addDrones(weapon, params.getInt("drones", m.ship.droneSpawns.count(), 0), params.getInt("drone", -1))
@@ -203,7 +213,7 @@ class MainScene extends BGE.GameScene
     m.titleFont = fonts.GetDefaultFont(Int(56 * uiScale), true, false)
     m.messageFont = fonts.GetDefaultFont(Int(24 * uiScale), false, false)
     m.hud = new Hud(m.game)
-    m.hudState = {health: 100, maxHealth: 100, ammo: 0, magazineSize: 0, reloading: false, dronesLeft: 0, hitMarker: false} as HudState
+    m.hudState = {health: 100, maxHealth: 100, ammo: 0, magazineSize: 0, reloading: false, dronesLeft: 0, hitMarker: false, killMarker: false} as HudState
     m.hud.resetHealth(100, 100)
     ' the debug cycle's level (ShipDebug.bs) carries over a restart, and the first visit starts
     ' at the one the launch params picked: apply it to this visit's gun and player
@@ -252,6 +262,8 @@ class MainScene extends BGE.GameScene
     m.gun = invalid
     m.hud = invalid
     m.hudState = invalid
+    m.bursts = invalid
+    m.viewKick = invalid
     m.player = invalid
     m.fps = invalid
     m.camera = invalid
@@ -309,6 +321,10 @@ class MainScene extends BGE.GameScene
     end if
     m.followFloor(dt, false)
     m.fps.applyToCamera(m.camera, m.eye)
+    if m.viewKick.isActive()
+      m.camera.position.y += m.viewKick.rise * m.metre
+      m.camera.setTarget(viewKickTarget(m.camera.position, m.fps.yaw, m.fps.pitch, m.viewKick))
+    end if
     m.gun.room = m.roomHint
   end sub
 
@@ -318,13 +334,13 @@ class MainScene extends BGE.GameScene
     if count <= 0 and only < 0
       return
     end if
-    bursts = new BGE.ParticleBurstPool(m.game)
-    m.game.addEntity(bursts)
     glow = makeDroneShotGlow()
+    flash = makeDroneFlash()
+    sparks = makeDroneShotSparks(m.metre)
     shots = [] as DroneShot[]
     for i = 1 to m.shotPoolSize
       shot = new DroneShot(m.game)
-      m.game.addEntity(shot, {ship: m.ship, player: m.player, glow: glow} as DroneShotArgs)
+      m.game.addEntity(shot, {ship: m.ship, player: m.player, glow: glow, bursts: m.bursts, sparks: sparks} as DroneShotArgs)
       shots.push(shot)
     end for
     model = m.game.get3dModel("drone")
@@ -333,7 +349,7 @@ class MainScene extends BGE.GameScene
       if (only < 0 and i < count) or i = only
         spawn = spawns[i]
         enemy = new Drone(m.game)
-        m.game.addEntity(enemy, {ship: m.ship, player: m.player, model: model, x: spawn.x, y: spawn.y, z: spawn.z, room: spawn.room, shots: shots, bursts: bursts} as DroneArgs)
+        m.game.addEntity(enemy, {ship: m.ship, player: m.player, model: model, x: spawn.x, y: spawn.y, z: spawn.z, room: spawn.room, shots: shots, bursts: m.bursts, flash: flash} as DroneArgs)
         weapon.addTarget(enemy)
         m.droneCount++
       end if
@@ -400,6 +416,7 @@ class MainScene extends BGE.GameScene
     state.reloading = weapon.isReloading()
     state.dronesLeft = weapon.targetsLeft()
     state.hitMarker = weapon.hitMarkerSeconds > 0
+    state.killMarker = weapon.killMarkerSeconds > 0
     m.hud.update(dt, state)
   end sub
 

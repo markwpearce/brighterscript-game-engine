@@ -1,0 +1,219 @@
+' BrighterScript Game Engine example project.
+' Copyright (c) 2020-2026 Mark Pearce. Licensed under examples/LICENSE (not MIT):
+' learn from it and reuse snippets freely, but don't publish this example, or a
+' reskin of it, to the Roku Channel Store or any other game store.
+
+import "../math/math.bs"
+
+' What a shot hit, for its effects.
+enum GunHitKind
+  none = 0
+  wall = 1
+  drone = 2
+  ' a drone, and the shot finished it
+  kill = 3
+end enum
+
+' The view's recoil and shake from firing, for whoever applies the camera to add: the eye rises
+' a little (rise, metres) and the view swings side to side (yaw, radians; viewKickTarget()). The
+' view never pitches: a pitched camera takes the walls' slower path (BGE.WallsView), ~5-15 ms a
+' frame on a Roku Ultra while firing. The controls' own yaw and pitch never change, so aim and
+' movement don't feel it. Advance it once a frame with update().
+class ViewKick
+
+  ' added to the view this frame: metres up, radians of yaw
+  rise = 0.0
+  yaw = 0.0
+  ' metres the eye rises a shot, at most three shots' worth
+  recoilPerShot = 0.02
+  ' per second: the recoil is mostly gone in ~150 ms
+  recoilEase = 14.0
+  ' the shake's swing at full strength, radians, and how fast it dies away (per second)
+  shakeRadians = 0.006
+  shakeEase = 9.0
+
+  private recoil = 0.0
+  ' 0-1
+  private shake = 0.0
+  private shakePhase = 0.0
+
+  ' One shot: recoil, and a shake of `strength` (0-1) unless one at least as strong is running.
+  sub kick(strength as float)
+    m.recoil += m.recoilPerShot
+    if m.recoil > 3 * m.recoilPerShot
+      m.recoil = 3 * m.recoilPerShot
+    end if
+    if strength > m.shake
+      m.shake = strength
+    end if
+    ' in rise and yaw at once: the gun advanced the kick earlier this frame, before firing
+    m.update(0)
+  end sub
+
+  sub update(dt as float)
+    if m.recoil = 0 and m.shake = 0
+      return
+    end if
+    m.recoil -= m.recoil * BGE.Math.Min(1, dt * m.recoilEase)
+    if m.recoil < 0.0005
+      m.recoil = 0
+    end if
+    m.shake -= m.shake * BGE.Math.Min(1, dt * m.shakeEase)
+    if m.shake < 0.01
+      m.shake = 0
+    end if
+    m.shakePhase += dt * 55
+    m.rise = m.recoil
+    m.yaw = sin(m.shakePhase) * m.shake * m.shakeRadians
+    if m.recoil = 0 and m.shake = 0
+      m.rise = 0.0
+      m.yaw = 0.0
+    end if
+  end sub
+
+  ' @return {boolean} whether there's any kick to add this frame
+  function isActive() as boolean
+    return m.rise <> 0 or m.yaw <> 0
+  end function
+
+end class
+
+' A camera space point (+x right, +y up, -z ahead, world units) in the world.
+'
+' @param {BGE.Math.Vector} eye
+' @param {BGE.Math.Vector} forward unit view direction
+' @param {BGE.Math.Vector} right unit
+' @param {BGE.Math.Vector} up unit
+' @param {float} x
+' @param {float} y
+' @param {float} z
+' @return {BGE.Math.Vector}
+function gunCameraToWorld(eye as BGE.Math.Vector, forward as BGE.Math.Vector, right as BGE.Math.Vector, up as BGE.Math.Vector, x as float, y as float, z as float) as BGE.Math.Vector
+  return BGE.Math.VectorOps.create(eye.x + right.x * x + up.x * y - forward.x * z, eye.y + right.y * x + up.y * y - forward.y * z, eye.z + right.z * x + up.z * y - forward.z * z)
+end function
+
+' Where a tracer is, `t` (0-1, clamped) of the way from start to finish, written into `out`.
+'
+' @param {BGE.Math.Vector} start
+' @param {BGE.Math.Vector} finish
+' @param {float} t
+' @param {BGE.Math.Vector} out
+sub gunTracerPoint(start as BGE.Math.Vector, finish as BGE.Math.Vector, t as float, out as BGE.Math.Vector)
+  if t < 0
+    t = 0
+  else if t > 1
+    t = 1
+  end if
+  out.x = start.x + (finish.x - start.x) * t
+  out.y = start.y + (finish.y - start.y) * t
+  out.z = start.z + (finish.z - start.z) * t
+end sub
+
+' The camera target for a view at yaw and pitch with the kick's yaw added, one unit out from the
+' eye (raise the eye by the kick's rise first), as BGE.FirstPersonControls.applyToCamera() aims it.
+'
+' @param {BGE.Math.Vector} eye
+' @param {float} yaw
+' @param {float} pitch
+' @param {ViewKick} kick
+' @return {BGE.Math.Vector}
+function viewKickTarget(eye as BGE.Math.Vector, yaw as float, pitch as float, kick as ViewKick) as BGE.Math.Vector
+  y = yaw + kick.yaw
+  cosPitch = cos(pitch)
+  return BGE.Math.VectorOps.create(eye.x - sin(y) * cosPitch, eye.y + sin(pitch), eye.z - cos(y) * cosPitch)
+end function
+
+' The rifle's spray: the half-angle (radians) of the cone a shot goes in round the aim. Small
+' for the first shot after a pause, wider each shot of a burst, easing back off the trigger.
+' Call update() each frame and shot() after each shot.
+class GunSpray
+
+  ' ~0.3 degrees
+  baseRadians = 0.005
+  ' ~0.35 degrees a shot
+  perShotRadians = 0.006
+  ' ~2.3 degrees
+  maxRadians = 0.04
+  ' back from the most to the base in about half a second
+  recoverPerSecond = 0.07
+  ' seconds after a shot before it eases back: past the gun's 0.2 s between shots, so held fire
+  ' blooms (recovering at once would take back more than a shot adds)
+  recoverDelay = 0.25
+
+  private current = 0.005
+  private sinceShot = 0.0
+
+  sub new()
+    m.current = m.baseRadians
+  end sub
+
+  ' @return {float} the cone's half-angle for the next shot, radians
+  function radians() as float
+    return m.current
+  end function
+
+  sub shot()
+    m.sinceShot = 0
+    m.current += m.perShotRadians
+    if m.current > m.maxRadians
+      m.current = m.maxRadians
+    end if
+  end sub
+
+  sub update(dt as float)
+    if m.current > m.baseRadians
+      m.sinceShot += dt
+      easing = m.sinceShot - m.recoverDelay
+      if easing <= 0
+        return
+      end if
+      if easing > dt
+        easing = dt
+      end if
+      m.current -= m.recoverPerSecond * easing
+      if m.current < m.baseRadians
+        m.current = m.baseRadians
+      end if
+    end if
+  end sub
+
+end class
+
+' A unit direction within `spread` radians of the unit `aim`, spread evenly over the cone's
+' disc. `u1` (how far out) and `u2` (which way round) are randoms in 0-1.
+'
+' @param {BGE.Math.Vector} aim unit
+' @param {float} spread radians
+' @param {float} u1
+' @param {float} u2
+' @return {BGE.Math.Vector}
+function gunSprayDirection(aim as BGE.Math.Vector, spread as float, u1 as float, u2 as float) as BGE.Math.Vector
+  if spread <= 0
+    return BGE.Math.VectorOps.create(aim.x, aim.y, aim.z)
+  end if
+  ' two unit vectors across the aim: side = aim x helper, lift = side x aim
+  hx = 0.0
+  hy = 1.0
+  hz = 0.0
+  if abs(aim.y) > 0.99
+    hx = 1.0
+    hy = 0.0
+  end if
+  sx = aim.y * hz - aim.z * hy
+  sy = aim.z * hx - aim.x * hz
+  sz = aim.x * hy - aim.y * hx
+  sideLength = sqr(sx * sx + sy * sy + sz * sz)
+  sx /= sideLength
+  sy /= sideLength
+  sz /= sideLength
+  lx = sy * aim.z - sz * aim.y
+  ly = sz * aim.x - sx * aim.z
+  lz = sx * aim.y - sy * aim.x
+  angle = spread * sqr(u1)
+  turn = 2 * BGE.Math.PI * u2
+  across = sin(angle)
+  along = cos(angle)
+  c = cos(turn) * across
+  s = sin(turn) * across
+  return BGE.Math.VectorOps.create(aim.x * along + sx * c + lx * s, aim.y * along + sy * c + ly * s, aim.z * along + sz * c + lz * s)
+end function

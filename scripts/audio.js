@@ -3,7 +3,7 @@
 // effects) plays WAV only and roAudioPlayer (music) can't play OGG, so effects become small mono WAVs
 // and music becomes MP3.
 //
-//   npm run audio -- sfx <in...> <out.wav>         mono 16-bit 22.05 kHz, trimmed, peak -1 dB; several inputs are mixed
+//   npm run audio -- sfx <in...> <out.wav>         mono 16-bit 22.05 kHz by default, trimmed, peak -1 dB; several inputs are mixed
 //   npm run audio -- music <in> <out.mp3> [--start s] [--end s] [--bitrate 96k]
 //   npm run audio -- silences <file> [--noise -35dB] [--min 0.25]   quiet gaps, e.g. to find a loop point
 //   npm run audio -- info <files...>                codec, channels, sample rate, duration, size
@@ -56,14 +56,15 @@ function measurePeak(file) {
   return parseFloat(match[1]);
 }
 
-// Builds a Roku sound effect: mono 16-bit 22.05 kHz WAV, silence trimmed from both ends, peak at -1 dB.
+// Builds a Roku sound effect: mono 16-bit 22.05 kHz (by default) WAV, silence trimmed from both ends, peak at -1 dB.
 // @param {string[]} inputs - one file, or several to mix together
+// @param {{start?: number, end?: number, sampleRate?: number}} [options] - sampleRate defaults to 22050
 // @return {number} the output's size in bytes
-function buildSfx(inputs, out, { start, end } = {}) {
+function buildSfx(inputs, out, { start, end, sampleRate = 22050 } = {}) {
   fs.mkdirSync(path.dirname(out), { recursive: true });
   const tmp = out + '.tmp.wav';
   const filter = [mixFilter(inputs.length), TRIM_SILENCE].filter(Boolean).join(',');
-  ffmpeg([...inputArgs(inputs, start, end), '-filter_complex', filter, '-ac', '1', '-ar', '22050', '-c:a', 'pcm_s16le', tmp]);
+  ffmpeg([...inputArgs(inputs, start, end), '-filter_complex', filter, '-ac', '1', '-ar', String(sampleRate), '-c:a', 'pcm_s16le', tmp]);
   const gain = -1 - measurePeak(tmp);
   ffmpeg(['-i', tmp, '-af', `volume=${gain.toFixed(2)}dB`, '-c:a', 'pcm_s16le', out]);
   fs.unlinkSync(tmp);

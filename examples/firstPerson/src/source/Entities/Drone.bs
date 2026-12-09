@@ -22,6 +22,8 @@ interface DroneArgs extends roAssociativeArray
   ' the shared shot pool and burst pool
   shots as DroneShot[]
   bursts as BGE.ParticleBurstPool
+  ' the muzzle flash's image (makeDroneFlash()), shared
+  flash as roRegion
 end interface
 
 ' A hovering drone. Idle, it bobs on the spot, and only while the player is within two
@@ -48,6 +50,11 @@ class Drone extends ShotTarget
   private level as BGE.RoomLevel
   private player as Player
   private shots as DroneShot[]
+  ' the muzzle flash, and seconds left of it
+  private flash as BGE.Image = invalid
+  private flashSeconds = 0.0
+  ' seconds until waking may sound again (losing and regaining the player shouldn't repeat it)
+  private wakeQuiet = 0.0
   private bursts as BGE.ParticleBurstPool
   private body as BGE.DrawableModel
   private room = -1
@@ -112,13 +119,21 @@ class Drone extends ShotTarget
     m.body = new BGE.DrawableModel(m, setup.model, {isShaded: false})
     m.body.scale = BGE.Math.createScaleVector(u)
     m.addDrawable("body", m.body)
+    ' at the nose (local +z, where fire() launches from), shown a moment each shot
+    flashImage = new BGE.Image(m, setup.flash, {drawMode: BGE.SceneObjectDrawMode.directScaled, isShaded: false, room: BGE.NO_ROOM})
+    flashImage.scale = BGE.Math.createScaleVector(0.45 * u / setup.flash.GetWidth())
+    flashImage.setAnchor(0.5, 0.5)
+    flashImage.offset = BGE.Math.VectorOps.create(0, 0, 0.5 * u)
+    flashImage.enabled = false
+    m.flash = flashImage
+    m.addDrawable("flash", flashImage)
   end sub
 
   override sub onShot(damage as integer, distance as float)
     m.hitPoints -= damage
     m.body.flash(&hFFFFFF, 0.1)
     ' shot at, it knows where the player is
-    m.alert = true
+    m.wake()
     m.bobChecked = false
     if m.hitPoints <= 0
       m.canBeShot = false
@@ -141,11 +156,22 @@ class Drone extends ShotTarget
         acceleration: BGE.Math.VectorOps.create(0, -9, 0)
       }, {unitsPerMetre: u} as BGE.ParticlePresetOptions)
       m.bursts.play(m.position, BGE.Math.VectorOps.create(0, 1, 0), style)
+      playDroneSound(m.game, "droneDie", m.position.x, m.position.y, m.position.z, m.player, m.unit)
       m.game.destroyEntity(m)
     end if
   end sub
 
   override sub onUpdate(dt as float)
+    if m.wakeQuiet > 0
+      m.wakeQuiet -= dt
+    end if
+    ' before any early out, so it can't stay lit
+    if m.flashSeconds > 0
+      m.flashSeconds -= dt
+      if m.flashSeconds <= 0
+        m.flash.enabled = false
+      end if
+    end if
     who = m.player
     ' cheap early out: the player isn't near enough to matter (or is dead); shot from further
     ' off, it stays alert until it loses sight of them
@@ -326,7 +352,7 @@ class Drone extends ShotTarget
     end if
     near = m.wakeRooms[who.room]
     if m.seesPlayer and near and flat <= m.alertRange
-      m.alert = true
+      m.wake()
       m.bobChecked = false
     else if m.alert and not m.seesPlayer and not near
       m.alert = false
@@ -349,6 +375,16 @@ class Drone extends ShotTarget
     m.position.y = m.baseY + bob * m.bobScale
   end sub
 
+  ' Turns alert; from idle it sounds (not again for 8 s, so dodging in and out of view doesn't
+  ' repeat it).
+  private sub wake()
+    if not m.alert and m.wakeQuiet <= 0
+      playDroneSound(m.game, "droneWake", m.position.x, m.position.y, m.position.z, m.player, m.unit)
+      m.wakeQuiet = 8
+    end if
+    m.alert = true
+  end sub
+
   ' Launches a free pooled shot at (tx, ty, tz); none free, it holds its fire.
   private sub fire(tx as float, ty as float, tz as float)
     for each shot in m.shots
@@ -363,6 +399,8 @@ class Drone extends ShotTarget
           x = m.position.x - sin(m.rotation.y) * nose
           z = m.position.z + cos(m.rotation.y) * nose
           shot.launch(m.room, x, m.position.y, z, dx / dist, dy / dist, dz / dist)
+          m.flash.enabled = true
+          m.flashSeconds = 0.08
         end if
         return
       end if
