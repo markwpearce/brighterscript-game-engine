@@ -27,6 +27,10 @@ namespace BGE.Controller
   ' controller input only; unrelated to BGE.UI.CURSOR_ANALOG_DEADZONE.
   const ANALOG_DEADZONE = 0.08
 
+  ' The most mouse look (page pixels, per axis) one message, or one frame's total, can carry;
+  ' anything past it is clamped, so a junk message can't spin the view wildly.
+  const MAX_LOOK_DELTA = 10000.0
+
   ' Internal per-connection controller state (buttons/sticks/held-timers/custom
   ' payload) plus the remote's own d-pad fallback state. Not part of the public
   ' API - a game uses BGE.Controller.ControlMap (game.controls) instead.
@@ -35,6 +39,12 @@ namespace BGE.Controller
     heldTimers = {} ' name -> roTimespan, present only while held
     sticks = {} ' name -> BGE.Math.Vector
     custom = {} ' latest raw `custom` payload, untouched
+    ' Mouse look summed from messages since the last beginLookFrame()
+    pendingLookX = 0.0
+    pendingLookY = 0.0
+    ' This frame's mouse look, until takeLookDelta() reads it
+    frameLookX = 0.0
+    frameLookY = 0.0
   end class
 
   class ControllerRegistry
@@ -196,6 +206,58 @@ namespace BGE.Controller
       state.sticks = sanitizedSticks
       state.custom = custom
       return changed
+    end function
+
+    ' Adds a message's `look` delta (mouse movement in page pixels, +x right, +y up) to this
+    ' player's total for the next frame. Unlike a stick it's relative ("turn by this much"), so
+    ' it is summed, never snapped or shaped. Untrusted: anything not {x, y} numbers counts as 0.
+    '
+    ' @param {integer} playerIndex
+    ' @param {dynamic} look - expected {x, y}
+    sub addLookDelta(playerIndex as integer, look as dynamic)
+      state = m.connections[playerIndex.ToStr()]
+      if state = invalid or look = invalid or GetInterface(look, "ifAssociativeArray") = invalid
+        return
+      end if
+      state.pendingLookX = m.clampLook(state.pendingLookX + m.clampLook(m.asFloat(look.x)))
+      state.pendingLookY = m.clampLook(state.pendingLookY + m.clampLook(m.asFloat(look.y)))
+    end sub
+
+    ' Starts a frame's mouse look: what arrived since the last call becomes this frame's
+    ' (takeLookDelta()), and anything not taken last frame is dropped, so look that arrives
+    ' while nothing reads it (a pause) can't jerk the view later. ControlMap.beginFrame() calls it.
+    sub beginLookFrame()
+      for each key in m.connections
+        state = m.connections[key] as BGE.Controller.ControllerConnectionState
+        state.frameLookX = state.pendingLookX
+        state.frameLookY = state.pendingLookY
+        state.pendingLookX = 0.0
+        state.pendingLookY = 0.0
+      end for
+    end sub
+
+    ' This frame's mouse look for a player, then zero, so it's applied once.
+    '
+    ' @param {integer} playerIndex
+    ' @return {BGE.Math.Vector} - page pixels, +x right, +y up; {0, 0} if none
+    function takeLookDelta(playerIndex as integer) as BGE.Math.Vector
+      state = m.connections[playerIndex.ToStr()]
+      if state = invalid
+        return BGE.Math.VectorOps.create()
+      end if
+      delta = BGE.Math.VectorOps.create(state.frameLookX, state.frameLookY)
+      state.frameLookX = 0.0
+      state.frameLookY = 0.0
+      return delta
+    end function
+
+    private function clampLook(value as float) as float
+      if value > BGE.Controller.MAX_LOOK_DELTA
+        return BGE.Controller.MAX_LOOK_DELTA
+      else if value < -BGE.Controller.MAX_LOOK_DELTA
+        return -BGE.Controller.MAX_LOOK_DELTA
+      end if
+      return value
     end function
 
     ' @param {integer} playerIndex - which player's connection to read
