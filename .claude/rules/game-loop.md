@@ -29,6 +29,7 @@ Callbacks can delete entities or change scene mid-frame: re-check `isValidEntity
 - `Game.maxDeltaTime` (off by default) caps `m.dt` for update code (not wall-clock tweens); `renderQuality` still sees the real frame time.
 - Hit flashes (`Drawable.flash`) tick in `Game` before `onUpdate`, only while `GameEntity.hasActiveFlash`.
 - Music: `Game.musicPlay(path, loop, restart = true)`; `restart = false` keeps a shared track across scenes. `BGE.RemoteAssets.playMusic()` (`loading/RemoteAssets.bs`) downloads a track (cached) through `game.assets`, then plays it unless superseded (`prefetchMusic()` caches one ahead); base URL overridable by `assetBase=`. `roAudioPlayer` can't fade. `Game.changeSceneWithFade()` for transitions.
+- Sounds: `playSound(name, volume, channel)` falls back to channel 0; `playSoundAt(name, position, BGE.SoundAtOptions)` sets volume by `camera.listenerDistanceTo()` (Camera2d: x/y only) and *skips* a missing channel; sound pools (`engine/SoundPool.bs`, `addSoundPool`/`addLoadedSoundPool`/`playSoundPool[At]`) pick a different sample each play. Guide: `docs/loading-assets.md` "Playing sounds".
 
 ## Loading (`engine/loading/`)
 `GameScene.onLoad(loader, args)` queues `LoadTask`s, run within `loadingBudgetMs` per frame behind a `LoadingScreen`; `onCreate` runs once the queue drains. Held entities get no callbacks meanwhile. Loaders accept http(s) URLs (cached under `cachefs:/bge/`); synchronous `Game` loaders don't. Bitmaps decode via `BGE.TextureLoader` (`roTextureManager`).
