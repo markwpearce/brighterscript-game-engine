@@ -91,8 +91,16 @@
       gap: 8px; text-align: center; padding: 0 24px; background: #0d1117;
     }
     #gamepadBanner.show { display: flex; }
-    #gamepadBanner .icon { font-size: 42px; }
-    #gamepadBanner .sub { opacity: .55; font-size: 13px; max-width: 26em; }
+    #gamepadBanner .icon, #mouseBanner .icon { font-size: 42px; }
+    #gamepadBanner .sub, #mouseBanner .sub { opacity: .55; font-size: 13px; max-width: 26em; }
+
+    /* Shown while the page has the mouse captured (Pointer Lock) for mouse look. */
+    #mouseBanner {
+      position: absolute; inset: 40px 0 0 0; z-index: 21;
+      display: none; flex-direction: column; align-items: center; justify-content: center;
+      gap: 8px; text-align: center; padding: 0 24px; background: #0d1117;
+    }
+    #mouseBanner.show { display: flex; }
 
     .hidden { visibility: hidden; }
   </style>
@@ -109,6 +117,12 @@
     <div class="icon">🎮</div>
     <div id="gamepadName">Gamepad connected</div>
     <div class="sub">Touch controls are hidden while a gamepad is active</div>
+  </div>
+
+  <div id="mouseBanner">
+    <div class="icon">🖱️</div>
+    <div>Mouse captured</div>
+    <div class="sub">Move the mouse to look, WASD or the arrows to move. Esc lets go of the mouse.</div>
   </div>
 
   <div id="controls"></div>
@@ -205,12 +219,38 @@
     }
     connect();
 
+    // Mouse look summed since the last send, in pixels (+x right, +y up). Sent as `look` with the
+    // next message, then reset, so no movement is lost between sends (ControllerRegistry.addLookDelta()).
+    var lookX = 0;
+    var lookY = 0;
+    var lookTimer = null;
+    var lastSendMs = 0;
+    // The shortest gap between mouse look sends, like the gamepad path's
+    var LOOK_SEND_MS = 15;
+
     function send() {
+      if (lookTimer !== null) { clearTimeout(lookTimer); lookTimer = null; }
       if (ws && ws.readyState === WebSocket.OPEN) {
         var message = { buttons: buttons, sticks: sticks };
+        if (lookX !== 0 || lookY !== 0) message.look = { x: lookX, y: lookY };
         if (lagProbe) message.probe = performance.now();
         const gamepadJSON = JSON.stringify(message);
         ws.send(gamepadJSON);
+        lastSendMs = performance.now();
+      }
+      // dropped while disconnected too, so a reconnect doesn't jerk the view
+      lookX = 0;
+      lookY = 0;
+    }
+
+    // Sends the summed mouse look now, or once LOOK_SEND_MS has passed since the last send.
+    function scheduleLookSend() {
+      if (lookTimer !== null) return;
+      var wait = LOOK_SEND_MS - (performance.now() - lastSendMs);
+      if (wait <= 0) {
+        send();
+      } else {
+        lookTimer = setTimeout(function () { lookTimer = null; send(); }, wait);
       }
     }
 
@@ -224,6 +264,8 @@
       var manager = nipplejs.create({ zone: zoneEl, mode: "static", position: { left: "50%", top: "50%" }, color: "white", zIndex: 1 });
       stickManagers.push(manager);
       manager.on("move", function (evt, data) {
+        // a click that captured the mouse can leave nipplejs mid-drag; mouse look owns it now
+        if (pointerLocked) return;
         var rad = data.angle.radian;
         var force = Math.min(data.force, 1);
         sticks[stickName] = { x: Math.cos(rad) * force, y: Math.sin(rad) * force };
@@ -255,6 +297,8 @@
       if (Array.isArray(data.sticks)) {
         stickNames = data.sticks.filter(function (s) { return typeof s === "string" && s !== ""; }).slice(0, MAX_STICKS);
       }
+      var keyboard = stringMap(data.keyboard);
+      var mouse = stringMap(data.mouse);
       var buttonList = DEFAULT_LAYOUT.buttons;
       if (Array.isArray(data.buttons)) {
         var seen = {};
@@ -267,7 +311,17 @@
         });
         buttonList = buttonList.slice(0, MAX_BUTTONS);
       }
-      return { sticks: stickNames, buttons: buttonList };
+      return { sticks: stickNames, buttons: buttonList, keyboard: keyboard, mouse: mouse };
+    }
+
+    // An object's string-valued entries ("" kept: it unbinds), or {} if it isn't an object.
+    function stringMap(data) {
+      var result = {};
+      if (!data || typeof data !== "object" || Array.isArray(data)) return result;
+      Object.keys(data).forEach(function (key) {
+        if (typeof data[key] === "string") result[key] = data[key];
+      });
+      return result;
     }
 
     // Fetches the game's layout, falling back to DEFAULT_LAYOUT on any failure or timeout. The
@@ -329,11 +383,16 @@
       // released, not dropped, so nothing held on the old controls stays down on the Roku
       Object.keys(buttons).forEach(function (name) { buttons[name] = false; });
       Object.keys(sticks).forEach(function (name) { sticks[name] = { x: 0, y: 0 }; });
+      heldKeys = {};
+      heldMouse = {};
+      keyboardButtonNames = {};
+      keyboardStickActive = false;
       ["grid", "sticks-0", "sticks-1", "sticks-2"].forEach(function (c) { document.body.classList.remove(c); });
     }
 
     function renderLayout(layout) {
       clearLayout();
+      applyInputMaps(layout);
       layout.sticks.forEach(function (stickName, i) {
         var zone = document.createElement("div");
         zone.className = "zone " + (i === 0 ? "left" : "right");
@@ -367,8 +426,192 @@
         faceButtons.forEach(function (button) { grid.appendChild(makeButton(button)); });
         controlsEl.appendChild(grid);
       }
-      setTouchControlsVisible(!gamepadActive);
+      setTouchControlsVisible(!gamepadActive && !pointerLocked);
     }
+
+    // ---- Keyboard and mouse (a laptop browser) ----
+    // Keys are KeyboardEvent.code, lowercased (a layout's may arrive lowercased: BrightScript
+    // lowercases unquoted AA keys). WASD and the arrows drive stick "1" like the D-pad (the
+    // arrows also send "up"/"down"/"left"/"right", as the D-pad does); other keys send button names.
+    var DEFAULT_KEYS = { "space": "ok", "enter": "ok", "keyr": "x", "keye": "y", "keyq": "b", "tab": "back", "keyp": "back" };
+    var DEFAULT_MOVE_KEYS = {
+      "keyw": "up", "keys": "down", "keya": "left", "keyd": "right",
+      "arrowup": "up", "arrowdown": "down", "arrowleft": "left", "arrowright": "right"
+    };
+    // Sent only while the mouse is captured: left fires, right is alt-fire (the gamepad's triggers)
+    var DEFAULT_MOUSE_BUTTONS = { "left": "r2", "right": "l2" };
+    var MOUSE_BUTTON_NAMES = { 0: "left", 1: "middle", 2: "right" };
+    var keyMap = Object.assign({}, DEFAULT_KEYS);
+    var moveKeyMap = Object.assign({}, DEFAULT_MOVE_KEYS);
+    var mouseMap = Object.assign({}, DEFAULT_MOUSE_BUTTONS);
+    var heldKeys = {}; // code -> true
+    var heldMouse = {}; // "left"/"middle"/"right" -> true
+    var keyboardButtonNames = {}; // button names held by keys or mouse buttons
+    var keyboardStickActive = false;
+    var keyboardStick = { x: 0, y: 0 };
+    var pointerLocked = false;
+    var hintEl = document.getElementById("gamepadHint");
+    var mouseBannerEl = document.getElementById("mouseBanner");
+    if (window.matchMedia && window.matchMedia("(pointer: fine)").matches) {
+      hintEl.textContent = "Click to capture the mouse for mouse look. WASD or the arrows move.";
+    }
+
+    // The defaults with the layout's keyboard/mouse maps on top; "" unbinds.
+    function applyInputMaps(layout) {
+      keyMap = Object.assign({}, DEFAULT_KEYS);
+      moveKeyMap = Object.assign({}, DEFAULT_MOVE_KEYS);
+      mouseMap = Object.assign({}, DEFAULT_MOUSE_BUTTONS);
+      var keyboard = layout.keyboard || {};
+      Object.keys(keyboard).forEach(function (code) {
+        var lower = code.toLowerCase();
+        delete moveKeyMap[lower];
+        if (keyboard[code] !== "") keyMap[lower] = keyboard[code]; else delete keyMap[lower];
+      });
+      var mouse = layout.mouse || {};
+      Object.keys(mouse).forEach(function (which) {
+        var lower = which.toLowerCase();
+        if (mouse[which] !== "") mouseMap[lower] = mouse[which]; else delete mouseMap[lower];
+      });
+    }
+
+    // Works out the buttons and stick "1" from the held keys and mouse buttons.
+    function refreshKeyboardState() {
+      var held = {};
+      var dirs = {};
+      Object.keys(heldKeys).forEach(function (code) {
+        if (keyMap[code]) held[keyMap[code]] = true;
+        var dir = moveKeyMap[code];
+        if (dir) {
+          dirs[dir] = true;
+          if (code.indexOf("arrow") === 0) held[dir] = true;
+        }
+      });
+      Object.keys(heldMouse).forEach(function (which) {
+        if (mouseMap[which]) held[mouseMap[which]] = true;
+      });
+      Object.keys(keyboardButtonNames).forEach(function (name) {
+        if (!held[name]) buttons[name] = false;
+      });
+      Object.keys(held).forEach(function (name) { buttons[name] = true; });
+      keyboardButtonNames = held;
+      var x = (dirs.right ? 1 : 0) - (dirs.left ? 1 : 0);
+      var y = (dirs.up ? 1 : 0) - (dirs.down ? 1 : 0);
+      if (x !== 0 || y !== 0) {
+        // Diagonals at length 1, like the D-pad and the analog sticks.
+        var scale = (x !== 0 && y !== 0) ? Math.SQRT1_2 : 1;
+        keyboardStick = { x: x * scale, y: y * scale };
+        sticks["1"] = keyboardStick;
+        keyboardStickActive = true;
+      } else if (keyboardStickActive) {
+        sticks["1"] = { x: 0, y: 0 };
+        keyboardStickActive = false;
+      }
+    }
+
+    window.addEventListener("keydown", function (e) {
+      // leave the browser's own shortcuts alone
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      var code = (e.code || "").toLowerCase();
+      if (!code || (!keyMap[code] && !moveKeyMap[code])) return;
+      e.preventDefault();
+      if (e.repeat || heldKeys[code]) return;
+      heldKeys[code] = true;
+      refreshKeyboardState();
+      send();
+    });
+
+    window.addEventListener("keyup", function (e) {
+      var code = (e.code || "").toLowerCase();
+      if (!heldKeys[code]) return;
+      e.preventDefault();
+      delete heldKeys[code];
+      refreshKeyboardState();
+      send();
+    });
+
+    // Lets go of every key and mouse button (the page lost focus, so their key-ups won't come).
+    function releaseKeyboardAndMouse() {
+      if (Object.keys(heldKeys).length === 0 && Object.keys(heldMouse).length === 0) return;
+      heldKeys = {};
+      heldMouse = {};
+      refreshKeyboardState();
+      send();
+    }
+
+    window.addEventListener("blur", function () {
+      releaseKeyboardAndMouse();
+      if (pointerLocked && document.exitPointerLock) document.exitPointerLock();
+    });
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden) releaseKeyboardAndMouse();
+    });
+
+    // Mouse look: a click on the page (not on a button) captures the mouse; Esc releases it
+    // (the browser's own rule). While it's captured, mouse buttons are sent as buttons.
+    document.addEventListener("mousedown", function (e) {
+      if (pointerLocked) {
+        var which = MOUSE_BUTTON_NAMES[e.button];
+        e.preventDefault();
+        if (!which || heldMouse[which]) return;
+        heldMouse[which] = true;
+        refreshKeyboardState();
+        send();
+        return;
+      }
+      if (e.button !== 0 || !document.body.requestPointerLock) return;
+      if (e.target && e.target.closest && e.target.closest(".btn")) return;
+      try {
+        var request = document.body.requestPointerLock();
+        if (request && typeof request.catch === "function") request.catch(onPointerLockError);
+      } catch (err) {
+        onPointerLockError(err);
+      }
+    });
+
+    document.addEventListener("mouseup", function (e) {
+      var which = MOUSE_BUTTON_NAMES[e.button];
+      if (!which || !heldMouse[which]) return;
+      delete heldMouse[which];
+      refreshKeyboardState();
+      send();
+    });
+
+    document.addEventListener("contextmenu", function (e) {
+      if (pointerLocked) e.preventDefault();
+    });
+
+    document.addEventListener("mousemove", function (e) {
+      if (!pointerLocked) return;
+      lookX += e.movementX || 0;
+      // the page's y grows downward; look +y is up, like the sticks
+      lookY -= e.movementY || 0;
+      if (lookX !== 0 || lookY !== 0) scheduleLookSend();
+    });
+
+    document.addEventListener("pointerlockchange", function () {
+      pointerLocked = document.pointerLockElement === document.body;
+      mouseBannerEl.classList.toggle("show", pointerLocked);
+      if (pointerLocked) {
+        // a stick nipplejs started under the capturing click lets go
+        Object.keys(sticks).forEach(function (name) {
+          if (!(name === "1" && keyboardStickActive)) sticks[name] = { x: 0, y: 0 };
+        });
+      } else {
+        heldMouse = {};
+        refreshKeyboardState();
+        lookX = 0;
+        lookY = 0;
+      }
+      setTouchControlsVisible(!gamepadActive && !pointerLocked);
+      send();
+    });
+
+    function onPointerLockError(err) {
+      console.warn("Controller: could not capture the mouse", err);
+      hintEl.textContent = "This browser won't capture the mouse here, so no mouse look. The keys still work.";
+    }
+    document.addEventListener("pointerlockerror", onPointerLockError);
+
     loadLayout(renderLayout);
 
     // Real gamepad buttons send their raw index ("0","1",...) plus, for the standard
@@ -419,6 +662,8 @@
             var alias = GAMEPAD_STANDARD_ALIASES[String(i)] || (isStandard && GAMEPAD_DPAD_ALIASES[String(i)]);
             if (alias) buttons[alias] = b.pressed;
           });
+          // keys and mouse buttons still count alongside a gamepad
+          Object.keys(keyboardButtonNames).forEach(function (name) { buttons[name] = true; });
           // A held D-pad direction drives stick 1 too, so games reading the stick (bindAxis)
           // move with either.
           if (isStandard) {
@@ -430,6 +675,7 @@
               sticks["1"] = { x: dpadX * dpadScale, y: dpadY * dpadScale };
             }
           }
+          if (keyboardStickActive) sticks["1"] = keyboardStick;
           // Only on a change (the 1 s heartbeat covers a held state), at most once a frame:
           // the old fixed 50 ms throttle added ~25 ms of lag on average
           var state = JSON.stringify({ buttons: buttons, sticks: sticks });
@@ -450,9 +696,12 @@
       gamepadActive = false;
       if (gamepadPollId !== null) { cancelAnimationFrame(gamepadPollId); gamepadPollId = null; }
       gamepadBannerEl.classList.remove("show");
-      setTouchControlsVisible(true);
+      setTouchControlsVisible(!pointerLocked);
       buttons = {};
       sticks = { "1": { x: 0, y: 0 }, "2": { x: 0, y: 0 } };
+      keyboardStickActive = false;
+      keyboardButtonNames = {};
+      refreshKeyboardState();
       send();
       updateStatusText();
     });
