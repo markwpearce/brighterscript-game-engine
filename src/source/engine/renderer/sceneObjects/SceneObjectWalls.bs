@@ -64,11 +64,24 @@ namespace BGE
     private pieceCutX = [] as float[]
     private pieceCutY = [] as float[]
     private pieceCutW = [] as float[]
+    ' A lone strip crossing a repeated texture's copy (pickTexels()) draws the next copy's first
+    ' pieceTwoW texels (0: none) from pieceTwoX, the level's first column, at pieceTwoCutX,
+    ' pieceTwoCutW each
+    private pieceTwoW = [] as integer[]
+    private pieceTwoX = [] as integer[]
+    private pieceTwoCutX = [] as float[]
+    private pieceTwoCutW = [] as float[]
     ' Per piece merged into a run of strips, the run's first piece; -1 for one drawn alone
     private pieceRun = [] as integer[]
     ' Pieces that start a new run whatever their neighbour (a room level's visits), ascending
     protected runBreaks = [] as integer[]
     private shadeMerge as boolean = true
+    ' whether this shade pass merges strips (a level walk), so lone strips may draw texels too
+    private shadeLevelMerge as boolean = false
+    ' whether this shade pass draws lone strips' texels (RenderQualitySettings.wallStripTexels)
+    private shadeStripTexels as boolean = false
+    ' DrawableWalls.mergedTexelPixels for this shade pass
+    private runTexelPixels as float = 2.0
     ' Cursor regions, one per segment and mip level (segmentCursors[segment][level] is its
     ' index, -1 for none yet), and where each is now
     private segmentCursors = [] as dynamic[]
@@ -560,7 +573,19 @@ namespace BGE
         return m.drawSplitPiece(draw2d, k)
       end if
       m.drawClippedPiece(draw2d, k)
-      return 1
+      w = m.pieceTwoW[k]
+      if w = 0
+        return 1
+      end if
+      ' the next copy's texels, through the same cursor
+      c = m.pieceCursor[k]
+      region = m.cursorRegion[c]
+      x = m.pieceTwoX[k]
+      region.Offset(x - m.cursorX[c], 0, w - m.cursorW[c], 0)
+      m.cursorX[c] = x
+      m.cursorW[c] = w
+      draw2d.DrawTransformedObject(m.pieceTwoCutX[k], m.pieceCutY[k], m.view.pieceAngle[k], m.pieceTwoCutW[k], m.pieceScaleY[k], region, m.pieceRgba[k])
+      return 2
     end function
 
     ' Draws piece k in sub-strips along its length, enough that none strays from perspective by
@@ -748,6 +773,7 @@ namespace BGE
       end if
       view = m.view
       m.pieceCut[s] = true
+      m.pieceTwoW[s] = 0
       m.pieceCursor[s] = m.cursorFor(n, level)
       m.pieceClipX[s] = column.GetX()
       m.pieceClipY[s] = y0
@@ -816,7 +842,7 @@ namespace BGE
         fogColor = fog.color
       end if
       fogStart = fog.silhouetteStartAlpha
-      if fogColor = m.shadeFogColor and fogStart = m.shadeFogStart and m.shadeStamp = m.viewStamp and not m.lightingChangedThisDraw and not m.qualityChangedThisDraw and base = m.shadeBase and d.isShaded = m.shadeShaded and d.ambientBrightness = m.shadeAmbient and d.lightWrap = m.shadeWrap and d.mipmapped = m.shadeMipmapped and d.mergeStrips = m.shadeMerge
+      if fogColor = m.shadeFogColor and fogStart = m.shadeFogStart and m.shadeStamp = m.viewStamp and not m.lightingChangedThisDraw and not m.qualityChangedThisDraw and base = m.shadeBase and d.isShaded = m.shadeShaded and d.ambientBrightness = m.shadeAmbient and d.lightWrap = m.shadeWrap and d.mipmapped = m.shadeMipmapped and d.mergeStrips = m.shadeMerge and d.mergedTexelPixels = m.runTexelPixels
         return
       end if
       if d.mipmapped <> m.shadeMipmapped
@@ -894,6 +920,10 @@ namespace BGE
         m.pieceCutX.push(0.0)
         m.pieceCutY.push(0.0)
         m.pieceCutW.push(1.0)
+        m.pieceTwoW.push(0)
+        m.pieceTwoX.push(0)
+        m.pieceTwoCutX.push(0.0)
+        m.pieceTwoCutW.push(1.0)
         m.pieceRun.push(-1)
         pFog.push(false)
         pFogOnly.push(false)
@@ -939,7 +969,15 @@ namespace BGE
       end if
       ' merged runs (see finishRun()): level strips only, as a run has one lean
       merge = d.mergeStrips and view.usedLevelPath and not view.usedPitchedPath and not fogs
+      m.shadeLevelMerge = merge
       m.shadeMerge = d.mergeStrips
+      m.runTexelPixels = d.mergedTexelPixels
+      ' a lone strip spanning this many full-size texels or more may draw them (pickTexels())
+      m.shadeStripTexels = d.mergedTexelPixels > 0 and rendererObj.qualitySettings.wallStripTexels
+      texelMin = 1.0e30
+      if m.shadeStripTexels
+        texelMin = 1.5
+      end if
       pRun = m.pieceRun
       pJoins = view.pieceJoins
       pSeg = view.pieceSegment
@@ -1097,80 +1135,84 @@ namespace BGE
               ' the coarsest level that still has a column or more per strip, so no column is
               ' skipped outright
               span = Abs(dudx) * width * texels
-              ' (unrolled: halving span until it's under 1.5 cost a statement per level)
-              level = 0
-              if span >= 1.5
-                if span < 3
-                  level = 1
-                else if span < 6
-                  level = 2
-                else if span < 12
-                  level = 3
-                else
-                  level = 4
-                  span *= 0.0625
-                  while span >= 1.5 and level < lastLevel
-                    span *= 0.5
-                    level++
-                  end while
-                end if
-                if level > lastLevel
-                  level = lastLevel
-                end if
-              end if
-              if tiles > 0
-                along = u * tiles + tileOffset
-                u = along - int(along)
-              end if
-              ' via the full-size column, as a level with an odd count's last column covers fewer
-              ci = int(u * fullCount)
-              if ci >= fullCount
-                ci = fullCount - 1
-              end if
-              column = segLevels[level][ci >> level]
-              pColumn[k] = column
-              if pClip[k]
-                m.clipPiece(k, k, n, level, column, view.pieceTexLow[k], view.pieceTexHigh[k], pLength[k])
+              if merge and span >= texelMin and not pClip[k] and m.pickTexels(k, k, dudx)
+                ' drawn as the texels it spans (pickTexels())
               else
-                pCut[k] = false
-                pScaleY[k] = pLength[k] * invHeight
-              end if
-              ' (a pitched walk never merges, so its pieces all pick their column here)
-              if splits
-                ' how far one affine strip strays from perspective, at most: length * (q - 1) /
-                ' (q + 1) for q the square root of its ends' depth ratio, about length * |zF - zT|
-                ' / (2 * (zF + zT)) (camera z along the strip is pFz + e * pUz times its forward
-                ' depth)
-                zFoot = pFz + pSlopeLow[k] * pUz
-                zTop = pFz + pSlopeHigh[k] * pUz
-                ' a cut-back piece only draws texLow..texHigh of its wall (z is affine in that
-                ' too): its wall's top is often behind the camera, but the drawn part isn't
+                ' (unrolled: halving span until it's under 1.5 cost a statement per level)
+                level = 0
+                if span >= 1.5
+                  if span < 3
+                    level = 1
+                  else if span < 6
+                    level = 2
+                  else if span < 12
+                    level = 3
+                  else
+                    level = 4
+                    span *= 0.0625
+                    while span >= 1.5 and level < lastLevel
+                      span *= 0.5
+                      level++
+                    end while
+                  end if
+                  if level > lastLevel
+                    level = lastLevel
+                  end if
+                end if
+                if tiles > 0
+                  along = u * tiles + tileOffset
+                  u = along - int(along)
+                end if
+                ' via the full-size column, as a level with an odd count's last column covers fewer
+                ci = int(u * fullCount)
+                if ci >= fullCount
+                  ci = fullCount - 1
+                end if
+                column = segLevels[level][ci >> level]
+                pColumn[k] = column
                 if pClip[k]
-                  dz = zTop - zFoot
-                  zTop = zFoot + dz * view.pieceTexHigh[k]
-                  zFoot = zFoot + dz * view.pieceTexLow[k]
-                end if
-                ' (both ends in front: else it's drawn as it is)
-                if zFoot * depth < -0.01 and zTop * depth < -0.01
-                  stray = pLength[k] * Abs(zFoot - zTop) / (-2 * (zFoot + zTop))
+                  m.clipPiece(k, k, n, level, column, view.pieceTexLow[k], view.pieceTexHigh[k], pLength[k])
                 else
-                  stray = 0.0
+                  pCut[k] = false
+                  pScaleY[k] = pLength[k] * invHeight
                 end if
-                if stray > maxError
-                  pSplit[k] = true
-                  pZFoot[k] = zFoot
-                  pZTop[k] = zTop
-                  cuts.push(k)
-                  ' a piece cut back already has its cursor
-                  if not pClip[k]
-                    pCut[k] = true
-                    ' the last split's, most often this one's (pieces come wall by wall)
-                    if n <> m.splitCursorSegment or level <> m.splitCursorLevel
-                      m.splitCursorSegment = n
-                      m.splitCursorLevel = level
-                      m.splitCursor = m.cursorFor(n, level)
+                ' (a pitched walk never merges, so its pieces all pick their column here)
+                if splits
+                  ' how far one affine strip strays from perspective, at most: length * (q - 1) /
+                  ' (q + 1) for q the square root of its ends' depth ratio, about length * |zF - zT|
+                  ' / (2 * (zF + zT)) (camera z along the strip is pFz + e * pUz times its forward
+                  ' depth)
+                  zFoot = pFz + pSlopeLow[k] * pUz
+                  zTop = pFz + pSlopeHigh[k] * pUz
+                  ' a cut-back piece only draws texLow..texHigh of its wall (z is affine in that
+                  ' too): its wall's top is often behind the camera, but the drawn part isn't
+                  if pClip[k]
+                    dz = zTop - zFoot
+                    zTop = zFoot + dz * view.pieceTexHigh[k]
+                    zFoot = zFoot + dz * view.pieceTexLow[k]
+                  end if
+                  ' (both ends in front: else it's drawn as it is)
+                  if zFoot * depth < -0.01 and zTop * depth < -0.01
+                    stray = pLength[k] * Abs(zFoot - zTop) / (-2 * (zFoot + zTop))
+                  else
+                    stray = 0.0
+                  end if
+                  if stray > maxError
+                    pSplit[k] = true
+                    pZFoot[k] = zFoot
+                    pZTop[k] = zTop
+                    cuts.push(k)
+                    ' a piece cut back already has its cursor
+                    if not pClip[k]
+                      pCut[k] = true
+                      ' the last split's, most often this one's (pieces come wall by wall)
+                      if n <> m.splitCursorSegment or level <> m.splitCursorLevel
+                        m.splitCursorSegment = n
+                        m.splitCursorLevel = level
+                        m.splitCursor = m.cursorFor(n, level)
+                      end if
+                      m.pieceCursor[k] = m.splitCursor
                     end if
-                    m.pieceCursor[k] = m.splitCursor
                   end if
                 end if
               end if
@@ -1241,6 +1283,12 @@ namespace BGE
         ' first column
         u = 0.99999
       end if
+      if m.shadeLevelMerge and m.shadeStripTexels and not view.pieceClip[k] and Abs(dudx) * width * texels >= 1.5
+        ' (u at the strip's left edge)
+        if m.pickTexels(k, s, dudx)
+          return
+        end if
+      end if
       level = m.levelFor(Abs(dudx) * width * texels, lastLevel)
       if tiles > 0
         along = u * tiles + m.segmentTileOffsets[n]
@@ -1260,6 +1308,113 @@ namespace BGE
         m.pieceScaleY[s] = view.pieceLength[k] * m.segmentInvHeights[n]
       end if
     end sub
+
+    ' Sets slot s to draw piece k (a level strip, not cut back) as the texels it spans from the
+    ' level a merged run would use (mergedTexelPixels), stretched to fill the strip, like a run of
+    ' one: a lone strip several texels wide otherwise shows one column. dudx is how far along
+    ' the wall (0..1) each pixel across is.
+    '
+    ' @return {boolean} false if it spans fewer than two texels there or more than two copies
+    private function pickTexels(k as integer, s as integer, dudx as float) as boolean
+      view = m.view
+      n = view.pieceSegment[k]
+      segLevels = m.segmentColumns[n]
+      fullCount = segLevels[0].count()
+      level = m.levelFor(Abs(dudx) * m.segmentTexels[n] * m.runTexelPixels, segLevels.count() - 1)
+      ' (a level whose last column covers fewer full-size columns would stretch it)
+      while level > 0 and fullCount mod (1 << level) <> 0
+        level--
+      end while
+      perTexel = 1 << level
+      copies = 1.0
+      offset = 0.0
+      tiles = m.segmentTiles[n]
+      if tiles > 0
+        copies = tiles
+        offset = m.segmentTileOffsets[n]
+      end if
+      width = view.pieceWidth[k]
+      ' full-size texel positions along the wall at the strip's left and right edges
+      tA = (view.pieceAlong[k] * copies + offset) * fullCount
+      dt = dudx * width * copies * fullCount
+      lo = tA
+      hi = tA + dt
+      if dt < 0
+        lo = hi
+        hi = tA
+      end if
+      wallLo = offset * fullCount
+      wallHi = (copies + offset) * fullCount
+      if lo < wallLo
+        lo = wallLo
+      end if
+      if hi > wallHi
+        hi = wallHi
+      end if
+      copy = int(lo / fullCount)
+      nextCopy = int((hi - 0.0001) / fullCount)
+      if hi <= lo or nextCopy > copy + 1
+        return false
+      end if
+      base = copy * fullCount
+      levelCount = segLevels[level].count()
+      ' whole texels, half a texel out at most at each edge, as a run's ends are; crossing into
+      ' the next copy, its first nB too
+      ia = int((lo - base) / perTexel + 0.5)
+      nB = 0
+      if nextCopy = copy
+        ib = int((hi - base) / perTexel + 0.5)
+        if ib > levelCount
+          ib = levelCount
+        end if
+      else
+        ib = levelCount
+        nB = int((hi - base - fullCount) / perTexel + 0.5)
+        if ia >= ib
+          ' all in the next copy after rounding
+          ia = 0
+          ib = nB
+          nB = 0
+        end if
+      end if
+      total = ib - ia + nB
+      if total < 2
+        return false
+      end if
+      cursor = m.cursorFor(n, level)
+      x0 = m.cursorBaseX[cursor]
+      m.pieceColumn[s] = segLevels[level][0]
+      m.pieceCut[s] = true
+      m.pieceCursor[s] = cursor
+      m.pieceClipX[s] = x0 + ia
+      m.pieceClipY[s] = m.cursorBaseY[cursor]
+      m.pieceClipW[s] = ib - ia
+      m.pieceClipH[s] = m.cursorBaseH[cursor]
+      ' texels running right to left draw mirrored, leftward from the strip's right edge
+      scaleX = width / total
+      x = view.pieceX[k]
+      if dt < 0
+        x += width
+        scaleX = -scaleX
+      end if
+      m.pieceCutX[s] = x
+      m.pieceCutW[s] = scaleX
+      m.pieceTwoW[s] = nB
+      if nB > 0
+        m.pieceTwoX[s] = x0
+        m.pieceTwoCutX[s] = x + (ib - ia) * scaleX
+        m.pieceTwoCutW[s] = scaleX
+        ' the first part a pixel wider into the second, so they leave no seam (as finishRun()'s)
+        if scaleX < 0
+          m.pieceCutW[s] = scaleX - 1 / (ib - ia)
+        else
+          m.pieceCutW[s] = scaleX + 1 / (ib - ia)
+        end if
+      end if
+      m.pieceCutY[s] = view.pieceY[k]
+      m.pieceScaleY[s] = view.pieceLength[k] * m.segmentInvHeights[n]
+      return true
+    end function
 
     ' The coarsest mip level (up to lastLevel) with a column or more per strip, for a strip
     ' spanning `span` full-size columns.
@@ -1326,7 +1481,14 @@ namespace BGE
         m.drawRunAlone(first, last, rgba)
         return
       end if
-      level = m.levelFor(span, segLevels.count() - 1)
+      ' its texels are placed across the run in perspective whatever the strips' width, so the
+      ' level can follow texels per pixel rather than per strip
+      texelPixels = m.runTexelPixels
+      if texelPixels > 0
+        level = m.levelFor(Abs(dudx) * m.segmentTexels[n] * texelPixels, segLevels.count() - 1)
+      else
+        level = m.levelFor(span, segLevels.count() - 1)
+      end if
       ' a level whose last column covers fewer full-size columns would draw it as wide as the
       ' rest (a run's texels are evenly wide), so a finer one that divides the texture
       while level > 0 and fullCount mod (1 << level) <> 0
@@ -1478,6 +1640,7 @@ namespace BGE
           m.pieceCut[s] = true
           m.pieceCursor[s] = cursor
           m.pieceClipX[s] = x0 + i0
+          m.pieceTwoW[s] = 0
           m.pieceClipY[s] = y
           m.pieceClipW[s] = i1 - i0
           m.pieceClipH[s] = h
