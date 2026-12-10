@@ -1311,7 +1311,12 @@ costs about twice the texture's memory). With a level camera, neighbouring strip
 whose foot and top line up to within a pixel (a wall square to the view, or a far one) draw as
 one, several texture columns wide, which roughly halves the draws in a room level and shows the
 texture's columns where they fall rather than one per strip (`mergeStrips`, on by default;
-strips whose texture columns are wider than a strip still draw one by one). Replace walls with `setSegments()` (also
+strips whose texture columns are wider than a strip still draw one by one). A merged strip
+draws from the coarsest mip level whose texels are at least `mergedTexelPixels` pixels wide
+(default 2; 0 picks the level each strip would on its own, which blurs walls more the wider
+`wallStripWidth` is). A strip that can't merge (a wall receding steeply) still spans several
+texels at wider strip widths: with `wallStripTexels` (Medium and up, see
+[Render quality](/render-quality)) it draws them rather than one column stretched across it. Replace walls with `setSegments()` (also
 after changing them in place) and textures with `setTextures()`. `color`, `alpha` and `flash()` work as on other drawables.
 
 How it draws (`BGE.WallsView`): nothing is raycast. The segments go into a 2D BSP when set
@@ -1581,7 +1586,10 @@ strips, `wallStripWidth` apart); an opening sends the rays still open through it
 behind. Rooms no open ray reaches cost nothing. What's left of a ray's window in front of a
 room's edges is that room's floor and ceiling, drawn DOOM style: a screen row of floor is all one
 depth, so each run of rays sharing a row is one scaled row of a camera-aligned top-down copy of
-the texture, every `roomSurfaceRowStep` rows (see [Render quality](/render-quality)). Rooms draw
+the texture, every `roomSurfaceRowStep` rows (see [Render quality](/render-quality)). Far off,
+where one span covers many rows of that copy, it reads a copy with those rows averaged
+(`roomSurfaceDepthMips` levels, each halving the rows), so the floor doesn't shimmer as you
+move; only the far rows each level serves are built. Rooms draw
 farthest first, each its floor and ceiling and then its walls, so nearer rooms cover what's
 behind. Openings stacked on one stretch of edge (a stairwell wall opening onto two floors) each
 walk the room behind through their own window.
