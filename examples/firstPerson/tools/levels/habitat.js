@@ -1,0 +1,109 @@
+// Level 4: the habitat ring. Off the maintenance lift along a concourse into the atrium, a
+// garden open to the stars; the hydroponics bay (planter beds under grow lights) to the west,
+// the lab (a bench, a specimen tank) to the east, and north past the crew quarters to the
+// transit lift (the exit).
+module.exports = ({ room, area }) => {
+  const lift = { wall: 'liftWall', floorTex: 'pad', ceilingTex: 'lightCeil', tile: [1.3, 2.8] };
+  const door = { wall: 'hazard', floorTex: 'grate', ceilingTex: 'ceilGrid' };
+
+  room('maintenance lift', [0, 0, 2, 2.6], { floor: 0, ceiling: 2.8, ...lift });
+  room('lift door', [0.2, -0.4, 1.8, 0], { floor: 0, ceiling: 2.5, ...door });
+  room('concourse', [-0.6, -6, 2.6, -0.4], {
+    floor: 0, ceiling: 3, wall: 'wall', floorTex: 'floor', ceilingTex: 'lightCeil', tile: [2, 3],
+    deco: [{ side: 'w', from: -4.4, to: -2.4, tex: 'comp1', h: 3 }]
+  });
+
+  // the atrium: open to the stars, ringed by 6 m walls
+  area('atrium', [-4, -15, 6, -6], {
+    floor: 0, ceiling: 6, sky: true, wall: 'trim', floorTex: 'floor', tile: [2.5, 3],
+    blocks: [
+      { name: 'garden', rect: [0, -12, 2, -9], top: 0.8, wall: 'planter', w: 1.5, topTex: 'leaves' }
+    ],
+    deco: [
+      { side: 'n', from: -2.6, to: -2, tex: 'grow', h: 6 },
+      { side: 'n', from: 4, to: 4.6, tex: 'grow', h: 6 }
+    ]
+  });
+
+  // hydroponics, west
+  room('hydro door', [-4.4, -11.4, -4, -9.8], { floor: 0, ceiling: 2.6, ...door });
+  area('hydroponics', [-12, -14.4, -4.4, -6.6], {
+    floor: 0, ceiling: 3.5, wall: 'wall', floorTex: 'grate', ceilingTex: 'growCeil', tile: [2, 3.5],
+    blocks: [
+      { name: 'beds north', rect: [-11.6, -14.4, -5, -13.2], top: 0.9, wall: 'planter', w: 1.1, topTex: 'leaves' },
+      { name: 'beds south', rect: [-11.6, -7.8, -5, -6.6], top: 0.9, wall: 'planter', w: 1.1, topTex: 'leaves' }
+    ],
+    deco: [
+      { side: 'n', from: -10, to: -7.8, tex: 'grow', w: 1.1, h: 3.5 },
+      { side: 'w', from: -11.6, to: -9.6, tex: 'comp2', h: 3.5 }
+    ]
+  });
+
+  // the lab, east
+  room('lab door', [6, -11.4, 6.4, -9.8], { floor: 0, ceiling: 2.6, ...door });
+  area('lab', [6.4, -14, 12.4, -7], {
+    floor: 0, ceiling: 3, wall: 'wall', floorTex: 'floor', ceilingTex: 'lightCeil', tile: [2, 3],
+    blocks: [
+      { name: 'bench', rect: [7, -14, 10.6, -13.2], top: 1, wall: 'bench', w: 1.2, topTex: 'benchTop' },
+      { name: 'specimen tank', rect: [11, -8.4, 12.4, -7], top: 2.4, wall: 'specimen', w: 1.4, topTex: 'benchTop' }
+    ],
+    deco: [
+      { side: 'e', from: -12.4, to: -10.4, tex: 'monitor', h: 3 },
+      { side: 's', from: 7, to: 9, tex: 'comp2', h: 3 }
+    ]
+  });
+
+  // north: the crew corridor, the quarters off it, and the transit lift
+  room('north door', [0, -15.4, 2, -15], { floor: 0, ceiling: 2.6, ...door });
+  room('crew corridor', [-0.2, -22, 2.2, -15.4], { floor: 0, ceiling: 2.8, wall: 'wall', floorTex: 'floor', ceilingTex: 'lightCeil', tile: [2, 2.8] });
+  room('quarters door', [2.2, -20, 2.6, -18.4], { floor: 0, ceiling: 2.5, ...door });
+  area('crew quarters', [2.6, -22, 7, -16.4], {
+    floor: 0, ceiling: 2.8, wall: 'trim', floorTex: 'floor', ceilingTex: 'ceilGrid', tile: [2.5, 2.8],
+    blocks: [
+      { name: 'bunk', rect: [5.8, -22, 7, -19.6], top: 0.6, wall: 'bunk', w: 1.2, topTex: 'benchTop' }
+    ]
+  });
+  room('transit lift', [0.2, -24.6, 2.2, -22], { floor: 0, ceiling: 2.8, ...lift });
+
+  return {
+    title: 'HABITAT RING',
+    objective: 'Clear the habitat, then take the transit lift north to command',
+    defaults: { wallTileWidth: 2.5, wallTileHeight: 2.5, floorTileSize: 2, ceilingTileSize: 2 },
+    textures: {
+      wall: 'tile192', trim: 'tile187', hazard: 'tile30', planter: 'tile176', grow: 'lightstripe6',
+      specimen: 'light7', bench: 'tile215', bunk: 'tile152', comp1: 'tile210', comp2: 'tile213', monitor: 'monitor',
+      floor: 'tile138', grate: 'tile105', ceilGrid: 'tile167', lightCeil: 'lightile14', growCeil: 'lightile12',
+      leaves: 'alienpipe', benchTop: 'tile1510', liftWall: 'tile339', pad: 'teleport_light'
+    },
+    player: { x: 1, z: 1.6, heading: 0 },
+    exit: 'transit lift',
+    ambient: { color: '8098A0', intensity: 0.43 },
+    lights: [
+      { x: 1, y: 2.6, z: -3, radius: 9, color: 'E0F0FF', intensity: 1.1 },
+      { x: 1, y: 5, z: -10.5, radius: 13, color: 'D0FFE0', intensity: 1.25 },
+      { x: -8.2, y: 3.2, z: -10.5, radius: 9, color: '80FF90', intensity: 1.4 },
+      { x: 9.4, y: 2.7, z: -10.5, radius: 9, color: 'C0E0FF', intensity: 1.25 },
+      { x: 1, y: 2.5, z: -18.5, radius: 8, color: 'E0F0FF', intensity: 1.0 },
+      { x: 4.8, y: 2.5, z: -19.2, radius: 7, color: 'FFD8A0', intensity: 1.1 },
+      { x: 1.2, y: 2.5, z: -23.3, radius: 6, color: '60FFB0', intensity: 1.4 }
+    ],
+    drones: [
+      { x: 1, y: 1.8, z: -4 },
+      { x: -2.5, y: 3, z: -8 },
+      { x: 4, y: 3.5, z: -13 },
+      { x: -8, y: 2.2, z: -9 },
+      { x: -10, y: 2.2, z: -11.5 },
+      { x: 9, y: 2, z: -9 },
+      { x: 11.4, y: 2, z: -12 },
+      { x: 4.4, y: 1.8, z: -18 },
+      { x: 1, y: 1.8, z: -20.5 }
+    ],
+    tour: [
+      [1, 1.6, 0, 0], [1, -5, 0, 3], [1, -7.5, 30, 1.5], [-2.5, -10.6, 90, 2], [-6, -10.6, 90, 1.5],
+      [-8.2, -10.4, 90, 1], [-10.5, -10.4, 0, 1.5], [-10.5, -10.4, 180, 2], [-6, -10.6, -90, 2],
+      [3.5, -13.5, -90, 3], [8, -10.6, -90, 2], [9.4, -10.4, 0, 1.5], [9.4, -10.4, 180, 2],
+      [7, -10.6, 90, 1.5], [1, -14, 0, 2.5], [1, -18.8, 0, 2], [1, -18.8, -90, 1.5], [4.2, -19, -90, 1.5],
+      [4.2, -19, 90, 2], [1, -18.8, 0, 1.5], [1.2, -23.3, 0, 2], [1.2, -23.3, 180, 2]
+    ]
+  };
+};

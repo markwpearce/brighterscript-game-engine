@@ -18,6 +18,14 @@ interface ShipDroneSpawn
   room as integer
 end interface
 
+' One stop of a level's "tour": x, z (metres), heading (degrees), seconds to get there from the last.
+interface ShipTourStop
+  x as float
+  z as float
+  heading as float
+  seconds as float
+end interface
+
 ' ship.json's "player", as read (metres; checked before use).
 interface ShipPlayerData extends roAssociativeArray
   optional x as float
@@ -49,9 +57,13 @@ interface ShipAmbientData extends roAssociativeArray
   optional intensity as float
 end interface
 
-' The spaceship level, from pkg:/levels/ship.json: the rooms (through BGE.roomsFromData), its
-' textures, and the game's own keys in the file (all in metres there, scaled by its
-' "unitsPerMetre"):
+' One level of the campaign (pkg:/levels/<id>.json, built by tools/build-levels.js): the rooms (through BGE.roomsFromData), its textures, and the game's own
+' keys in the file (all in metres there, scaled by its "unitsPerMetre"):
+' - "textures": {name: file}: the textures its rooms name, each pkg:/textures/<file>.webp (only
+'   these are loaded)
+' - "title", "objective": shown as the level starts
+' - "exit": the name of the room that ends the level once its drones are down
+' - "tour": [[x, z, heading, seconds], ...]: the tour=1 loop (seconds to get to each stop)
 ' - "player": {x, z, heading}
 ' - "drones": [{x, y, z, room?}] (y is height above the ship's base, room a room's name)
 ' - "lights": [{x, y, z, radius, color, intensity}] (color as "RRGGBB")
@@ -71,31 +83,24 @@ class ShipLevel
   ' per room: open space outside the ship
   isSpace = [] as boolean[]
   roomNames = [] as string[]
+  title = ""
+  objective = ""
+  ' the room that ends the level (-1 if none)
+  exitRoom = -1
+  tour = [] as ShipTourStop[]
   ok = false
 
-  ' Texture name in ship.json to file
-  private textureFiles = {
-    panels: "panels02b",
-    wall03: "wall03a",
-    wall06: "wall06-a",
-    panel04: "panel04-a",
-    tiles: "tile08-a",
-    treadplate: "tile09_treadplate",
-    concrete: "floor01",
-    lightPanel: "light05-a",
-    grate: "grate01-a",
-    blueMetal: "metal06_blue"
-  }
   private colorPattern as roRegex = CreateObject("roRegex", "^[0-9A-Fa-f]{6}$", "")
 
   ' @param {BGE.GameEntity} owner the scene or entity the level drawable belongs to
   ' @param {BGE.WallTextureFitOptions} fit how wall textures fit
-  sub new(owner as BGE.GameEntity, fit as BGE.WallTextureFitOptions)
+  ' @param {string} path the level file, e.g. pkg:/levels/ship.json
+  sub new(owner as BGE.GameEntity, fit as BGE.WallTextureFitOptions, path as string)
     errors = [] as string[]
     data = invalid
-    text = ReadAsciiFile("pkg:/levels/ship.json")
+    text = ReadAsciiFile(path)
     if text = ""
-      errors.push("pkg:/levels/ship.json is missing or empty")
+      errors.push("is missing or empty")
     else
       data = ParseJson(text)
       if type(data) <> "roAssociativeArray"
@@ -103,14 +108,24 @@ class ShipLevel
       end if
     end if
     textures = {}
-    for each name in m.textureFiles
-      bmp = CreateObject("roBitmap", "pkg:/textures/" + m.textureFiles[name] + ".webp")
-      if invalid = bmp
-        errors.push("missing texture pkg:/textures/" + m.textureFiles[name] + ".webp")
+    if errors.count() = 0
+      if type(data.textures) = "roAssociativeArray"
+        for each name in data.textures
+          file = data.textures[name]
+          bmp = invalid
+          if type(file) = "String" or type(file) = "roString"
+            bmp = CreateObject("roBitmap", "pkg:/textures/" + file + ".webp")
+          end if
+          if invalid = bmp
+            errors.push("texture " + name + ": can't load pkg:/textures/" + FormatJson(file) + ".webp")
+          else
+            textures[name] = CreateObject("roRegion", bmp, 0, 0, bmp.GetWidth(), bmp.GetHeight())
+          end if
+        end for
       else
-        textures[name] = CreateObject("roRegion", bmp, 0, 0, bmp.GetWidth(), bmp.GetHeight())
+        errors.push("needs a textures object ({name: file})")
       end if
-    end for
+    end if
     rooms = [] as BGE.Room[]
     if errors.count() = 0
       if BGE.RoomLevelData.isNumber(data.unitsPerMetre) and data.unitsPerMetre > 0
@@ -142,7 +157,7 @@ class ShipLevel
     end if
     if errors.count() > 0
       for each message in errors
-        print "[ShipLevel] ship.json: "; message
+        print "[ShipLevel] "; path; ": "; message
       end for
       ' bad level data is a bug: break into the debugger (ignored outside a dev channel)
       stop
@@ -347,9 +362,36 @@ class ShipLevel
     return maxDistance
   end function
 
-  ' Reads player, drones, lights and ambient, adding an error per problem.
+  ' Reads title, objective, exit, tour, player, drones, lights and ambient, adding an error per
+  ' problem.
   private sub readGameData(data as roAssociativeArray, errors as string[])
     u = m.metre
+    if type(data.title) = "String" or type(data.title) = "roString"
+      m.title = "" + data.title
+    end if
+    if type(data.objective) = "String" or type(data.objective) = "roString"
+      m.objective = "" + data.objective
+    end if
+    if data.doesExist("exit")
+      if type(data.exit) = "String" or type(data.exit) = "roString"
+        m.exitRoom = m.roomNamed(data.exit)
+      end if
+      if m.exitRoom < 0
+        errors.push("exit: unknown room " + FormatJson(data.exit))
+      end if
+    end if
+    if type(data.tour) = "roArray"
+      for each tourStop in data.tour
+        if type(tourStop) = "roArray" and tourStop.count() = 4 and BGE.RoomLevelData.isNumber(tourStop[0]) and BGE.RoomLevelData.isNumber(tourStop[1]) and BGE.RoomLevelData.isNumber(tourStop[2]) and BGE.RoomLevelData.isNumber(tourStop[3])
+          m.tour.push({x: tourStop[0] * 1.0, z: tourStop[1] * 1.0, heading: tourStop[2] * 1.0, seconds: tourStop[3] * 1.0})
+        else
+          errors.push("each tour stop must be [x, z, heading, seconds]")
+          exit for
+        end if
+      end for
+    else if data.doesExist("tour")
+      errors.push("tour must be an array")
+    end if
     if m.hasNumbers(data.player, ["x", "z", "heading"])
       startData = data.player as ShipPlayerData
       m.playerStart = {x: startData.x * u, z: startData.z * u, heading: startData.heading}

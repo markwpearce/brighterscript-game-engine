@@ -184,6 +184,18 @@ own: `modelImpostorError`, `modelImpostorMaxSizeChange`, `modelImpostorMaxAngleD
 `modelImpostorMaxDepthRatio` and the rest, with values at every level. See
 [Model Impostors](/model-impostors#quality-settings).
 
+A model with baked views (`DrawableModel.sprites`, see
+[Drawables](/drawables-and-scene-objects)) draws as one of them instead of its mesh while it's
+at most `modelSpriteMaxPixels` across on screen:
+
+| Level  | `modelSpriteMaxPixels` |
+| ------ | ---------------------- |
+| Basic  | 100000 (always)        |
+| Low    | 100000 (always)        |
+| Medium | 100000 (always)        |
+| High   | 120                    |
+| Ultra  | 72                     |
+
 ## Walls
 
 [`DrawableWalls`](/drawables-and-scene-objects) (and `DrawableGridWalls`) draws one strip per
@@ -215,6 +227,36 @@ screen rows. Bigger steps are cheaper and blockier toward the horizon.
 | Medium | 4                    |
 | High   | 3                    |
 | Ultra  | 2                    |
+
+Rows grow away from the horizon until a row's far depth is `roomSurfaceBandRatio` times its
+near one (never shorter than `roomSurfaceRowStep`), so the many thin rows toward the canvas
+bottom and top become fewer, taller ones. A row near the eye reads every texture row it covers,
+so they stay sharp; the cost is a slight bend in the texture across each row, toward the canvas
+sides. With the top-down textures now drawn only as deep as the surfaces reach, it cut the floor
+and ceiling draws in firstPerson's hangar on a Roku Ultra by more than
+half (12-15 to ~7 ms a frame spinning on the spot).
+
+| Level  | `roomSurfaceBandRatio` |
+| ------ | ---------------------- |
+| Basic  | 1.12                   |
+| Low    | 1.08                   |
+| Medium | 1.06                   |
+| High   | 1.04                   |
+| Ultra  | 1.02                   |
+
+Each floor or ceiling texture in view is drawn top-down into a bitmap of up to
+`roomSurfaceTextureScale` times the device's budget (about 2 MB on an HD device at 1). A big
+room can show five at once, which on a Roku Express (64 MB) left too little for the rest, and
+floors went undrawn when a bitmap couldn't be made. Those out of view for 90 frames are freed,
+and a failed one frees every one not drawn in the last frame and tries again.
+
+| Level  | `roomSurfaceTextureScale` |
+| ------ | ------------------------- |
+| Basic  | 0.4                       |
+| Low    | 0.5                       |
+| Medium | 1                         |
+| High   | 1                         |
+| Ultra  | 1                         |
 
 Far floor and ceiling spans read rows averaged down to their depth step, up to
 `roomSurfaceDepthMips` halvings (3 from Medium up; 0 reads every span from the full texture),

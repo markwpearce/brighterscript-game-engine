@@ -53,6 +53,8 @@ namespace BGE
     dhSeen as float = 1.0e30
     ' whether to Finish() the levels as they're drawn (see build())
     finishLevels as boolean = true
+    ' BGE.RoomSurfaces' frame count when it last prepared this (see release())
+    lastUsedFrame as integer = -1000000
     ' the |height - eye height| the levels were built for
     private levelDh as float = 1.0e30
     private levelBmp = [invalid] as dynamic[]
@@ -60,6 +62,7 @@ namespace BGE
     private levelsForBuild as integer = -1
     private levelsAskedFor as integer = 0
 
+    private tile as roRegion
     private sheetRegion as roRegion
     ' world units one sheet covers (a whole number of tiles)
     private sheetUnits as float = 1
@@ -77,6 +80,11 @@ namespace BGE
     private builtSideReach as float = 0
     ' the fan's slope (across per unit ahead) the last build drew for: a wider fan rebuilds
     private builtSlope as float = 0
+    ' how far ahead the last build drew (a view reaching farther rebuilds)
+    private builtDepth as float = 0
+    ' how much farther than the view asks for a build draws, so a view that reaches a little
+    ' farther doesn't rebuild
+    private depthHeadroom as float = 1.3
     private lastOx as float = 1.0e30
     private lastOz as float = 1.0e30
     ' the view size whose allocation last failed
@@ -86,6 +94,18 @@ namespace BGE
     ' @param {roRegion} tile one copy of the texture
     ' @param {float} tileSize world units it covers each way
     sub new(tile as roRegion, tileSize as float)
+      m.tile = tile
+      tileW = tile.GetWidth()
+      if tileW < 1
+        tileW = 1
+      end if
+      m.texelUnits = tileSize / tileW
+      m.makeSheet()
+    end sub
+
+    ' Tiles the sheet the bitmap's built from (about 512 px across)
+    private sub makeSheet()
+      tile = m.tile
       tileW = tile.GetWidth()
       tileH = tile.GetHeight()
       if tileW < 1
@@ -94,7 +114,6 @@ namespace BGE
       if tileH < 1
         tileH = 1
       end if
-      m.texelUnits = tileSize / tileW
       tilesX = 512 \ tileW
       if tilesX < 1
         tilesX = 1
@@ -129,7 +148,10 @@ namespace BGE
     ' @return {boolean}
     function allocate(depth as float, halfWidth as float, maxPixels as float) as boolean
       if invalid = m.sheetRegion
-        return false
+        m.makeSheet()
+        if invalid = m.sheetRegion
+          return false
+        end if
       end if
       if invalid <> m.bmp and depth <= m.depth and halfWidth <= m.halfWidth and 2 * depth * halfWidth >= m.depth * m.halfWidth
         return true
@@ -162,7 +184,7 @@ namespace BGE
       m.lastOx = 1.0e30
       width = Int(worldW * k) + 1
       height = Int(worldH * k) + 1
-      bmp = CreateObject("roBitmap", {width: width, height: height, alphaEnable: false})
+      bmp = m.createBitmap(width, height)
       if invalid = bmp
         m.failedDepth = depth
         m.failedHalfWidth = halfWidth
@@ -181,6 +203,9 @@ namespace BGE
 
     ' Brings the bitmap up to date for an eye at ox, oz facing level forward lfx, lfz, for a
     ' view viewDepth deep and viewHalfWidth to each side at that depth, and sets readX0/readY0.
+    ' A redraw only reaches a little past viewDepth (the bitmap is allocated for the draw
+    ' distance, but walls usually hide everything long before it), so a view reaching farther
+    ' redraws.
     ' While level forward is unchanged and the eye has moved less than the margin allows, it
     ' keeps the bitmap and moves the reads; otherwise it redraws it for this eye. A redraw for
     ' a turn skips the margin (the next frame likely turns too); the first move after it
@@ -197,7 +222,8 @@ namespace BGE
       m.rebuilt = false
       ' (pitching widens the fan without turning)
       wider = viewHalfWidth > m.builtSlope * viewDepth
-      if ox = m.lastOx and oz = m.lastOz and lfx = m.builtLfx and lfz = m.builtLfz and not wider
+      deeper = viewDepth > m.builtDepth
+      if ox = m.lastOx and oz = m.lastOz and lfx = m.builtLfx and lfz = m.builtLfz and not wider and not deeper
         return
       end if
       m.lastOx = ox
@@ -210,14 +236,14 @@ namespace BGE
       rz = lfx
       turned = lfx <> m.builtLfx or lfz <> m.builtLfz
       fill = m.builtFill
-      if not turned and not wider and fill > 0
+      if not turned and not wider and not deeper and fill > 0
         ' the eye's offset in the built frame: the rows read reach from 1 + df to viewDepth + df
         ' ahead and viewHalfWidth + |du| across, all inside the bitmap?
         dx = ox - m.builtOx
         dz = oz - m.builtOz
         du = dx * rx + dz * rz
         df = dx * lfx + dz * lfz
-        if df >= -fill and viewDepth + df <= farDepth + fill and Abs(du) <= m.builtSideReach and Abs(du) + viewHalfWidth <= halfW + fill
+        if df >= -fill and viewDepth + df <= m.builtDepth + fill and Abs(du) <= m.builtSideReach and Abs(du) + viewHalfWidth <= halfW + fill
           m.readX0 = k * (halfW + margin + du)
           m.readY0 = k * (farDepth + margin - df)
           return
@@ -255,6 +281,11 @@ namespace BGE
         slope = viewHalfWidth / viewDepth
       end if
       m.builtSlope = slope
+      reachDepth = viewDepth * m.depthHeadroom
+      if reachDepth > farDepth or reachDepth <= 0
+        reachDepth = farDepth
+      end if
+      m.builtDepth = reachDepth
 
       ' sheets over the plan bounds of that wedge (not the whole bitmap: on a diagonal that
       ' took in sheets the wedge test then let through: ~0.3 ms a turning frame)
@@ -262,7 +293,7 @@ namespace BGE
       maxX = -1.0e30
       minZ = 1.0e30
       maxZ = -1.0e30
-      for each fs in [-fill, farDepth + fill]
+      for each fs in [-fill, reachDepth + fill]
         reach = sideReach
         if fs > 0
           reach = slope * (fs + fill) + sideReach
@@ -288,7 +319,7 @@ namespace BGE
           cz = (gz + 0.5) * size - oz
           f = cx * lfx + cz * lfz
           u = cx * rx + cz * rz
-          inView = f >= -fill - radius and f <= farDepth + fill + radius and Abs(u) <= slope * BGE.Math.Max(f + fill, 0) + sideReach + radius * 1.5
+          inView = f >= -fill - radius and f <= reachDepth + fill + radius and Abs(u) <= slope * BGE.Math.Max(f + fill, 0) + sideReach + radius * 1.5
           if inView
             ' where the sheet's top left corner lands
             wx = gx * size - ox
@@ -436,6 +467,44 @@ namespace BGE
       end if
       m.levelsForBuild = m.builds
     end sub
+
+    ' Frees the bitmap, its levels and the tiled sheet; the next allocate() makes them again,
+    ' even at a size that failed before.
+    sub release()
+      m.sheetRegion = invalid
+      m.bmp = invalid
+      m.region = invalid
+      m.clearLevels()
+      m.failedDepth = -1
+      m.failedHalfWidth = -1
+      m.builtOx = 1.0e30
+      m.lastOx = 1.0e30
+      m.builtDepth = 0
+      m.dhSeen = 1.0e30
+      m.levelDh = 1.0e30
+    end sub
+
+    ' Whether it holds a bitmap or sheet that release() would free
+    '
+    ' @return {boolean}
+    function holdsBitmaps() as boolean
+      return invalid <> m.bmp or invalid <> m.sheetRegion
+    end function
+
+    ' Lets the next allocate() try a size that failed before (texture memory was freed since).
+    sub forgetFailedSize()
+      m.failedDepth = -1
+      m.failedHalfWidth = -1
+    end sub
+
+    ' The view bitmap allocate() makes: invalid when out of texture memory.
+    '
+    ' @param {integer} width
+    ' @param {integer} height
+    ' @return {dynamic} roBitmap, or invalid
+    protected function createBitmap(width as integer, height as integer) as dynamic
+      return CreateObject("roBitmap", {width: width, height: height, alphaEnable: false})
+    end function
 
     ' Lets go of the depth mips (the bitmap changed size, or they're turned off).
     sub clearLevels()

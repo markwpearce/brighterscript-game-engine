@@ -1,14 +1,17 @@
 # First Person
 
-A first-person spaceship shooter on BGE room levels (#477): walk a ship, shoot the drones
-(three hits each), clear them all to win. The design is in
+A first-person spaceship shooter on BGE room levels (#477): a five-level campaign (#939) from
+your ship through a docking hangar, a reactor, a habitat and a command deck. Shoot every drone
+(three hits each) to open a level's exit, a lift or hatch, then walk into it for the next level,
+keeping your health and ammo; after the last the campaign is won. The design is in
 `specs/2026-12-04-first-person-shooter-design.md`.
 
 ## Run it
 
 From the repo root, `npm run run-example -- firstPerson [key=value ...]` builds, sideloads and
-launches it on your Roku (see the `rokubot-examples` skill). It runs at about 25 fps on a Roku Ultra at
-Medium quality, 13-14 fps on an Express.
+launches it on your Roku (see the `rokubot-examples` skill). On a Roku Ultra at Medium quality its
+tour runs at about 20-29 fps depending on the level (the ship fastest, the command deck slowest);
+on an Express at Low, about 15 fps in the hangar.
 
 ## Controls
 
@@ -37,6 +40,8 @@ title-safe area, and only exist while shown. It doesn't step while the pause men
 
 ## Launch params
 
+`level=<1-5>` starts at that level of the campaign (1 the ship); `health=<n>` and `ammo=<n>`
+start with that much (a death replays the level with what it started with);
 `at=<x>,<z>,<headingDeg>[,<floorY>[,<pitchDeg>]]` (metres) starts there; `tour=1` walks a loop
 through every deck (no damage, ignores input); `spin=1` turns on the spot; `fly=1` swaps in a
 free camera with no collision (fast-forward/rewind or R1/L1 raise and lower it, replay or Y
@@ -50,15 +55,24 @@ bitmaps, with `rokubot textures`); `fit=stretch`; `splash=0`.
 
 ## How it works
 
-Assets are rebuilt with `tools/prepare-assets.sh` (needs ImageMagick; set `TEXTURES_DIR` and
-`GUNS_DIR` to the downloaded packs). The skybox alone: `tools/make-skybox.sh`. The gun's sounds and
+The gun's texture and the skybox are rebuilt with `tools/prepare-assets.sh` (needs ImageMagick; set
+`GUNS_DIR` to the downloaded pack). The skybox alone: `tools/make-skybox.sh`. The gun's sounds and
 muzzle flash frames: `node tools/prepare-gun-feel.js` (needs ffmpeg; set `SHOOTER_DIR` to the folder
 holding the sound and muzzle packs, see the script).
 
-The ship is `src/levels/ship.json` (metres, 32 world units each): rooms for
-`BGE.roomsFromData()`, plus the game's own `player`, `drones`, `lights` and `ambient` keys
-(`src/source/Level/ShipLevel.bs`). Rooms marked `"space": true` are untextured sky rooms outside
-the hull, so the skybox shows past the launch pad's railing.
+Each level is `src/levels/<id>.json` (metres, 32 world units each), in the order
+`src/source/Level/Campaign.bs` lists them: rooms for `BGE.roomsFromData()`, plus the game's own
+`player`, `drones`, `lights`, `ambient`, `exit` (the room that ends it), `title`, `objective` and
+`tour` keys (`src/source/Level/ShipLevel.bs`). Rooms marked `"space": true` are untextured sky
+rooms outside the hull, so the skybox shows past the launch pad's railing; `"sky": true` leaves
+a room's ceiling open (the hangar and the habitat's atrium).
+
+All five are generated: `tools/levels/<id>.js` describes each in rectangles (rooms, areas with crates, consoles and pillars cut out of them,
+flights of stairs, windows and wall decals) and `node tools/build-levels.js [id]` writes its
+JSON (see the helpers at the top of the script). Props sit against walls where they can: one in
+the middle of a room cuts it into four rooms, and the walls stage pays for each room in view.
+Their textures are mutantleg's CC0 Zortch packs, converted by
+`ZORTCH_DIR=<folder> node tools/prepare-level-textures.js` (see [CREDITS.md](CREDITS.md)).
 
 You walk the ship as `Player` (`src/source/Entities/Player.bs`): 0.35 m radius, eye at 1.6 m,
 steps up to 0.6 m, gravity for bigger drops. It moves room to room only through openings it fits
@@ -119,11 +133,14 @@ or below the eye can be hit. Walls block it by the same `ShipLevel.traceShot()` 
 passed as its `lineOfSight` callback: the drones have no colliders for its raycast to find.
 
 Drones (`src/source/Entities/Drone.bs`, one shared 14-triangle mesh from `DroneModel.bs`, unlit:
-lighting them cost more than it gave) hover at the spawns in `ship.json`. While the player is in
+lighting them cost more than it gave) hover at the spawns in each level's JSON. The mesh is
+baked once into 48 views (`BGE.ModelSprites`, 96 px, 64 on an HD canvas), and a drone draws as
+the nearest one while it's small on screen (`modelSpriteMaxPixels`: always up to Medium, beyond
+about 8 m at High, further at Ultra), as a model only up close. While the player is in
 another part of the ship they don't move at all. Once the player is within two openings of a
 drone's room, it bobs while on screen; within 15 m and in sight, or once shot, it turns alert,
 closes to 6-8 m, strafes, and fires a slow phaser bolt (`DroneShot.bs`, 6 m/s, 10 damage) every
-1.5-2.5 s: a bright red-violet streak with a pink-white flash at its nose and a phaser sound, sparks where it hits a wall, and a hit sound when it hits you. A drone keeps to its room and the rooms joined to it, clear of the walls. Three hits bring one down in a burst of sparks. Down every drone to win; health 0 is death;
+1.5-2.5 s: a bright red-violet streak of two glows with a pink-white flash at its nose and a phaser sound, sparks where it hits a wall, and a hit sound when it hits you. A drone keeps to its room and the rooms joined to it, clear of the walls. Three hits bring one down in a burst of sparks. Down every drone to win; health 0 is death;
 either way OK restarts. On the tour (`tour=1`) the player takes no damage.
 
 The ship's point lights set each area's mood: a dim cargo bay, cool halls, a warm engine room

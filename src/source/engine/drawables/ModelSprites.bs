@@ -1,0 +1,223 @@
+import "../../math/math.bs"
+import "../../math/vector.bs"
+import "../Game.bs"
+import "../renderer/Renderer.bs"
+import "../renderer/cameras/Camera3d.bs"
+import "../quality/RenderQualityPresets.bs"
+import "Model3d.bs"
+
+namespace BGE
+
+  ' How BGE.ModelSprites bakes a model's views. Every field is optional.
+  interface ModelSpritesOptions extends roAssociativeArray
+    ' Pixels each way per view (default 96)
+    optional cell as integer
+    ' Views round the model at each elevation, the first seeing its +z side (default 16)
+    optional yaws as integer
+    ' Degrees the eye is above the model's centre in each row of views (default [-30, 0, 30])
+    optional elevations as float[]
+    ' Model units across a view (default: the diameter of the sphere round its bounding box's
+    ' centre that holds every vertex, so it fits from any side)
+    optional span as float
+  end interface
+
+  ' A model drawn from many directions into bitmaps, so a DrawableModel with these as its
+  ' `sprites` can draw as one scaled blit of the nearest view while it's small on screen (see
+  ' RenderQualitySettings.modelSpriteMaxPixels), skipping its mesh projection and draw. The
+  ' views are drawn unlit, at the Ultra quality level; a sprite is tinted by the drawable's
+  ' color (and flash) and faded with distance, but not lit.
+  '
+  ' Bake once and share between every drawable of the same model: each view is its own bitmap
+  ' (yaws * elevations of them, cell x cell pixels each).
+  '
+  ' @example
+  ' sprites = new BGE.ModelSprites(game, droneModel, {cell: 96, elevations: [-40, -18, 6]})
+  ' body = new BGE.DrawableModel(m, droneModel, {sprites: sprites})
+  class ModelSprites
+
+    ' One bitmap per view: index elevationRow * yaws + yaw (see viewIndex())
+    views as roBitmap[] = []
+    ' Whether every view was baked. False (out of texture memory) leaves views empty, and
+    ' drawables with these sprites draw their mesh
+    ok as boolean = false
+    cell as integer = 96
+    yaws as integer = 16
+    ' Degrees, lowest first
+    elevations as float[] = []
+    ' Model units across a view
+    span as float = 1.0
+    ' The model-space point at the middle of every view
+    centreX as float = 0.0
+    centreY as float = 0.0
+    centreZ as float = 0.0
+
+    ' @param {BGE.Game} game
+    ' @param {BGE.Model3d} model
+    ' @param {BGE.ModelSpritesOptions} [options]
+    sub new(game as BGE.Game, model as BGE.Model3d, options = {} as ModelSpritesOptions)
+      if invalid <> options.cell
+        m.cell = options.cell
+      end if
+      if invalid <> options.yaws
+        m.yaws = options.yaws
+      end if
+      m.elevations = [-30.0, 0.0, 30.0]
+      if invalid <> options.elevations
+        m.elevations = options.elevations
+      end if
+      m.measure(model)
+      if invalid <> options.span
+        m.span = options.span
+      end if
+      m.bake(game, model)
+    end sub
+
+    ' The view to draw for an eye at (lx, ly, lz) from the model's centre, in the model's own
+    ' axes (unscaled).
+    '
+    ' @param {float} lx
+    ' @param {float} ly
+    ' @param {float} lz
+    ' @return {integer}
+    function viewIndex(lx as float, ly as float, lz as float) as integer
+      yaws = m.yaws
+      around = BGE.Math.Atan2(lx, lz)
+      if around < 0
+        around += 2 * BGE.Math.PI
+      end if
+      view = Int(around * yaws / (2 * BGE.Math.PI) + 0.5) mod yaws
+      elevation = BGE.Math.Atan2(ly, Sqr(lx * lx + lz * lz)) * 180 / BGE.Math.PI
+      rows = m.elevations
+      row = 0
+      best = 1.0e30
+      for i = 0 to rows.count() - 1
+        gap = Abs(rows[i] - elevation)
+        if gap < best
+          best = gap
+          row = i
+        end if
+      end for
+      return row * yaws + view
+    end function
+
+    ' Centres the views on the model's bounding box and sizes them to hold it from any side.
+    private sub measure(model as BGE.Model3d)
+      first = true
+      loX = 0.0
+      loY = 0.0
+      loZ = 0.0
+      hiX = 0.0
+      hiY = 0.0
+      hiZ = 0.0
+      for each face in model.faces
+        for each v in face.vertices
+          z = v.z
+          if invalid = z
+            z = 0
+          end if
+          if first
+            loX = v.x
+            hiX = v.x
+            loY = v.y
+            hiY = v.y
+            loZ = z
+            hiZ = z
+            first = false
+          else
+            loX = BGE.Math.Min(loX, v.x)
+            hiX = BGE.Math.Max(hiX, v.x)
+            loY = BGE.Math.Min(loY, v.y)
+            hiY = BGE.Math.Max(hiY, v.y)
+            loZ = BGE.Math.Min(loZ, z)
+            hiZ = BGE.Math.Max(hiZ, z)
+          end if
+        end for
+      end for
+      m.centreX = (loX + hiX) / 2
+      m.centreY = (loY + hiY) / 2
+      m.centreZ = (loZ + hiZ) / 2
+      reach2 = 0.0
+      for each face in model.faces
+        for each v in face.vertices
+          z = v.z
+          if invalid = z
+            z = 0
+          end if
+          dx = v.x - m.centreX
+          dy = v.y - m.centreY
+          dz = z - m.centreZ
+          reach2 = BGE.Math.Max(reach2, dx * dx + dy * dy + dz * dz)
+        end for
+      end for
+      ' a few pixels' margin, so an edge isn't cut by rounding
+      m.span = 2 * Sqr(reach2) * 1.04
+      if m.span <= 0
+        m.span = 1
+      end if
+    end sub
+
+    private sub bake(game as BGE.Game, model as BGE.Model3d)
+      ' the mesh drawn far bigger than the span, well clear of the camera's near plane
+      size = 100.0 / m.span
+      distance = 1000.0
+      camera = new BGE.Camera3d()
+      camera.fieldOfViewDegrees = 2 * Atn(m.span * size / 2 / distance) * 180 / BGE.Math.PI
+      camera.maxDrawDistance = 4 * distance
+      camera.drawDistanceFadeFraction = 0
+      camera.drawDistanceTransitionSeconds = 0
+      drawable = new BGE.DrawableModel(invalid, model, {isShaded: false, useImpostor: false})
+      drawable.scale = BGE.Math.createScaleVector(size)
+      target = BGE.Math.VectorOps.create(m.centreX * size, m.centreY * size, m.centreZ * size)
+      renderer = invalid
+      ok = true
+      for each elevation in m.elevations
+        el = elevation * BGE.Math.PI / 180
+        for yaw = 0 to m.yaws - 1
+          theta = yaw * 2 * BGE.Math.PI / m.yaws
+          ' each view its own bitmap: drawing into one after copying from it in the same frame
+          ' isn't safe on a device (draws are queued)
+          view = m.createView()
+          if invalid = view
+            ok = false
+            exit for
+          end if
+          view.Clear(&h00000000)
+          if invalid = renderer
+            renderer = new BGE.Renderer(view, game, camera)
+            renderer.fixedDrawDistance = true
+            renderer.setQualitySettings(BGE.getRenderQualityPreset(BGE.RenderQualityLevel.ultra))
+            drawable.addToRenderer(renderer)
+          else
+            renderer.setDraw2d(view)
+          end if
+          camera.position = BGE.Math.VectorOps.create(target.x + sin(theta) * cos(el) * distance, target.y + sin(el) * distance, target.z + cos(theta) * cos(el) * distance)
+          camera.setTarget(target)
+          renderer.setupCameraForFrame()
+          renderer.render()
+          view.Finish()
+          m.views.push(view)
+        end for
+        if not ok
+          exit for
+        end if
+      end for
+      if invalid <> renderer
+        drawable.removeFromRenderer(renderer)
+      end if
+      if not ok
+        ' (their memory back)
+        m.views = []
+      end if
+      m.ok = ok
+    end sub
+
+    ' One view's bitmap: invalid when out of texture memory.
+    '
+    ' @return {dynamic} roBitmap, or invalid
+    protected function createView() as dynamic
+      return CreateObject("roBitmap", {width: m.cell, height: m.cell, alphaEnable: true})
+    end function
+
+  end class
+
+end namespace
