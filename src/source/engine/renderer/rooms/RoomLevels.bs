@@ -1,0 +1,219 @@
+import "RoomLevel.bs"
+import "RoomLevelData.bs"
+import "RoomLevelObjects.bs"
+import "../../debug/Log.bs"
+import "../../../utils/urls.bs"
+
+' Its own file (not RoomLevel.bs): functions returning a class from the same file trip the bsc
+' self-reference bug.
+namespace BGE
+
+  ' Options for BGE.RoomLevels.fromData() and fromFile().
+  interface RoomLevelLoadOptions extends roAssociativeArray
+    ' How wall textures fit unless a room says otherwise (see BGE.RoomLevel.wallTextureFit)
+    optional wallTextureFit as BGE.WallTextureFitOptions
+    ' Texture name to roRegion, already loaded (fromData doesn't load images; fromFile sets this)
+    optional textures as roAssociativeArray
+    ' Names the level in error messages, e.g. its path
+    optional source as string
+  end interface
+
+end namespace
+
+' Loading room levels (`*.rooms.json`, see docs/room-levels.md), like BGE.VoxelMaps and
+' BGE.Tiled: from parsed data, or a local file with its textures. To load behind a loading
+' screen or from a URL, use AssetLoader.loadRoomLevel().
+namespace BGE.RoomLevels
+
+  const FORMAT = "bge-rooms"
+  const VERSION = 1
+
+  ' Builds a level from a parsed level file: rooms (BGE.roomsFromData()), objects, properties,
+  ' unitsPerMetre and the textures passed in options.
+  '
+  ' @param {dynamic} data the ParseJson() result
+  ' @param {BGE.RoomLevelLoadOptions} [options={}]
+  ' @param {dynamic} [errors] a string[] that receives one message per problem
+  ' @return {BGE.RoomLevel} the level, or invalid (each problem printed)
+  function fromData(data as dynamic, options = {} as BGE.RoomLevelLoadOptions, errors = invalid as dynamic) as BGE.RoomLevel
+    if invalid = errors
+      errors = [] as string[]
+    end if
+    errorCount = errors.count()
+    if type(data) = "roAssociativeArray"
+      BGE.RoomLevels.checkHeader(data, errors)
+      BGE.RoomLevels.checkTextureNames(data, errors)
+    end if
+    if errors.count() > errorCount
+      return BGE.RoomLevels.fail(options, errors, errorCount)
+    end if
+    textureNames = {}
+    if type(data) = "roAssociativeArray"
+      if type(data.textures) = "roAssociativeArray"
+        textureNames = data.textures
+      end if
+    end if
+    rooms = BGE.roomsFromData(data, errors, textureNames)
+    if errors.count() > errorCount
+      ' objects name rooms: with none built, every room reference would be reported too
+      return BGE.RoomLevels.fail(options, errors, errorCount)
+    end if
+    scale = 1.0
+    if type(data) = "roAssociativeArray"
+      if BGE.RoomLevelData.isNumber(data.unitsPerMetre)
+        scale = data.unitsPerMetre * 1.0 ' integer JSON numbers become float
+      end if
+    end if
+    objects = BGE.RoomLevelData.objectsFromData(data, scale, rooms, errors)
+    if errors.count() > errorCount
+      return BGE.RoomLevels.fail(options, errors, errorCount)
+    end if
+    fit = options.wallTextureFit
+    if invalid = fit
+      fit = {} as BGE.WallTextureFitOptions
+    end if
+    level = new BGE.RoomLevel(rooms, fit)
+    level.unitsPerMetre = scale
+    level.objects = objects
+    if type(data.properties) = "roAssociativeArray"
+      level.properties = data.properties
+    end if
+    if invalid <> options.textures
+      level.textures = options.textures
+    end if
+    return level
+  end function
+
+  ' Reads a local level file and loads its textures (paths relative to the file), then builds
+  ' the level as fromData() does.
+  '
+  ' @param {string} path e.g. "pkg:/levels/reactor.rooms.json"
+  ' @param {BGE.RoomLevelLoadOptions} [options={}]
+  ' @param {dynamic} [errors] a string[] that receives one message per problem
+  ' @return {BGE.RoomLevel} the level, or invalid (each problem printed)
+  function fromFile(path as string, options = {} as BGE.RoomLevelLoadOptions, errors = invalid as dynamic) as BGE.RoomLevel
+    if invalid = errors
+      errors = [] as string[]
+    end if
+    errorCount = errors.count()
+    fileOptions = {} as BGE.RoomLevelLoadOptions
+    fileOptions.Append(options)
+    if invalid = fileOptions.source
+      fileOptions.source = path
+    end if
+    text = ""
+    if CreateObject("roFileSystem").Exists(path)
+      text = ReadAsciiFile(path)
+    end if
+    if text = ""
+      errors.push("is missing or empty")
+      return BGE.RoomLevels.fail(fileOptions, errors, errorCount)
+    end if
+    data = ParseJson(text)
+    if type(data) <> "roAssociativeArray"
+      errors.push("isn't a JSON object")
+      return BGE.RoomLevels.fail(fileOptions, errors, errorCount)
+    end if
+    paths = BGE.RoomLevels.texturePaths(data, BGE.Urls.parentFolder(path), errors)
+    regions = {}
+    for each name in paths
+      bitmap = CreateObject("roBitmap", paths[name])
+      if invalid = bitmap
+        errors.push("texture " + name + ": can't load " + paths[name])
+      else
+        regions[name] = CreateObject("roRegion", bitmap, 0, 0, bitmap.GetWidth(), bitmap.GetHeight())
+      end if
+    end for
+    if errors.count() > errorCount
+      return BGE.RoomLevels.fail(fileOptions, errors, errorCount)
+    end if
+    fileOptions.textures = regions
+    return BGE.RoomLevels.fromData(data, fileOptions, errors)
+  end function
+
+  ' Each texture's path resolved against the level file's folder (name to path). A malformed
+  ' textures entry adds an error.
+  '
+  ' @param {dynamic} data the parsed level file
+  ' @param {string} baseDir the level file's folder (BGE.Urls.parentFolder())
+  ' @param {string[]} errors
+  ' @return {roAssociativeArray}
+  function texturePaths(data as dynamic, baseDir as string, errors as string[]) as roAssociativeArray
+    paths = {}
+    if type(data) <> "roAssociativeArray"
+      return paths
+    end if
+    if invalid = data.textures
+      return paths
+    end if
+    if type(data.textures) <> "roAssociativeArray"
+      errors.push("textures must be an object of name to image path")
+      return paths
+    end if
+    for each name in data.textures
+      file = data.textures[name]
+      if BGE.RoomLevelData.isString(file)
+        if file <> ""
+          paths[name] = BGE.Urls.joinPath(baseDir, file)
+        end if
+      end if
+    end for
+    return paths
+  end function
+
+  ' Adds an error unless `format` is missing or "bge-rooms" and `version` is missing or at most 1.
+  sub checkHeader(data as roAssociativeArray, errors as string[])
+    if data.doesExist("format")
+      formatOk = false
+      if BGE.RoomLevelData.isString(data.format)
+        formatOk = data.format = BGE.RoomLevels.FORMAT
+      end if
+      if not formatOk
+        errors.push("format must be """ + BGE.RoomLevels.FORMAT + """")
+      end if
+    end if
+    if data.doesExist("version")
+      versionOk = false
+      if BGE.RoomLevelData.isNumber(data.version)
+        versionOk = data.version <= BGE.RoomLevels.VERSION
+      end if
+      if not versionOk
+        errors.push("version " + FormatJson(data.version) + " is newer than this engine reads (" + Str(BGE.RoomLevels.VERSION).trim() + ")")
+      end if
+    end if
+  end sub
+
+  ' Adds an error per texture entry that isn't a name to a non-empty path.
+  sub checkTextureNames(data as roAssociativeArray, errors as string[])
+    if invalid = data.textures
+      return
+    end if
+    if type(data.textures) <> "roAssociativeArray"
+      errors.push("textures must be an object of name to image path")
+      return
+    end if
+    for each name in data.textures
+      file = data.textures[name]
+      pathOk = false
+      if BGE.RoomLevelData.isString(file)
+        pathOk = file <> ""
+      end if
+      if not pathOk
+        errors.push("texture " + name + ": needs an image path")
+      end if
+    end for
+  end sub
+
+  ' Prints the errors added since errorCount, naming the level, and returns invalid.
+  function fail(options as BGE.RoomLevelLoadOptions, errors as string[], errorCount as integer) as dynamic
+    source = options.source
+    if invalid = source
+      source = "room level"
+    end if
+    for i = errorCount to errors.count() - 1
+      BGE.Debug.logMessage("[BGE.RoomLevels] " + source + ": " + errors[i], BGE.Debug.LogLevel.error)
+    end for
+    return invalid
+  end function
+
+end namespace
