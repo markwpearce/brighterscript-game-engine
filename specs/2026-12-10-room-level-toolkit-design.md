@@ -93,7 +93,7 @@ format is only an import source for the build tool, which writes our own format.
 - **Textures.** Name to image path, relative to the level file (as Tiled resolves tilesets), so
   a level loads from `pkg:/` or a URL alike.
 - **Rooms.** What `BGE.roomsFromData` reads today, so existing level data keeps loading, plus:
-  - `id`: an integer, unique among rooms in the file and never reused. Optional on read (files
+  - `id`: a whole number, 0 or more, unique among rooms in the file and never reused. Optional on read (files
     without ids get them assigned in order); the tools always write them.
   - `name`: kept on `BGE.Room` (it already was; firstPerson read names again needlessly).
   - `properties`: the game's own per-room data, any JSON, passed through.
