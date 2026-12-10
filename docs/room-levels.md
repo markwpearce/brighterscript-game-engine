@@ -67,10 +67,10 @@ four types; every other type is yours to read with `getObjects()`:
 
 | Type | Becomes | Properties |
 | --- | --- | --- |
-| `spawn` | a spawn point in `getSpawnPoints()`, named by `name` | |
+| `spawn` | a spawn point in `getSpawnPoints()`, named by `name` (or its `id` when it has no name) | |
 | `light` | a `BGE.PointLight` in `getLights()` | `color` (`"RRGGBB"`), `range` (metres; 0 never fades), `intensity` |
 | `ambient` | a `BGE.AmbientLight` in `getLights()` | `color`, `intensity` (default 0.25) |
-| `exit` | a `BGE.RoomsExitArea` for its `room` in `getExitAreas()` | yours, e.g. the scene to go to |
+| `exit` | a `BGE.RoomsExitArea` for its `room`, or the room at its position, in `getExitAreas()` | yours, e.g. the scene to go to |
 
 ## Loading a level
 
@@ -85,7 +85,8 @@ m.addDrawable("level", new BGE.DrawableRoomLevel(m, level.rooms, level.textures,
 ```
 
 Passing `{level: level}` makes the drawable share the loaded level rather than join the rooms
-a second time.
+a second time. The textures argument still feeds the drawable's surfaces; `level` only stops it
+joining the rooms again.
 
 Behind a loading screen, or from a URL, use the scene's loader. It loads the file and every
 texture over as many frames as it takes; textures resolve relative to the level file, so a
@@ -105,7 +106,8 @@ A level that won't load fails its task and isn't registered. `m.game.unloadRoomL
 frees it and its textures.
 
 `BGE.RoomLevels.fromData(data, options, errors)` builds a level from data you've parsed or
-made yourself; pass already loaded textures as `options.textures` (name to `roRegion`). Both
+made yourself; pass already loaded textures as `options.textures` (name to `roRegion`). `fromFile` doesn't
+load the names already in `options.textures`: it uses your regions for them and loads the rest. Both
 `fromData` and `fromFile` take an optional `errors` array that receives every problem as well.
 
 ## Asking the level

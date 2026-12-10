@@ -101,7 +101,7 @@ format is only an import source for the build tool, which writes our own format.
 - **Objects.** Like Tiled objects: `id` (unique among objects), `type`, optional `name`, a
   position (`x`, `y`, `z`, metres), optional `heading` (radians, 0 faces -z, as
   `BGE.SpawnPoint`), optional `room` (a room's name or id, for things that belong to a room) and
-  `properties`. The engine understands three types (§2); every other type is the game's.
+  `properties`. The engine understands four types (§2: spawn, light, ambient, exit); every other type is the game's.
 - **Properties.** The level's own data, passed through.
 - **Editor.** Editor-only state: `groups` (rooms that one tool action made: `area` with its
   blocks, `stairs`, a split concave outline), `storeys`, `grid`, and anything an editor adds.
@@ -127,14 +127,14 @@ end if
 loader.loadRoomLevel("reactor", "https://example.com/levels/reactor.rooms.json")
 level = m.game.getRoomLevel("reactor")    ' m.game.unloadRoomLevel("reactor") frees it and its textures
 
-m.addDrawable(new BGE.DrawableRoomLevel(m, level.rooms, level.textures, {level: level, isShaded: true}))
+m.addDrawable("level", new BGE.DrawableRoomLevel(m, level.rooms, level.textures, {level: level, isShaded: true}))
 ```
 
 - `BGE.RoomLevels.fromData(data, options)` is under both, for levels built in code;
   `fromFile(path, options)` reads local files at once and loads their textures.
   Both take an optional `errors` string array that receives every problem (a namespace can't keep state, so there's no `lastErrors`). Both return
   `invalid` on any error, after printing each with the path, as `BGE.Tiled.parseMapFile` does.
-- Options (`BGE.RoomLevelLoadOptions`): `wallTextureFit`, and a texture path override.
+- Options (`BGE.RoomLevelLoadOptions`): `wallTextureFit`, and `textures` (already loaded regions by name: fromFile uses them instead of loading those names).
 - `loader.loadRoomLevel(name, path)` loads the file and every texture over as many frames as it
   takes, cached like other downloads; a level that won't load fails the task and isn't
   registered. It works from a local HTTP server (Phase 2's viewer needs that).
