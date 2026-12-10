@@ -95,7 +95,7 @@ format is only an import source for the build tool, which writes our own format.
 - **Rooms.** What `BGE.roomsFromData` reads today, so existing level data keeps loading, plus:
   - `id`: an integer, unique among rooms in the file and never reused. Optional on read (files
     without ids get them assigned in order); the tools always write them.
-  - `name`: now kept on `BGE.Room` (it was dropped).
+  - `name`: kept on `BGE.Room` (it already was; firstPerson read names again needlessly).
   - `properties`: the game's own per-room data, any JSON, passed through.
   - Edges keep `index` (an edge belongs to its room's outline).
 - **Objects.** Like Tiled objects: `id` (unique among objects), `type`, optional `name`, a
@@ -132,7 +132,7 @@ m.addDrawable(new BGE.DrawableRoomLevel(m, level.rooms, level.textures, {level: 
 
 - `BGE.RoomLevels.fromData(data, options)` is under both, for levels built in code;
   `fromFile(path, options)` reads local files at once and loads their textures.
-  `BGE.RoomLevels.lastErrors` keeps the last call's errors (tests, tools). Both return
+  Both take an optional `errors` string array that receives every problem (a namespace can't keep state, so there's no `lastErrors`). Both return
   `invalid` on any error, after printing each with the path, as `BGE.Tiled.parseMapFile` does.
 - Options (`BGE.RoomLevelLoadOptions`): `wallTextureFit`, and a texture path override.
 - `loader.loadRoomLevel(name, path)` loads the file and every texture over as many frames as it
