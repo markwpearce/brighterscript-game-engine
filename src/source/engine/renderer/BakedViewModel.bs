@@ -1,0 +1,708 @@
+import "../../math/math.bs"
+import "../../math/Matrix44.bs"
+import "../../math/vector.bs"
+import "../drawables/Image.bs"
+import "../drawables/Model3d.bs"
+import "../Game.bs"
+import "../quality/RenderQualityLevel.bs"
+import "../quality/RenderQualityPresets.bs"
+import "BakedViewLighting.bs"
+import "cameras/Camera3d.bs"
+import "lighting/Light.bs"
+import "lighting/Lighting.bs"
+import "Renderer.bs"
+import "ViewLayer.bs"
+
+namespace BGE
+
+  ' Options for a BakedViewModel. All optional.
+  interface BakedViewModelOptions extends roAssociativeArray
+    ' Bake lit by the scene's lights as they fall on the eye (give the model `isShaded = true`),
+    ' and bake again on entering another light zone (`lightZone`). Default false: baked once, as
+    ' the model is.
+    optional lit as boolean
+    ' Lit only: tint the bake each frame by the light at the eye now over the light it was baked
+    ' in, so it follows walking and turning between bakes. Default false.
+    optional tint as boolean
+    ' Lit only: also bake again after the view turns or the eye moves enough (`relightPolicies`).
+    ' Default false.
+    optional relight as boolean
+    ' Per BGE.RenderQualityLevel, when `relight` bakes again; invalid entries never relight.
+    ' Default BGE.BakedView.defaultRelightPolicies().
+    optional relightPolicies as BGE.BakedViewRelight[]
+    ' Tinted only: below this quality level the bake is flat (full white light), lit by the tint
+    ' alone, and a light zone change doesn't bake again. Default Medium.
+    optional flatBelow as BGE.RenderQualityLevel
+    ' Tinted, lit bakes are lit this much brighter than the scene, so the tint can brighten them
+    ' by darkening less. Default 1.5.
+    optional tintHeadroom as float
+    ' How fast the tint eases toward the light now (per second). Default 8.
+    optional tintEaseRate as float
+    ' How long a fresh bake fades in over the last: standing still, and at full walk pace
+    ' (`update()`). Defaults 0.8 and 0.3.
+    optional fadeStillSeconds as float
+    optional fadeWalkingSeconds as float
+    ' A light zone change waits this long after the last bake (lingering in a doorway). Default 0.3.
+    optional zoneSettleSeconds as float
+    ' World units per metre, for the relight policies' moveMetres. Default 1.
+    optional unitsPerMetre as float
+    ' The model's bounds in its own units, which the bake is sized and cropped to. Default: its
+    ' faces' vertex bounds.
+    optional boundsMin as BGE.Math.Vector
+    optional boundsMax as BGE.Math.Vector
+    ' The quality the bake is drawn at. Default High (on a Roku Ultra it looks as Ultra does at
+    ' ~60% of the cost).
+    optional bakeQuality as BGE.RenderQualityLevel
+    ' The view layer to show it in. Default the game's.
+    optional layer as BGE.ViewLayer
+    ' Names the bakes' region ids and log lines. Default "bakedView".
+    optional name as string
+    ' Print how long each bake took.
+    optional logBakes as boolean
+  end interface
+
+  ' A bake's canvas and renderer, or the image it replaced, kept a few frames: a device runs
+  ' queued draws later, and a source freed first can come out empty.
+  interface BakedViewHold extends roAssociativeArray
+    frames as integer
+    source as roBitmap
+    renderer as BGE.Renderer
+    replaced as BGE.Drawable
+  end interface
+
+  ' A held model (a gun, a tool, a torch, a cockpit) drawn as a picture of itself: the model is
+  ' rendered once at its rest pose into a bitmap and shown as an `Image` in the view layer at the
+  ' model's depth, covering the same pixels, so each frame is one blit instead of a mesh draw.
+  ' Move it with `moveFromRest()` (bob, recoil); it can't tip or turn.
+  '
+  ' Lit, it's baked with the scene's lights moved into the eye's space, again when the eye enters
+  ' another light zone or (`relight`) turns or moves far enough, each new bake cross-fading in
+  ' over the last. Tinted, its colour follows the light at the eye every frame between bakes.
+  '
+  ' @example
+  ' gun = new BGE.DrawableModel(invalid, game.get3dModel("gun"))
+  ' gun.offset = BGE.Math.VectorOps.create(20, -20, -80)
+  ' gun.isShaded = true
+  ' m.baked = new BGE.BakedViewModel(game, gun, camera, {lit: true, tint: true})
+  ' m.baked.start()
+  ' ' each frame
+  ' m.baked.lightZone = myZoneAt(camera.position)
+  ' m.baked.update(dt, walkPace)
+  ' m.baked.moveFromRest(0, bobY, 0)
+  class BakedViewModel
+
+    ' The picture shown now (the newest bake), or invalid before start()
+    image as BGE.Image = invalid
+    ' The light zone the eye is in, set by the game each frame before update(); -1 if not known
+    ' (no zone bakes then). Bakes again when it changes.
+    lightZone as integer = -1
+    ' 0-1: lifts the tint that far toward full light at once, not eased (a muzzle flash)
+    tintLift as float = 0.0
+    ' How many bakes so far
+    bakeCount as integer = 0
+
+    private game as BGE.Game
+    private model as BGE.DrawableModel
+    private camera as BGE.Camera3d
+    private layer as BGE.ViewLayer
+    private lit as boolean = false
+    private tint as boolean = false
+    private relightOn as boolean = false
+    private relightPolicies as BGE.BakedViewRelight[]
+    private flatBelow as BGE.RenderQualityLevel = BGE.RenderQualityLevel.medium
+    private tintHeadroom as float = 1.5
+    private tintEaseRate as float = 8.0
+    private fadeStillSeconds as float = 0.8
+    private fadeWalkingSeconds as float = 0.3
+    private zoneSettleSeconds as float = 0.3
+    private unitsPerMetre as float = 1.0
+    private boundsMin as BGE.Math.Vector
+    private boundsMax as BGE.Math.Vector
+    private bakeQuality as BGE.RenderQualityLevel = BGE.RenderQualityLevel.high
+    private name as string = "bakedView"
+    private logBakes as boolean = false
+    private ignoredLights as BGE.Light[] = []
+
+    ' the image's offset at rest
+    private restX as float = 0.0
+    private restY as float = 0.0
+    private restZ as float = 0.0
+    private bakedZone as integer = -1
+    private bakedFlat as boolean = false
+    private sinceBake as float = 0.0
+    private bakedFacingX as float = 0.0
+    private bakedFacingY as float = 0.0
+    private bakedFacingZ as float = -1.0
+    private bakedEyeX as float = 0.0
+    private bakedEyeY as float = 0.0
+    private bakedEyeZ as float = 0.0
+    private relightLevel as integer = -1
+    private relight as BGE.BakedViewRelight = invalid
+    private relightCos as float = 1.0
+    private holds as BGE.BakedViewHold[] = []
+    ' the bake the newest is fading in over, and how far through (0-1)
+    private fading as BGE.Image = invalid
+    private fadeProgress as float = 0.0
+    ' the scene's lights prepared at the last bake, the light the bake used (per channel), and
+    ' the tint shown, eased (0-1 per channel)
+    private tintLights as BGE.Lighting.PreparedLight[] = []
+    private tintBakedR as float = 1.0
+    private tintBakedG as float = 1.0
+    private tintBakedB as float = 1.0
+    private tintR as float = 1.0
+    private tintG as float = 1.0
+    private tintB as float = 1.0
+    private tintUp as BGE.Math.Vector
+    private tintBack as BGE.Math.Vector
+    ' lit, untinted: the light at the eye at the last bake
+    private untintedColor as integer = &hFFFFFF
+    ' lit: the bake's canvas and renderer, kept for the next (~42 ms a bake against ~90 on an Ultra)
+    private bakeTarget as roBitmap = invalid
+    private bakeRenderer as BGE.Renderer = invalid
+
+    ' @param {BGE.Game} game
+    ' @param {BGE.DrawableModel} model - posed at rest in camera space (offset, rotation, scale), with no owner
+    ' @param {BGE.Camera3d} camera - the game camera: the eye the lights are seen from
+    ' @param {BGE.BakedViewModelOptions} options
+    sub new(game as BGE.Game, model as BGE.DrawableModel, camera as BGE.Camera3d, options = {} as BGE.BakedViewModelOptions)
+      m.game = game
+      m.model = model
+      m.camera = camera
+      m.relightPolicies = BGE.BakedView.defaultRelightPolicies()
+      m.tintUp = BGE.Math.VectorOps.create(0, 1, 0)
+      m.tintBack = BGE.Math.VectorOps.create(0, 0, 1)
+      for each key in options.Keys()
+        value = options[key]
+        if invalid <> value
+          if key = "lit"
+            m.lit = value
+          else if key = "tint"
+            m.tint = value
+          else if key = "relight"
+            m.relightOn = value
+          else if key = "relightPolicies"
+            m.relightPolicies = value
+          else if key = "flatBelow"
+            m.flatBelow = value
+          else if key = "tintHeadroom"
+            m.tintHeadroom = value
+          else if key = "tintEaseRate"
+            m.tintEaseRate = value
+          else if key = "fadeStillSeconds"
+            m.fadeStillSeconds = value
+          else if key = "fadeWalkingSeconds"
+            m.fadeWalkingSeconds = value
+          else if key = "zoneSettleSeconds"
+            m.zoneSettleSeconds = value
+          else if key = "unitsPerMetre"
+            m.unitsPerMetre = value
+          else if key = "boundsMin"
+            m.boundsMin = value
+          else if key = "boundsMax"
+            m.boundsMax = value
+          else if key = "bakeQuality"
+            m.bakeQuality = value
+          else if key = "layer"
+            m.layer = value
+          else if key = "name"
+            m.name = value
+          else if key = "logBakes"
+            m.logBakes = value
+          end if
+        end if
+      end for
+      ' tint and relight both need the lit path
+      m.tint = m.lit and m.tint
+      m.relightOn = m.lit and m.relightOn
+      if invalid = m.layer
+        m.layer = game.getViewLayer()
+      end if
+      if invalid = m.boundsMin or invalid = m.boundsMax
+        m.computeModelBounds()
+      end if
+    end sub
+
+    ' Makes the first bake and shows it, the tint settled at once.
+    '
+    ' @return {boolean} false if the bake couldn't be made (out of texture memory)
+    function start() as boolean
+      if invalid <> m.image
+        return true
+      end if
+      m.image = m.bake()
+      if invalid = m.image
+        return false
+      end if
+      m.layer.add(m.image)
+      if m.tint
+        m.updateTint(1)
+      end if
+      return true
+    end function
+
+    ' Leaves a light (one the held model gives off itself, such as a muzzle flash) out of every
+    ' later bake and the tint.
+    '
+    ' @param {BGE.Light} light
+    sub ignoreLight(light as BGE.Light)
+      m.ignoredLights.push(light)
+    end sub
+
+    ' Runs fades, bakes again when the light zone changes or (relight) the view has turned or
+    ' moved enough, and eases the tint. Call each frame after setting lightZone and tintLift.
+    '
+    ' @param {float} dt - seconds
+    ' @param {float} walkPace - 0-1, the eye's speed over walking pace: a fresh bake fades in quicker the higher
+    sub update(dt as float, walkPace = 0.0 as float)
+      if m.holds.count() > 0
+        for i = m.holds.count() - 1 to 0 step -1
+          hold = m.holds[i]
+          hold.frames--
+          if hold.frames <= 0
+            m.holds.delete(i)
+          end if
+        end for
+      end if
+      if invalid <> m.fading
+        m.fadeProgress += dt / BGE.BakedView.fadeSeconds(walkPace, m.fadeStillSeconds, m.fadeWalkingSeconds)
+        if m.fadeProgress >= 1
+          m.endFade()
+        else
+          m.image.alpha = 255 * m.fadeProgress
+        end if
+      end if
+      if m.lit and m.lightZone >= 0 and invalid <> m.image
+        m.sinceBake += dt
+        if m.lightZone <> m.bakedZone
+          ' a flat bake has no zone's light to change
+          if m.sinceBake >= m.zoneSettleSeconds and not m.bakedFlat
+            m.rebake()
+          end if
+        else if m.relightOn
+          m.relightIfTurned()
+        end if
+      end if
+      if m.tint
+        m.updateTint(dt)
+      end if
+    end sub
+
+    ' Places the picture this far from its rest spot (camera space), e.g. for bob and recoil.
+    ' A fading bake moves with it.
+    '
+    ' @param {float} dx
+    ' @param {float} dy
+    ' @param {float} dz
+    sub moveFromRest(dx as float, dy as float, dz as float)
+      if invalid = m.image
+        return
+      end if
+      offset = m.image.offset
+      offset.x = m.restX + dx
+      offset.y = m.restY + dy
+      offset.z = m.restZ + dz
+    end sub
+
+    ' Bakes again if the quality level moves a tinted bake between flat and lit. Pass on the
+    ' game's quality changes (GameEntity.onQualityChanged()).
+    '
+    ' @param {BGE.RenderQualityLevel} level
+    sub onQualityChanged(level as BGE.RenderQualityLevel)
+      if m.lit and invalid <> m.image
+        if BGE.BakedView.bakesFlat(m.tint, level, m.flatBelow) <> m.bakedFlat
+          m.rebake()
+        end if
+      end if
+    end sub
+
+    ' The light shown on the model now, as 0xRRGGBB: for something drawn in full light beside it
+    ' (arms, a hand) to match. White unless lit.
+    '
+    ' @return {integer}
+    function getLightColor() as integer
+      if m.tint
+        return BGE.BakedView.packColor(m.tintR * m.tintBakedR, m.tintG * m.tintBakedG, m.tintB * m.tintBakedB)
+      end if
+      return m.untintedColor
+    end function
+
+    ' @return {boolean} whether the shown bake was drawn flat
+    function isFlat() as boolean
+      return m.bakedFlat
+    end function
+
+    ' Fades a fresh bake in over the one shown (any fade under way is finished first: two bakes
+    ' at most).
+    '
+    ' @return {boolean} false if out of texture memory, keeping the bake shown
+    function rebake() as boolean
+      m.endFade()
+      old = m.image
+      oldR = m.tintBakedR
+      oldG = m.tintBakedG
+      oldB = m.tintBakedB
+      baked = m.bake()
+      if invalid = baked
+        return false
+      end if
+      m.image = baked
+      if invalid = old
+        m.layer.add(m.image)
+        return true
+      end if
+      ' shared, so moveFromRest() moves both; at one depth the layer draws the later-added on top
+      m.image.offset = old.offset
+      m.image.alpha = 0
+      m.layer.add(m.image)
+      m.fading = old
+      m.fadeProgress = 0
+      if m.tint
+        ' rescaled to the new bake's light so the brightness holds through the swap
+        m.tintR = BGE.BakedView.retint(m.tintR, oldR, m.tintBakedR)
+        m.tintG = BGE.BakedView.retint(m.tintG, oldG, m.tintBakedG)
+        m.tintB = BGE.BakedView.retint(m.tintB, oldB, m.tintBakedB)
+        m.image.color = BGE.BakedView.packColor(m.tintR, m.tintG, m.tintB)
+      end if
+      return true
+    end function
+
+    ' Takes the bakes out of the view layer and lets go of the kept canvas and renderer (the
+    ' model and its scene object hold each other, so would never be freed). Call when done,
+    ' including on a scene change.
+    sub destroy()
+      if invalid <> m.bakeRenderer
+        m.model.removeFromRenderer(m.bakeRenderer)
+        m.bakeRenderer = invalid
+      end if
+      m.bakeTarget = invalid
+      m.holds = []
+      if invalid <> m.fading
+        m.layer.remove(m.fading)
+        m.fading = invalid
+      end if
+      if invalid <> m.image
+        m.layer.remove(m.image)
+        m.image = invalid
+      end if
+    end sub
+
+    ' Ends a fade: drops the old bake and shows the fresh one whole.
+    private sub endFade()
+      if invalid = m.fading
+        return
+      end if
+      m.layer.remove(m.fading)
+      ' its picture may still have draws queued
+      m.holds.push({frames: 30, source: invalid, renderer: invalid, replaced: m.fading} as BGE.BakedViewHold)
+      m.fading = invalid
+      m.image.alpha = 255
+    end sub
+
+    ' Bakes again once the view has turned or the eye moved enough since the last bake.
+    private sub relightIfTurned()
+      level = m.game.renderQuality.getLevel()
+      if level <> m.relightLevel
+        m.relightLevel = level
+        m.relight = BGE.BakedView.relightPolicy(m.relightPolicies, level)
+        if invalid <> m.relight
+          m.relightCos = cos(BGE.Math.DegreesToRadians(m.relight.turnDegrees))
+        end if
+      end if
+      policy = m.relight
+      if invalid = policy
+        return
+      end if
+      if m.sinceBake < policy.minSeconds
+        return
+      end if
+      facing = m.camera.orientation
+      eye = m.camera.position
+      ' both unit vectors: the dot is the turn's cosine
+      turnCos = facing.x * m.bakedFacingX + facing.y * m.bakedFacingY + facing.z * m.bakedFacingZ
+      dx = eye.x - m.bakedEyeX
+      dy = eye.y - m.bakedEyeY
+      dz = eye.z - m.bakedEyeZ
+      move = policy.moveMetres * m.unitsPerMetre
+      if turnCos <= m.relightCos or dx * dx + dy * dy + dz * dz >= move * move
+        m.rebake()
+      end if
+    end sub
+
+    ' The light on the model now, per channel, from the scene's lights at the eye: the mean of a
+    ' face looking back at the eye and one looking up, like most of a held model's visible faces.
+    private function lightNow() as BGE.Math.Vector
+      eye = m.camera.position
+      facing = m.camera.orientation
+      back = m.tintBack
+      back.x = -facing.x
+      back.y = -facing.y
+      back.z = -facing.z
+      toward = BGE.Lighting.computeLightAmount(m.tintLights, eye, back)
+      up = BGE.Lighting.computeLightAmount(m.tintLights, eye, m.tintUp)
+      return BGE.Math.VectorOps.create((toward.x + up.x) / 2, (toward.y + up.y) / 2, (toward.z + up.z) / 2)
+    end function
+
+    ' Eases the tint toward the light now over the light the bake was drawn in.
+    private sub updateTint(dt as float)
+      if invalid = m.image
+        return
+      end if
+      now = m.lightNow()
+      r = BGE.BakedView.tintChannel(now.x, m.tintBakedR)
+      g = BGE.BakedView.tintChannel(now.y, m.tintBakedG)
+      b = BGE.BakedView.tintChannel(now.z, m.tintBakedB)
+      lift = m.tintLift
+      if lift > 0
+        r += (1 - r) * lift
+        g += (1 - g) * lift
+        b += (1 - b) * lift
+        m.tintR = r
+        m.tintG = g
+        m.tintB = b
+      end if
+      ease = BGE.Math.Min(dt * m.tintEaseRate, 1)
+      m.tintR += (r - m.tintR) * ease
+      m.tintG += (g - m.tintG) * ease
+      m.tintB += (b - m.tintB) * ease
+      ' whole steps only, so a settled tint stops changing (and the picture's draw replays)
+      color = BGE.BakedView.packColor(m.tintR, m.tintG, m.tintB)
+      if color <> m.image.color
+        m.image.color = color
+      end if
+    end sub
+
+    ' The scene's lights, less the ignored ones.
+    private function sceneLights() as BGE.Light[]
+      lights = [] as BGE.Light[]
+      for each light in m.game.canvas.renderer.lights
+        ' by id: `=` between two objects crashes
+        keep = true
+        for each ignored in m.ignoredLights
+          if ignored.id = light.id
+            keep = false
+          end if
+        end for
+        if keep
+          lights.push(light)
+        end if
+      end for
+      return lights
+    end function
+
+    ' The scene's lights moved into the eye's space as they are now; for a flat bake, one full
+    ' white ambient light instead. Records the light the bake is drawn in, for the tint.
+    private function lightsFromEye() as BGE.Light[]
+      lights = [] as BGE.Light[]
+      sceneLights = m.sceneLights()
+      m.tintLights = BGE.Lighting.prepareLights(sceneLights)
+      baked = m.lightNow()
+      if m.tint
+        m.tintBakedR = BGE.BakedView.bakedLight(baked.x, m.bakedFlat, m.tintHeadroom)
+        m.tintBakedG = BGE.BakedView.bakedLight(baked.y, m.bakedFlat, m.tintHeadroom)
+        m.tintBakedB = BGE.BakedView.bakedLight(baked.z, m.bakedFlat, m.tintHeadroom)
+      else
+        m.untintedColor = BGE.BakedView.packColor(baked.x, baked.y, baked.z)
+      end if
+      if m.bakedFlat
+        lights.push(new BGE.AmbientLight(&hFFFFFF, 1.0))
+        return lights
+      end if
+      m.camera.computeWorldToCameraMatrix()
+      toEye = m.camera.worldToCamera
+      ' tinted: baked brighter, for the tint to darken from
+      boost = 1.0
+      if m.tint
+        boost = m.tintHeadroom
+      end if
+      for each light in sceneLights
+        if light.enabled
+          if light.type = BGE.LightType.point
+            point = light as BGE.PointLight
+            moved = new BGE.PointLight(BGE.Math.Matrix44.multVecMatrix(point.position, toEye), point.range, point.color, point.intensity * boost)
+            lights.push(moved)
+          else if light.type = BGE.LightType.directional
+            sun = light as BGE.DirectionalLight
+            moved = new BGE.DirectionalLight(BGE.Math.Matrix44.multDirMatrix(sun.direction, toEye), sun.color, sun.intensity * boost)
+            lights.push(moved)
+          else
+            moved = new BGE.AmbientLight(light.color, light.intensity * boost)
+            lights.push(moved)
+          end if
+        end if
+      end for
+      return lights
+    end function
+
+    ' Draws the model at rest onto a canvas-high bitmap (only as wide as it needs) the way the
+    ' view layer would, and returns it cropped to the model as an image placed in camera space
+    ' to cover the same pixels. Invalid if a bitmap can't be made (out of texture memory).
+    private function bake() as BGE.Image
+      timer = CreateObject("roTimespan")
+      model = m.model
+      canvas = m.game.canvas.bitmap
+      height = canvas.GetHeight()
+      corners = m.restCorners()
+      ' a narrower view with the same focal length, about the middle
+      focal = (canvas.GetWidth() / 2) / tan(BGE.Math.DegreesToRadians(m.camera.fieldOfViewDegrees) / 2)
+      width = m.bakeWidth(corners, focal, canvas.GetWidth())
+      target = m.bakeTarget
+      renderer = m.bakeRenderer
+      if invalid = renderer
+        target = CreateObject("roBitmap", {width: width, height: height, alphaEnable: true})
+        if invalid = target
+          return invalid
+        end if
+        camera = new BGE.Camera3d()
+        camera.position = BGE.Math.VectorOps.create(0, 0, 0)
+        camera.orientation = BGE.Math.VectorOps.create(0, 0, -1)
+        camera.fieldOfViewDegrees = 2 * Atn(width / 2 / focal) * 180 / BGE.Math.PI
+        camera.drawDistanceFadeFraction = 0
+        camera.drawDistanceTransitionSeconds = 0
+        renderer = new BGE.Renderer(target, m.game, camera)
+        renderer.fixedDrawDistance = true
+        renderer.setQualitySettings(BGE.getRenderQualityPreset(m.bakeQuality))
+        model.addToRenderer(renderer)
+        if m.lit
+          ' baked again later: kept (a few MB of texture memory) so those skip making them
+          m.bakeTarget = target
+          m.bakeRenderer = renderer
+        end if
+      end if
+      camera = renderer.camera as BGE.Camera3d
+      target.Clear(&h00000000)
+      if m.lit
+        m.bakedFlat = BGE.BakedView.bakesFlat(m.tint, m.game.renderQuality.getLevel(), m.flatBelow)
+        if m.lightZone >= 0
+          m.bakedZone = m.lightZone
+        end if
+        renderer.lights = m.lightsFromEye()
+        m.sinceBake = 0
+        facing = m.camera.orientation
+        eye = m.camera.position
+        m.bakedFacingX = facing.x
+        m.bakedFacingY = facing.y
+        m.bakedFacingZ = facing.z
+        m.bakedEyeX = eye.x
+        m.bakedEyeY = eye.y
+        m.bakedEyeZ = eye.z
+      end if
+      renderer.setupCameraForFrame()
+      renderer.render()
+      target.Finish()
+
+      ' the screen box of the model's bounds as drawn
+      left = width
+      top = height
+      right = 0.0
+      bottom = 0.0
+      for each corner in corners
+        point = camera.worldPointToCanvasPoint(corner)
+        if invalid <> point
+          left = BGE.Math.Min(left, point.x)
+          right = BGE.Math.Max(right, point.x)
+          top = BGE.Math.Min(top, point.y)
+          bottom = BGE.Math.Max(bottom, point.y)
+        end if
+      end for
+      left = BGE.Math.Max(0, Int(left) - 2)
+      top = BGE.Math.Max(0, Int(top) - 2)
+      cropWidth = BGE.Math.Min(width, Int(right) + 3) - left
+      cropHeight = BGE.Math.Min(height, Int(bottom) + 3) - top
+      picture = invalid
+      if cropWidth > 0 and cropHeight > 0
+        picture = CreateObject("roBitmap", {width: cropWidth, height: cropHeight, alphaEnable: true})
+      end if
+      if invalid = picture
+        if invalid = m.bakeRenderer
+          model.removeFromRenderer(renderer)
+        end if
+        return invalid
+      end if
+      picture.Clear(&h00000000)
+      picture.DrawObject(-left, -top, target)
+      picture.Finish()
+      if invalid = m.bakeRenderer
+        model.removeFromRenderer(renderer)
+        ' a device runs queued draws later: dropped now, the copy can come out empty
+        m.holds.push({frames: 30, source: target, renderer: renderer, replaced: invalid} as BGE.BakedViewHold)
+      end if
+
+      ' at the model's depth: canvas pixels per world unit there, then the crop's centre
+      depth = m.model.offset.z
+      origin = camera.worldPointToCanvasPoint(BGE.Math.VectorOps.create(0, 0, depth))
+      across = camera.worldPointToCanvasPoint(BGE.Math.VectorOps.create(1, 0, depth))
+      perUnit = across.x - origin.x
+      m.restX = (left + cropWidth / 2 - origin.x) / perUnit
+      m.restY = -(top + cropHeight / 2 - origin.y) / perUnit
+      m.restZ = depth
+      ' each bake its own region id, so nothing cached from the last is reused
+      m.bakeCount++
+      image = new BGE.Image(invalid, CreateObject("roRegion", picture, 0, 0, cropWidth, cropHeight), {regionId: m.name + m.bakeCount.toStr()})
+      image.setAnchor(0.5, 0.5)
+      image.scale = BGE.Math.createScaleVector(1 / perUnit)
+      image.isShaded = false
+      image.offset = BGE.Math.VectorOps.create(m.restX, m.restY, m.restZ)
+      if m.logBakes
+        print "["; m.name; "] bake "; m.bakeCount; " zone "; m.lightZone; ": "; timer.TotalMilliseconds(); " ms"
+      end if
+      return image
+    end function
+
+    ' The corners of the model's bounds, placed as held at rest, in camera space.
+    private function restCorners() as BGE.Math.Vector[]
+      model = m.model
+      transform = BGE.Math.getTransformationMatrix(model.offset, model.rotation, model.scale)
+      lo = m.boundsMin
+      hi = m.boundsMax
+      corners = [] as BGE.Math.Vector[]
+      for each bx in [lo.x, hi.x]
+        for each by in [lo.y, hi.y]
+          for each bz in [lo.z, hi.z]
+            corners.push(BGE.Math.Matrix44.multVecMatrix(BGE.Math.VectorOps.create(bx, by, bz), transform))
+          end for
+        end for
+      end for
+      return corners
+    end function
+
+    ' The width of canvas, centred on the middle, that holds these corners for a view with this
+    ' focal length in pixels; even, and at most the canvas's width.
+    private function bakeWidth(corners as BGE.Math.Vector[], focal as float, canvasWidth as integer) as integer
+      half = 0.0
+      for each corner in corners
+        if corner.z < 0
+          half = BGE.Math.Max(half, Abs(focal * corner.x / -corner.z))
+        end if
+      end for
+      width = 2 * (Int(half) + 8)
+      return BGE.Math.Min(width, canvasWidth)
+    end function
+
+    ' The model's vertex bounds, in its own units.
+    private sub computeModelBounds()
+      lo = BGE.Math.VectorOps.create(0, 0, 0)
+      hi = BGE.Math.VectorOps.create(0, 0, 0)
+      first = true
+      for each face in m.model.model.faces
+        for each vertex in face.vertices
+          if first
+            lo = BGE.Math.VectorOps.create(vertex.x, vertex.y, vertex.z)
+            hi = BGE.Math.VectorOps.create(vertex.x, vertex.y, vertex.z)
+            first = false
+          else
+            lo.x = BGE.Math.Min(lo.x, vertex.x)
+            lo.y = BGE.Math.Min(lo.y, vertex.y)
+            lo.z = BGE.Math.Min(lo.z, vertex.z)
+            hi.x = BGE.Math.Max(hi.x, vertex.x)
+            hi.y = BGE.Math.Max(hi.y, vertex.y)
+            hi.z = BGE.Math.Max(hi.z, vertex.z)
+          end if
+        end for
+      end for
+      m.boundsMin = lo
+      m.boundsMax = hi
+    end sub
+
+  end class
+
+end namespace

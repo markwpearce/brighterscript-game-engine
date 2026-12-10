@@ -1,0 +1,269 @@
+import "../../math/vector.bs"
+import "../drawables/Drawable.bs"
+import "../drawables/Model3d.bs"
+import "../Game.bs"
+import "../quality/RenderQualityLevel.bs"
+import "BakedViewLighting.bs"
+import "BakedViewModel.bs"
+import "cameras/Camera3d.bs"
+import "lighting/Light.bs"
+import "ViewLayer.bs"
+
+namespace tests
+
+  ' A 1280x720 game drawing to a bitmap, its camera at (400, 100, -790) looking down -z, and a
+  ' 10-unit box held at (20, -20, -60) in camera space.
+  @suite("BGE.BakedViewModel")
+  class BakedViewModelTests extends rooibos.BaseTestSuite
+
+    private game as BGE.Game
+    private camera as BGE.Camera3d
+    private layer as BGE.ViewLayer
+    private box as BGE.DrawableModel
+
+    protected override sub beforeEach()
+      m.game = new BGE.Game(1280, 720)
+      target = CreateObject("roBitmap", {width: 1280, height: 720, alphaEnable: true})
+      m.game.canvas.setBitmap(target)
+      m.camera = new BGE.Camera3d()
+      m.camera.fieldOfViewDegrees = 90
+      m.camera.maxDrawDistance = 2000
+      m.camera.position = m.v(400, 100, -790)
+      m.camera.orientation = m.v(0, 0, -1)
+      m.camera.drawDistanceFadeFraction = 0
+      m.camera.drawDistanceTransitionSeconds = 0
+      m.game.setCamera(m.camera)
+      m.game.renderQuality.setLevel(BGE.RenderQualityLevel.high)
+      m.layer = m.game.getViewLayer()
+      faces = BGE.Model3dOps.boxFaces(m.v(0, 0, 0), m.v(10, 10, 10), &hFF0000FF)
+      m.box = new BGE.DrawableModel(invalid, new BGE.Model3d(faces))
+      m.box.offset = m.v(20, -20, -60)
+      m.box.isShaded = true
+    end sub
+
+    protected override sub afterEach()
+      m.game = invalid
+      m.layer = invalid
+      m.box = invalid
+    end sub
+
+    private function v(x as float, y as float, z as float) as BGE.Math.Vector
+      return BGE.Math.VectorOps.create(x, y, z)
+    end function
+
+    private function inLayer(drawable as BGE.Drawable) as boolean
+      for each sceneObj in drawable.getSceneObjects()
+        if m.layer.renderer.getSceneObjectIndexById(sceneObj.id) >= 0
+          return true
+        end if
+      end for
+      return false
+    end function
+
+    private function make(options as BGE.BakedViewModelOptions) as BGE.BakedViewModel
+      baked = new BGE.BakedViewModel(m.game, m.box, m.camera, options)
+      m.assertTrue(baked.start())
+      return baked
+    end function
+
+    @describe("start")
+
+    @it("bakes once and shows the picture in the view layer")
+    function _()
+      baked = m.make({})
+      m.assertEqual(1, baked.bakeCount)
+      m.assertNotInvalid(baked.image)
+      m.assertTrue(m.inLayer(baked.image))
+      m.assertFalse(baked.image.isShaded)
+    end function
+
+    @it("places the picture where the model is, at its depth")
+    function _()
+      baked = m.make({})
+      offset = baked.image.offset
+      m.assertEqual(-60.0, offset.z)
+      m.assertTrue(Abs(offset.x - 20) < 3, "x " + offset.x.toStr())
+      m.assertTrue(Abs(offset.y + 20) < 3, "y " + offset.y.toStr())
+    end function
+
+    @it("doesn't bake again when started twice")
+    function _()
+      baked = m.make({})
+      m.assertTrue(baked.start())
+      m.assertEqual(1, baked.bakeCount)
+    end function
+
+    @describe("moveFromRest")
+
+    @it("moves the picture from its rest spot")
+    function _()
+      baked = m.make({})
+      restX = baked.image.offset.x
+      baked.moveFromRest(2, 0, 0)
+      m.assertTrue(Abs(baked.image.offset.x - restX - 2) < 0.001)
+      baked.moveFromRest(0, 0, 0)
+      m.assertTrue(Abs(baked.image.offset.x - restX) < 0.001)
+    end function
+
+    @describe("light zones")
+
+    @it("doesn't bake an unlit model again on a zone change, and lights it white")
+    function _()
+      baked = m.make({})
+      baked.lightZone = 1
+      baked.update(1)
+      baked.lightZone = 2
+      baked.update(1)
+      m.assertEqual(1, baked.bakeCount)
+      m.assertEqual(&hFFFFFF, baked.getLightColor())
+    end function
+
+    @it("bakes a lit model again on a zone change, once settled, fading the new bake in")
+    function _()
+      baked = m.make({lit: true})
+      first = baked.image
+      baked.lightZone = 2
+      baked.update(0.1)
+      m.assertEqual(1, baked.bakeCount, "waits zoneSettleSeconds")
+      baked.update(0.3)
+      m.assertEqual(2, baked.bakeCount)
+      m.assertTrue(m.inLayer(first), "the old bake shows while the new fades in")
+      m.assertTrue(m.inLayer(baked.image))
+      m.assertEqual(0, baked.image.alpha)
+      baked.update(0.1, 0)
+      m.assertTrue(baked.image.alpha > 0 and baked.image.alpha < 255)
+      baked.update(1, 0)
+      m.assertEqual(255, baked.image.alpha)
+      m.assertFalse(m.inLayer(first))
+    end function
+
+    @it("shares the offset between the fading bakes")
+    function _()
+      baked = m.make({lit: true})
+      first = baked.image
+      baked.rebake()
+      baked.moveFromRest(5, 0, 0)
+      m.assertTrue(Abs(first.offset.x - baked.image.offset.x) < 0.001)
+    end function
+
+    @it("never bakes in an unknown zone")
+    function _()
+      baked = m.make({lit: true})
+      baked.lightZone = -1
+      baked.update(5)
+      m.assertEqual(1, baked.bakeCount)
+    end function
+
+    @it("shows at most two bakes")
+    function _()
+      baked = m.make({lit: true})
+      first = baked.image
+      baked.rebake()
+      second = baked.image
+      baked.rebake()
+      m.assertFalse(m.inLayer(first))
+      m.assertTrue(m.inLayer(second))
+      m.assertTrue(m.inLayer(baked.image))
+    end function
+
+    @describe("flat bakes")
+
+    @it("bakes a tinted model flat below Medium and not again on a zone change")
+    function _()
+      m.game.renderQuality.setLevel(BGE.RenderQualityLevel.basic)
+      baked = m.make({lit: true, tint: true})
+      m.assertTrue(baked.isFlat())
+      baked.lightZone = 3
+      baked.update(1)
+      m.assertEqual(1, baked.bakeCount)
+    end function
+
+    @it("bakes again, lit, when the quality rises past flat")
+    function _()
+      m.game.renderQuality.setLevel(BGE.RenderQualityLevel.basic)
+      baked = m.make({lit: true, tint: true})
+      m.game.renderQuality.setLevel(BGE.RenderQualityLevel.high)
+      baked.onQualityChanged(BGE.RenderQualityLevel.high)
+      m.assertEqual(2, baked.bakeCount)
+      m.assertFalse(baked.isFlat())
+      baked.onQualityChanged(BGE.RenderQualityLevel.ultra)
+      m.assertEqual(2, baked.bakeCount, "still lit: no bake")
+    end function
+
+    @describe("relight")
+
+    @it("bakes again once the view turns past the policy's turn")
+    function _()
+      policies = [invalid, invalid, invalid, {turnDegrees: 30, moveMetres: 100, minSeconds: 0.5}, invalid] as BGE.BakedViewRelight[]
+      baked = m.make({lit: true, relight: true, relightPolicies: policies})
+      baked.lightZone = 0
+      baked.update(0.5)
+      m.assertEqual(2, baked.bakeCount, "zone 0 is a new zone")
+      ' 45 degrees
+      m.camera.orientation = m.v(0.7071, 0, -0.7071)
+      baked.update(0.1)
+      m.assertEqual(2, baked.bakeCount, "within minSeconds")
+      baked.update(0.5)
+      m.assertEqual(3, baked.bakeCount)
+    end function
+
+    @it("doesn't relight without relight on")
+    function _()
+      baked = m.make({lit: true})
+      baked.lightZone = 0
+      baked.update(0.5)
+      m.camera.orientation = m.v(1, 0, 0)
+      baked.update(5)
+      m.assertEqual(2, baked.bakeCount)
+    end function
+
+    @describe("lights")
+
+    @it("leaves an ignored light out of the light it was baked in")
+    function _()
+      m.game.addLight(new BGE.AmbientLight(&hFFFFFF, 0.2))
+      flash = new BGE.PointLight(m.v(400, 100, -780), 200, &hFFFFFF, 1.0)
+      m.game.addLight(flash)
+      withFlash = m.make({lit: true})
+      without = new BGE.BakedViewModel(m.game, m.box, m.camera, {lit: true})
+      without.ignoreLight(flash)
+      m.assertTrue(without.start())
+      m.assertTrue((without.getLightColor() and &hFF) < (withFlash.getLightColor() and &hFF))
+      withFlash.destroy()
+      without.destroy()
+    end function
+
+    @it("tints the picture by the light at the eye, settled at start")
+    function _()
+      m.game.addLight(new BGE.AmbientLight(&hFFFFFF, 0.4))
+      baked = m.make({lit: true, tint: true})
+      ' baked with 1.5x headroom: 0.4 shows as a 2/3 tint
+      expected = BGE.BakedView.packColor(0.4 / 0.6, 0.4 / 0.6, 0.4 / 0.6)
+      m.assertEqual(expected, baked.image.color)
+    end function
+
+    @it("lifts the tint toward full at once")
+    function _()
+      m.game.addLight(new BGE.AmbientLight(&hFFFFFF, 0.4))
+      baked = m.make({lit: true, tint: true})
+      baked.tintLift = 1
+      baked.update(0.01)
+      m.assertEqual(&hFFFFFF, baked.image.color)
+    end function
+
+    @describe("destroy")
+
+    @it("takes every bake out of the view layer")
+    function _()
+      baked = m.make({lit: true})
+      first = baked.image
+      baked.rebake()
+      second = baked.image
+      baked.destroy()
+      m.assertFalse(m.inLayer(first))
+      m.assertFalse(m.inLayer(second))
+      m.assertInvalid(baked.image)
+    end function
+
+  end class
+end namespace
