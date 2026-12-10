@@ -1,7 +1,7 @@
 # Room level toolkit: a file format, loader, queries, movement, build tool and editor
 
 Issues: #973 (queries), #974 (movement), #976 (loader), #977 (build tool). Phase 2: the room
-editor (issue filed with this spec).
+editor (#983).
 
 ## Intent
 
@@ -360,8 +360,8 @@ Its own spec when started. Fixed now:
 Phase 1 leaves it: ES module core, stable ids, lossless round trips, the `editor` block, paths
 relative to the level file, and URL loading.
 
-## Follow-up issues (filed with this spec)
+## Follow-up issues
 
-- The room editor (Phase 2).
-- thirdPerson: rebuild the crypt as a room level.
-- Pathfinding through rooms (a room-graph search).
+- #983 The room editor (Phase 2).
+- #984 thirdPerson: rebuild the crypt as a room level.
+- #985 Pathfinding through rooms (a room-graph search).
