@@ -1,6 +1,7 @@
 import "../../utils/urls.bs"
 import "../Game.bs"
 import "../renderer/rooms/RoomLevels.bs"
+import "AssetLoader.bs"
 import "AssetLoadTasks.bs"
 import "DownloadTask.bs"
 
@@ -34,6 +35,8 @@ namespace BGE
     private imageErrors as string[]
     ' the level file itself was bad, so a downloaded copy shouldn't be kept
     private fileBad as boolean = false
+    ' the level was handed to the game, which now owns its textures
+    private registered as boolean = false
 
     sub new(game as BGE.Game, levelName as string, path as string)
       super(path)
@@ -57,10 +60,7 @@ namespace BGE
         m.waitingForNextFrame = true
         return false
       end if
-      bitmapNames = [] as string[]
-      for each name in m.paths
-        bitmapNames.push(BGE.getRoomLevelBitmapName(m.levelName, m.paths[name]))
-      end for
+      bitmapNames = m.getBitmapNames()
       if m.imageErrors.count() > 0
         m.error = "room level " + m.levelName + " (" + m.source + "): " + m.imageErrors.Join("; ")
         m.unloadImages(bitmapNames)
@@ -80,6 +80,7 @@ namespace BGE
         return true
       end if
       m.game.addRoomLevel(m.levelName, level, bitmapNames)
+      m.registered = true
       return true
     end function
 
@@ -97,13 +98,17 @@ namespace BGE
       return m.fileBad
     end function
 
-    ' Also releases the texture tasks.
+    ' Also releases the texture tasks, and unloads the textures that loaded (the loader aborts a
+    ' task that threw, and no level is registered to unload them).
     override sub abort()
       super.abort()
       for each imageTask in m.imageTasks
         imageTask.abort()
       end for
       m.imageTasks = []
+      if not m.registered
+        m.unloadImages(m.getBitmapNames())
+      end if
     end sub
 
     ' Reads and parses the level file and starts a task per texture. Returns false with `error`
@@ -124,21 +129,31 @@ namespace BGE
         return false
       end if
       errors = [] as string[]
-      ' the source, not the downloaded copy, so relative paths resolve against a URL
-      m.paths = BGE.RoomLevels.texturePaths(parsed, BGE.Urls.parentFolder(m.source), errors)
+      ' before any texture loads, so a bad header or textures entry fails at once
+      BGE.RoomLevels.checkHeader(parsed, errors)
+      BGE.RoomLevels.checkTextureNames(parsed, errors)
+      if errors.count() = 0
+        ' the source, not the downloaded copy, so relative paths resolve against a URL
+        m.paths = BGE.RoomLevels.texturePaths(parsed, BGE.Urls.parentFolder(m.source), errors)
+      end if
       if errors.count() > 0
         m.fileBad = true
         m.error = "room level " + m.source + ": " + errors.Join("; ")
         return false
       end if
       m.data = parsed
+      ' one task per file: names sharing a file share its bitmap
+      started = {}
       for each name in m.paths
         imagePath = m.paths[name]
-        imageTask = new BGE.BitmapLoadTask(m.game, BGE.getRoomLevelBitmapName(m.levelName, imagePath), imagePath)
-        if BGE.Urls.isUrl(imagePath)
-          imageTask.download = m.newDownload(imagePath)
+        if not started.doesExist(imagePath)
+          started[imagePath] = true
+          imageTask = new BGE.BitmapLoadTask(m.game, BGE.getRoomLevelBitmapName(m.levelName, imagePath), imagePath)
+          if BGE.Urls.isUrl(imagePath)
+            imageTask.download = m.newDownload(imagePath)
+          end if
+          m.imageTasks.push(imageTask)
         end if
-        m.imageTasks.push(imageTask)
       end for
       m.imageCount = m.imageTasks.count()
       return true
@@ -165,6 +180,20 @@ namespace BGE
       end for
       m.imageTasks = remainingTasks
       return m.imageTasks.count() = 0
+    end function
+
+    ' The game bitmap names of the level's textures, one per file.
+    private function getBitmapNames() as string[]
+      bitmapNames = [] as string[]
+      seen = {}
+      for each name in m.paths
+        imagePath = m.paths[name]
+        if not seen.doesExist(imagePath)
+          seen[imagePath] = true
+          bitmapNames.push(BGE.getRoomLevelBitmapName(m.levelName, imagePath))
+        end if
+      end for
+      return bitmapNames
     end function
 
     ' No level is registered to unload the textures that did load.
