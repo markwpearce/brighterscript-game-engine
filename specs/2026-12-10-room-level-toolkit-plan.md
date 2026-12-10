@@ -1,0 +1,74 @@
+# Room Level Toolkit: Plan Roadmap
+
+Spec: `specs/2026-12-10-room-level-toolkit-design.md`. One plan per PR, in order; each leaves
+`main` working. Plan 1 is written in full. Each later plan is written in full (with
+`superpowers:writing-plans`) just before its PR, against the code as it is after the previous
+PR merges, and saved beside this file as `2026-12-10-room-level-toolkit-plan-<n>-<name>.md`.
+
+| # | Plan | Issue | Status |
+| --- | --- | --- | --- |
+| 1 | Format and loader | #976 | written: `...-plan-1-loader.md` |
+| 2 | Queries and `RoomsCameraBoom` | #973 | outline below |
+| 3 | Movement and `MovementWorld` | #974 | outline below |
+| 4 | Build tool back end, JS helpers, packaging | #977 | outline below |
+| 5 | Tiled and Doom-format importers | #977 | outline below |
+| 6 | firstPerson moved over | #976, #973, #974, #977 | outline below |
+
+## Plan 2: queries (#973)
+
+- `BGE.RoomRaycastHit` interface, `BGE.RoomSurfaceKind` enum, `BGE.RoomQueryOptions`
+  (`room`, `minOpening`, `passRooms`, `blockedRooms`).
+- `RoomLevel.raycast(origin, direction, maxDistance, options)`: firstPerson's `traceShot` walk
+  (`examples/firstPerson/src/source/Level/ShipLevel.bs`), returning a hit (point, normal,
+  surface, room, segment) or invalid. Specs: through openings, windows (height range),
+  sky rooms, rooms over rooms, pass and blocked rooms, origin outside every room.
+- `hasLineOfSight(from, target, options)`, `findRoomsNear(room, hops, options)`.
+- `BGE.roomLightZones(level, lights, height)` with the lighting code.
+- `BGE.RoomsCameraBoom` (renderer/cameras), on the pattern of `GridWallsCameraBoom.bs`.
+- Guide: "Asking the level" gains rays, sight and nearby rooms; a camera boom section.
+
+## Plan 3: movement (#974)
+
+- `BGE.RoomBody` (+ options interface), `BGE.RoomSlideResult`, `BGE.RoomTrackOptions`.
+- `RoomLevel.moveAndSlide(body, dx, dy, dz, dt)`: walking from firstPerson's `Player.bs`
+  (`walk`, `tryMove`, `reach`, `findNearRooms`, `pushOutOfWalls`, `fall`), flying from
+  `Drone.bs` (`fits`, `tryMove`); `fits(body, x, y, z)`; `body.placeAt(level, position)`.
+- Tracking: `track`, `trackBody`, `untrack`, `untrackAll`, `isTracked`, `getTrackedCount`,
+  `resolveTracked(dt)`, as `SolidWorld` does.
+- `BGE.MovementWorld` interface; `SolidWorld.resolveTracked(dt = 0.0)`, `isFree`,
+  `hasLineOfSight`; `RoomLevel.isFree`; `GameScene.trackedWorld`, keeping
+  `trackedSolidWorld`.
+- No allocation per move; a benchmark spec or perf log comparing with firstPerson's code;
+  Express A/B run before the PR.
+- Guide: movement and `MovementWorld`; `tile-maps.md` mentions `MovementWorld`.
+
+## Plan 4: build tool (#977)
+
+- `tools/rooms/` ES modules: `format.mjs` (read, write, lossless round trip), `validate.mjs`
+  (`roomsFromData`'s rules), `split.mjs` (ear clipping with holes, Hertel-Mehlhorn merge,
+  rectangles for axis-aligned outlines), `helpers.mjs` (`room`, `area`, `stairs`, `poly`,
+  `deco`, `sides`, `object`, `properties`, from firstPerson's `tools/build-levels.js`),
+  `cli.mjs` (`build`, `check`).
+- `package.json`: `files` gains `tools/rooms/**`; `bin: {"bge-rooms": "tools/rooms/cli.mjs"}`;
+  `test:tools` (`node --test tools/rooms/test/`), called from `check`.
+- Shared fixtures `tools/rooms/test/fixtures/*.rooms.json`, also loaded by a Rooibos spec, so
+  the JS and BrightScript validators agree.
+- Guide: "Building levels" with the JS helpers.
+
+## Plan 5: importers (#977)
+
+- `tools/rooms/import-tiled.mjs`: object layers as storeys, rectangles and polygons as rooms,
+  edge polylines, point objects, map properties.
+- `tools/rooms/import-doom.mjs`: WAD reader; UDMF `TEXTMAP` and classic lumps; sectors to
+  rooms (with holes), two-sided lines to openings, things to objects; `<map>.doom.json`
+  mapping.
+- Small fixture maps for each; the guide's "Building levels" gains Tiled and Doom sections.
+
+## Plan 6: firstPerson moved over
+
+- `ShipLevel` on `BGE.RoomLevels` / `game.getRoomLevel`, objects and properties; `Player` and
+  `Drone` on `RoomBody`; `Gun`, `gunAimSight`, `DroneShot` on `raycast` / `hasLineOfSight`.
+- `tools/levels/*.js` on the shared helpers; levels rebuilt with `bge-rooms build` into
+  `*.rooms.json`; `tools/build-levels.js` removed.
+- A test that the rebuilt levels' room geometry matches the current files.
+- Express A/B (`level=3 tour=1 perf=1`) and an Ultra play check; `npm run test:device` once.
