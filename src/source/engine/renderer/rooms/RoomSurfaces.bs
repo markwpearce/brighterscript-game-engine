@@ -14,6 +14,11 @@ namespace BGE
 
     ' Screen rows per span row (RenderQualitySettings.roomSurfaceRowStep)
     rowStep as integer = 4
+    ' Most depth mip levels a top-down texture builds (RenderQualitySettings.roomSurfaceDepthMips,
+    ' see RoomSurfaceTexture.updateLevels()): far spans read rows averaged down to about their
+    ' own depth step, so the floor doesn't shimmer as the eye moves. 0 reads every span from the
+    ' full bitmap.
+    depthMipLevels as integer = 3
     ' Span draws, top-down texture draws, and top-down texture rebuilds, since beginFrame()
     spanDraws as integer = 0
     textureDraws as integer = 0
@@ -46,6 +51,9 @@ namespace BGE
     private rowE = [] as float[]
     private rowInvZ = [] as float[]
     private rowXu = [] as float[]
+    ' per span row: how far its depth changes across it, over the height difference
+    ' (|de| / e^2, times |dh| is world units)
+    private rowRate = [] as float[]
     ' per ray edge: its tangent, and the tangent's share of view x
     private rayT = [] as float[]
     private rayX = [] as float[]
@@ -104,6 +112,7 @@ namespace BGE
     private recY = [] as float[]
     private recScale = [] as float[]
     private recColor = [] as integer[]
+    private recLevel = [] as integer[]
 
     ' The top-down texture for a texture name and tile size, made on first use; invalid if
     ' there's no such texture.
@@ -229,6 +238,7 @@ namespace BGE
         m.recY.Clear()
         m.recScale.Clear()
         m.recColor.Clear()
+        m.recLevel.Clear()
       else
         m.recordStamp = -1
       end if
@@ -245,6 +255,7 @@ namespace BGE
         rowE.push(0.0)
         rowInvZ.push(0.0)
         rowXu.push(0.0)
+        m.rowRate.push(0.0)
         starts.push(0)
       end while
       hh = m.hh
@@ -270,6 +281,24 @@ namespace BGE
           rowInvZ[r] = focal / z
         end if
         rowXu[r] = e * xu
+        ' the slopes at the span row's top and bottom edges
+        rate = 0.0
+        if e > 1.0e-9 or e < -1.0e-9
+          eTop = 0.0
+          aTop = hh - r * rowStep
+          den = aTop * uz + focal * uy
+          if den > 1.0e-9 or den < -1.0e-9
+            eTop = (-aTop * fz - focal * fy) / den
+          end if
+          eBottom = 0.0
+          aBottom = aTop - rowStep
+          den = aBottom * uz + focal * uy
+          if den > 1.0e-9 or den < -1.0e-9
+            eBottom = (-aBottom * fz - focal * fy) / den
+          end if
+          rate = Abs(eTop - eBottom) / (e * e)
+        end if
+        m.rowRate[r] = rate
       end for
     end sub
 
@@ -301,6 +330,11 @@ namespace BGE
         return false
       end if
       tex.build(m.ox, m.oz, m.lfx, m.lfz, m.farDepth, m.halfWidth, finish)
+      tex.finishLevels = finish
+      ' turned off (a lower quality level, say): their memory back
+      if m.depthMipLevels <= 0 and tex.levelRegion.count() > 1
+        tex.clearLevels()
+      end if
       if tex.rebuilt
         m.textureDraws += tex.drawsLastBuild
         m.textureBuilds++
@@ -444,6 +478,26 @@ namespace BGE
       maxW = tex.maxW
       maxH = tex.maxH
       draws = 0
+      ' depth mips: a span skipping rowStep rows or more of the bitmap reads a level whose rows
+      ' average that many (see RoomSurfaceTexture.updateLevels())
+      absDh = Abs(dh)
+      if absDh < tex.dhSeen
+        tex.dhSeen = absDh
+      end if
+      if m.depthMipLevels > 0
+        tex.updateLevels(m.depthMipLevels, m.focal, m.rowStep, absDh)
+      end if
+      levels = tex.levelCount
+      if levels > m.depthMipLevels
+        levels = m.depthMipLevels
+      end if
+      kDh = k * absDh
+      rowRate = m.rowRate
+      levelRows = tex.levelRows
+      levelRegions = tex.levelRegion
+      levelX = tex.levelX
+      levelY = tex.levelY
+      levelW = tex.levelW
       ' every span is a row tall, so the height is set once
       if ch <> 1
         region.Offset(0, 0, 0, 1 - ch)
@@ -536,10 +590,37 @@ namespace BGE
                           sy = maxH - 1
                         end if
                         if sw >= 1
-                          region.Offset(sx - cx, sy - cy, sw - cw, 0)
-                          cx = sx
-                          cy = sy
-                          cw = sw
+                          level = 0
+                          if levels > 0
+                            ' rows of the bitmap the span's depth step covers
+                            rho = kDh * rowRate[r]
+                            if rho >= 1.5
+                              level = 1
+                              t = 3.0
+                              while level < levels and rho >= t
+                                level++
+                                t *= 2
+                              end while
+                              ' (a level built for a farther surface may not reach this row)
+                              while level > 0 and (sy >> level) >= levelRows[level]
+                                level--
+                              end while
+                            end if
+                          end if
+                          if level = 0
+                            spanRegion = region
+                            region.Offset(sx - cx, sy - cy, sw - cw, 0)
+                            cx = sx
+                            cy = sy
+                            cw = sw
+                          else
+                            spanRegion = levelRegions[level]
+                            ly = sy >> level
+                            spanRegion.Offset(sx - levelX[level], ly - levelY[level], sw - levelW[level], 0)
+                            levelX[level] = sx
+                            levelY[level] = ly
+                            levelW[level] = sw
+                          end if
                           xu = rowXu[r]
                           xa = hw + (rayX[a] + xu) * invZ
                           xb = hw + (rayX[b] + xu) * invZ
@@ -550,9 +631,10 @@ namespace BGE
                             color = BGE.RendererHelpers.applyAlphaFade(rgba, (farDepth - f) / fadeSpan)
                           end if
                           x = xa + (sx - pxa) * scaleX
-                          draw2d.DrawScaledObject(x, r * rowStep, scaleX, rowStep, region, color)
+                          draw2d.DrawScaledObject(x, r * rowStep, scaleX, rowStep, spanRegion, color)
                           draws++
                           if recording
+                            m.recLevel.push(level)
                             m.recSx.push(sx)
                             m.recSy.push(sy)
                             m.recSw.push(sw)
@@ -640,15 +722,33 @@ namespace BGE
       recColor = m.recColor
       first = m.recFirst[call]
       finish = m.recEnd[call]
+      recLevel = m.recLevel
+      levelCount = tex.levelCount
+      levelRegions = tex.levelRegion
+      levelX = tex.levelX
+      levelY = tex.levelY
+      levelW = tex.levelW
       for j = first to finish - 1
         sx = recSx[j]
         sy = recSy[j]
         sw = recSw[j]
-        region.Offset(sx - cx, sy - cy, sw - cw, 0)
-        cx = sx
-        cy = sy
-        cw = sw
-        draw2d.DrawScaledObject(recX[j], recY[j], recScale[j], rowStep, region, recColor[j])
+        level = recLevel[j]
+        ' (a level since let go of reads the full bitmap)
+        if level = 0 or level > levelCount
+          region.Offset(sx - cx, sy - cy, sw - cw, 0)
+          cx = sx
+          cy = sy
+          cw = sw
+          draw2d.DrawScaledObject(recX[j], recY[j], recScale[j], rowStep, region, recColor[j])
+        else
+          spanRegion = levelRegions[level]
+          ly = sy >> level
+          spanRegion.Offset(sx - levelX[level], ly - levelY[level], sw - levelW[level], 0)
+          levelX[level] = sx
+          levelY[level] = ly
+          levelW[level] = sw
+          draw2d.DrawScaledObject(recX[j], recY[j], recScale[j], rowStep, spanRegion, recColor[j])
+        end if
       end for
       tex.regionX = cx
       tex.regionY = cy

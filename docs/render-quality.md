@@ -200,6 +200,9 @@ coarser (a fine stair-step along wall feet and tops).
 
 Override it like any other field, e.g. `{wallStripWidth: 6}` at Medium. Halving the strip
 width roughly doubles the walls' cost, which is why High sits at 6 between Medium's 8 and Ultra's 4.
+A room level's walls merge most strips into runs that draw their texels wherever they fall, so
+wider strips cost little sharpness there: firstPerson uses 16 at Low, 12 at Medium (walls 19 to
+15.5 ms a frame on a Roku Ultra) and 8 at High.
 
 A room level ([`DrawableRoomLevel`](/drawables-and-scene-objects)) draws its walls the same way,
 and its floors and ceilings as one textured span per run of rays every `roomSurfaceRowStep`
@@ -212,6 +215,24 @@ screen rows. Bigger steps are cheaper and blockier toward the horizon.
 | Medium | 4                    |
 | High   | 3                    |
 | Ultra  | 2                    |
+
+Far floor and ceiling spans read rows averaged down to their depth step, up to
+`roomSurfaceDepthMips` halvings (3 from Medium up; 0 reads every span from the full texture),
+so distant floors don't shimmer as the camera moves. About 0.6 ms a frame in firstPerson on a
+Roku Ultra, most of it on turning frames, which rebuild the averaged copies, and texture memory:
+about 11 MB in firstPerson on a Roku Express (HD, 64 MB), which is why Basic and Low go without.
+
+A wall strip that can't merge with its neighbours (a wall receding steeply) draws the texels
+it spans rather than one column stretched across it with `wallStripTexels`: sharper side walls
+in corridors, at wide strips especially, for about 2 ms a frame in firstPerson on a Roku Ultra.
+
+| Level  | `wallStripTexels` |
+| ------ | ----------------- |
+| Basic  | false             |
+| Low    | false             |
+| Medium | true              |
+| High   | true              |
+| Ultra  | true              |
 
 Fog silhouettes (`Camera3d.fog`, see [Drawables](/drawables-and-scene-objects)) are filled
 with rects stepping down each edge in stairs at most `fogSilhouetteBand` pixels tall and across

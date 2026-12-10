@@ -37,6 +37,27 @@ namespace BGE
     drawsLastBuild as integer = 0
     rebuilt as boolean = false
     builds as integer = 0
+    ' Depth mips (see updateLevels()): level L (1..levelCount) is the bitmap's far rows with
+    ' their height halved L times (width kept), so a span far enough away that it skips rows
+    ' reads their average instead of one that changes as the eye moves. levelRows[L] is how
+    ' many rows of level L were built (from the far edge), levelRegion[L] a one-row region moved
+    ' about it, levelX/Y/W where that region is now.
+    levelCount as integer = 0
+    levelRows = [0] as integer[]
+    levelRegion = [invalid] as dynamic[]
+    levelX = [0] as integer[]
+    levelY = [0] as integer[]
+    levelW = [1] as integer[]
+    ' smallest |surface height - eye height| drawn with it since the levels were last built,
+    ' and the one they were built for (1e30: none yet)
+    dhSeen as float = 1.0e30
+    ' whether to Finish() the levels as they're drawn (see build())
+    finishLevels as boolean = true
+    private levelDh as float = 1.0e30
+    private levelBmp = [invalid] as dynamic[]
+    private levelAllocated = [0] as integer[]
+    private levelsForBuild as integer = -1
+    private levelsAskedFor as integer = 0
 
     private sheetRegion as roRegion
     ' world units one sheet covers (a whole number of tiles)
@@ -145,6 +166,7 @@ namespace BGE
         return false
       end if
       m.bmp = bmp
+      m.clearLevels()
       m.maxW = width
       m.maxH = height
       m.region = CreateObject("roRegion", bmp, 0, 0, 1, 1)
@@ -280,6 +302,141 @@ namespace BGE
         bmp.Finish()
       end if
       m.drawsLastBuild = draws
+    end sub
+
+    ' Builds the depth mips for this frame's bitmap, if it hasn't: up to maxLevels levels, each
+    ' over the far rows where a span (rowStep screen rows, focal length focal) of a surface the
+    ' nearest drawn to eye height (dh about to be drawn, or dhSeen) skips 1.5 * 2^(L-1) rows or
+    ' more. Rebuilt after the bitmap is, or when a nearer surface needs more rows of them.
+    '
+    ' @param {integer} maxLevels
+    ' @param {float} focal
+    ' @param {integer} rowStep
+    ' @param {float} drawDh |height - eye height| of the surface about to be drawn
+    sub updateLevels(maxLevels as integer, focal as float, rowStep as integer, drawDh as float)
+      if m.levelsForBuild = m.builds and drawDh >= m.levelDh and maxLevels <= m.levelsAskedFor
+        return
+      end if
+      finish = m.finishLevels
+      ' (kept from the last build: a nearer surface widens the band, a farther one leaves it)
+      dh = drawDh
+      if m.dhSeen < dh
+        dh = m.dhSeen
+      end if
+      if m.levelDh < dh
+        dh = m.levelDh
+      end if
+      if dh > 1.0e29 or dh <= 0 or invalid = m.bmp
+        m.levelCount = 0
+        return
+      end if
+      k = m.pxPerUnit
+      ' base rows each level needs, from the far edge (a moving eye reads up to a margin nearer)
+      need = [] as integer[]
+      threshold = 1.5
+      reach = m.depth + 2 * m.margin
+      for level = 1 to maxLevels
+        f = Sqr(threshold * dh * focal / (k * rowStep))
+        rows = Int(k * (reach - f)) + 2
+        if rows > m.maxH
+          rows = m.maxH
+        end if
+        if rows < 2 << level
+          exit for
+        end if
+        need.push(rows)
+        threshold *= 2
+      end for
+      count = need.count()
+      m.levelsAskedFor = maxLevels
+      if m.levelsForBuild = m.builds and count <= m.levelCount
+        grew = false
+        for level = 1 to count
+          if (need[level - 1] >> level) > m.levelRows[level]
+            grew = true
+          end if
+        end for
+        if not grew
+          m.levelDh = dh
+          return
+        end if
+      end if
+      while m.levelBmp.count() <= count
+        m.levelBmp.push(invalid)
+        m.levelAllocated.push(0)
+        m.levelRows.push(0)
+        m.levelRegion.push(invalid)
+        m.levelX.push(0)
+        m.levelY.push(0)
+        m.levelW.push(1)
+      end while
+      src = m.bmp
+      built = 0
+      for level = 1 to count
+        h = -Int(-need[level - 1] / (1 << level))
+        ' the rows above, halved: from the level before (the bitmap for the first)
+        srcRows = h * 2
+        if level > 1
+          if srcRows > m.levelRows[level - 1]
+            srcRows = m.levelRows[level - 1]
+          end if
+        else if srcRows > m.maxH
+          srcRows = m.maxH
+        end if
+        h = srcRows \ 2
+        if h < 1
+          exit for
+        end if
+        if m.levelAllocated[level] < h
+          rowsWanted = h + (h \ 4) + 1
+          most = (m.maxH >> level) + 1
+          if rowsWanted > most
+            rowsWanted = most
+          end if
+          if rowsWanted < h
+            rowsWanted = h
+          end if
+          bmp = CreateObject("roBitmap", {width: m.maxW, height: rowsWanted, alphaEnable: false})
+          if invalid = bmp
+            exit for
+          end if
+          m.levelBmp[level] = bmp
+          m.levelAllocated[level] = rowsWanted
+          region = CreateObject("roRegion", bmp, 0, 0, 1, 1)
+          m.levelRegion[level] = region
+          m.levelX[level] = 0
+          m.levelY[level] = 0
+          m.levelW[level] = 1
+        end if
+        source = CreateObject("roRegion", src, 0, 0, m.maxW, srcRows)
+        ' bilinear at exactly half height averages each pair of rows
+        source.SetScaleMode(1)
+        dest = m.levelBmp[level]
+        dest.DrawScaledObject(0, 0, 1.0, 0.5, source)
+        if finish
+          dest.Finish()
+        end if
+        m.levelRows[level] = h
+        src = dest
+        built = level
+      end for
+      m.levelCount = built
+      m.levelDh = dh
+      m.dhSeen = 1.0e30
+      m.levelsForBuild = m.builds
+    end sub
+
+    ' Lets go of the depth mips (the bitmap changed size, or they're turned off).
+    sub clearLevels()
+      m.levelCount = 0
+      m.levelBmp = [invalid]
+      m.levelAllocated = [0]
+      m.levelRows = [0]
+      m.levelRegion = [invalid]
+      m.levelX = [0]
+      m.levelY = [0]
+      m.levelW = [1]
+      m.levelsForBuild = -1
     end sub
 
   end class
