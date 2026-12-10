@@ -12,8 +12,11 @@ namespace BGE
   ' cheapest of the ways tried in rendererTest's floors-benchmark (#474).
   class RoomSurfaces
 
-    ' Screen rows per span row (RenderQualitySettings.roomSurfaceRowStep)
+    ' Screen rows per span row near the horizon (RenderQualitySettings.roomSurfaceRowStep)
     rowStep as integer = 4
+    ' Farthest over nearest depth a span row grows to away from the horizon
+    ' (RenderQualitySettings.roomSurfaceBandRatio; 1: every row rowStep tall)
+    bandRatio as float = 1.0
     ' Most depth mip levels a top-down texture builds (RenderQualitySettings.roomSurfaceDepthMips,
     ' see RoomSurfaceTexture.updateLevels()): far spans read rows averaged down to about their
     ' own depth step, so the floor doesn't shimmer as the eye moves. 0 reads every span from the
@@ -46,20 +49,35 @@ namespace BGE
     private lfz as float = -1
     private farDepth as float = 1000
     private halfWidth as float = 1000
-    ' per span row: the slope at its centre, focal / view depth there, and up's share of view x
+    ' per span row: its top canvas row and height, the slope at its centre, focal / view depth
+    ' there, and up's share of view x
     private rowCount as integer = 0
+    private rowY = [] as integer[]
+    private rowH = [] as integer[]
     private rowE = [] as float[]
     private rowInvZ = [] as float[]
     private rowXu = [] as float[]
     ' per span row: how far its depth changes across it, over the height difference
     ' (|de| / e^2, times |dh| is world units)
     private rowRate = [] as float[]
+    ' per span row: 1 / the slope at its top and bottom edges (0 at the horizon)
+    private rowInvETop = [] as float[]
+    private rowInvEBottom = [] as float[]
+    ' per canvas row (0 to the frame height, plus one): the span row holding it, and the first
+    ' span row starting at or below it
+    private rowAt = [] as integer[]
+    private rowFrom = [] as integer[]
     ' per ray edge: its tangent, and the tangent's share of view x
     private rayT = [] as float[]
     private rayX = [] as float[]
     ' what the row and ray tables were last worked out for (rowsFor -1: never)
     private rowsFor as integer = -1
     private rowStepFor as integer = 0
+    private bandRatioFor as float = 0
+    private frameHFor as float = 0
+    ' the farthest forward depth this frame's walk saw (where a ray's window closed), at most
+    ' the draw distance: top-down textures are drawn that far
+    private surfaceDepth as float = 1000
     private hhFor as float = 0
     private focalFor as float = 0
     private fyFor as float = 0
@@ -83,6 +101,11 @@ namespace BGE
     ' records each drawRuns() call's draws, and later frames of it draw them again without
     ' working them out. lastStamp is the last frame's walk, recordStamp the recorded one's.
     private lastStamp as integer = -1
+    ' frames begun, and how many a texture may go unprepared before its bitmap is freed
+    frame as integer = 0
+    idleFramesBeforeRelease as integer = 90
+    ' the pixel budget textures were last prepared with
+    private maxPixelsFor as float = -1
     private recordStamp as integer = -1
     private recording as boolean = false
     private replaying as boolean = false
@@ -111,6 +134,8 @@ namespace BGE
     private recX = [] as float[]
     private recY = [] as float[]
     private recScale = [] as float[]
+    private recScaleY = [] as float[]
+    private recSh = [] as integer[]
     private recColor = [] as integer[]
     private recLevel = [] as integer[]
 
@@ -138,6 +163,22 @@ namespace BGE
       return tex
     end function
 
+    ' Frees the bitmap of every texture last prepared before frame `before`; returns how many.
+    '
+    ' @param {integer} before
+    ' @return {integer}
+    function releaseIdleTextures(before as integer) as integer
+      released = 0
+      for each key in m.textures
+        tex = m.textures[key]
+        if tex.lastUsedFrame < before and tex.holdsBitmaps()
+          tex.release()
+          released++
+        end if
+      end for
+      return released
+    end function
+
     ' Drops every top-down texture (after the textures change).
     sub clearTextures()
       m.textures = {}
@@ -148,12 +189,22 @@ namespace BGE
     '
     ' @param {BGE.WallsView} view walked this frame
     ' @param {BGE.Camera3d} camera
-    ' @param {integer} rowStep
-    sub beginFrame(view as BGE.WallsView, camera as BGE.Camera3d, rowStep as integer)
+    ' @param {integer} rowStep span rows' height near the horizon
+    ' @param {float} [bandRatio=1] farthest over nearest depth a span row grows to away from it
+    sub beginFrame(view as BGE.WallsView, camera as BGE.Camera3d, rowStep as integer, bandRatio = 1.0 as float)
       if rowStep < 1
         rowStep = 1
       end if
+      if bandRatio < 1
+        bandRatio = 1.0
+      end if
       m.rowStep = rowStep
+      m.bandRatio = bandRatio
+      m.frame++
+      ' a texture out of sight a while gives its bitmap back (2 MB or so on an HD device)
+      if m.frame mod 30 = 0
+        m.releaseIdleTextures(m.frame - m.idleFramesBeforeRelease)
+      end if
       m.spanDraws = 0
       m.textureDraws = 0
       m.textureBuilds = 0
@@ -176,22 +227,38 @@ namespace BGE
       m.lfx = lf.x
       m.lfz = lf.z
       m.farDepth = camera.getCurrentDrawDistance()
+      ' floors and ceilings end at walls: the farthest piece, unless one reached the draw distance
+      reach = m.farDepth
+      if view.farSurfacesStamp <> view.walkStamp and view.pieceCount > 0
+        reach = 0.0
+        depths = view.pieceDepth
+        for i = 0 to view.pieceCount - 1
+          d = depths[i]
+          if d > reach
+            reach = d
+          end if
+        end for
+      end if
+      if reach <= 0 or reach > m.farDepth
+        reach = m.farDepth
+      end if
+      m.surfaceDepth = reach
       ' wide enough for the fan at any pitch
       lastTan = view.firstTan + view.rayCount * view.tanStep
       halfWidth = m.farDepth * BGE.Math.Max(Abs(view.firstTan), Abs(lastTan))
       m.halfWidth = Int(halfWidth / 64 + 1) * 64
 
-      rows = Int(camera.frameSize.y / rowStep) + 2
-      m.rowCount = rows
+      frameH = camera.frameSize.y
       ' the row and ray tables depend only on the projection and pitch, not where the eye is or
       ' which way it turns: a level camera keeps them frame to frame. Turning moves the camera
       ' terms and the fan's first tangent by float error (up to ~2e-5), so they're compared
       ' within a tolerance, else every turn worked the tables out again.
       tablesKept = true
       tol = 0.00003
-      if rows <> m.rowsFor or rowStep <> m.rowStepFor or m.hh <> m.hhFor or m.focal <> m.focalFor or Abs(m.pFy - m.fyFor) > tol or Abs(m.pFz - m.fzFor) > tol or Abs(m.pUy - m.uyFor) > tol or Abs(m.pUz - m.uzFor) > tol or Abs(m.pXu - m.xuFor) > tol
-        m.rowsFor = rows
+      if frameH <> m.frameHFor or rowStep <> m.rowStepFor or bandRatio <> m.bandRatioFor or m.hh <> m.hhFor or m.focal <> m.focalFor or Abs(m.pFy - m.fyFor) > tol or Abs(m.pFz - m.fzFor) > tol or Abs(m.pUy - m.uyFor) > tol or Abs(m.pUz - m.uzFor) > tol or Abs(m.pXu - m.xuFor) > tol
+        m.frameHFor = frameH
         m.rowStepFor = rowStep
+        m.bandRatioFor = bandRatio
         m.hhFor = m.hh
         m.focalFor = m.focal
         m.fyFor = m.pFy
@@ -199,7 +266,7 @@ namespace BGE
         m.uyFor = m.pUy
         m.uzFor = m.pUz
         m.xuFor = m.pXu
-        m.prepareRows(rows, rowStep)
+        m.prepareRows(frameH, rowStep, bandRatio)
         tablesKept = false
       end if
       if view.rayCount <> m.raysFor or Abs(view.firstTan - m.firstTanFor) > 0.000001 or Abs(view.tanStep - m.tanStepFor) > 0.00000001 or Abs(m.pXf - m.xfFor) > tol or Abs(m.pXt - m.xtFor) > tol
@@ -237,6 +304,8 @@ namespace BGE
         m.recX.Clear()
         m.recY.Clear()
         m.recScale.Clear()
+        m.recScaleY.Clear()
+        m.recSh.Clear()
         m.recColor.Clear()
         m.recLevel.Clear()
       else
@@ -245,8 +314,74 @@ namespace BGE
       m.lastStamp = stamp
     end sub
 
-    ' Each span row's slope at its centre, focal / view depth there, and up's share of view x.
-    private sub prepareRows(rows as integer, rowStep as integer)
+    ' Lays out the span rows: rowStep tall at the horizon, growing away from it until a row's
+    ' farthest depth is bandRatio times its nearest; then each one's slope at its centre and
+    ' edges, focal / view depth there, and up's share of view x.
+    private sub prepareRows(frameH as float, rowStep as integer, bandRatio as float)
+      hh = m.hh
+      focal = m.focal
+      fy = m.pFy
+      fz = m.pFz
+      uy = m.pUy
+      uz = m.pUz
+      xu = m.pXu
+      height = Int(frameH)
+      ' the canvas row a level surface meets the horizon on (its slope is 0 there)
+      horizon = hh
+      if fz < -0.000001 or fz > 0.000001
+        horizon = hh + focal * fy / fz
+      end if
+      grow = bandRatio - 1
+      ' row edges outward from the horizon each way, then the canvas's within them (every
+      ' rowStep from the top when they don't grow)
+      edges = [0] as integer[]
+      sides = [-1, 1]
+      if grow <= 0
+        sides = []
+        for y = rowStep to height - 1 step rowStep
+          edges.push(y)
+        end for
+      end if
+      for each side in sides
+        y = horizon
+        list = [] as integer[]
+        while (side < 0 and y > 0) or (side > 0 and y < height)
+          span = Abs(y - horizon) * grow
+          if span < rowStep
+            span = rowStep
+          end if
+          y += side * Int(span)
+          if y > 0 and y < height
+            list.push(Int(y))
+          end if
+        end while
+        if side < 0
+          for i = list.count() - 1 to 0 step -1
+            edges.push(list[i])
+          end for
+          if horizon > 0 and horizon < height
+            edges.push(Int(horizon))
+          end if
+        else
+          edges.append(list)
+        end if
+      end for
+      edges.push(height)
+      rowY = m.rowY
+      rowH = m.rowH
+      rowY.Clear()
+      rowH.Clear()
+      for i = 0 to edges.count() - 2
+        if edges[i + 1] > edges[i]
+          rowY.push(edges[i])
+          rowH.push(edges[i + 1] - edges[i])
+        end if
+      end for
+      ' a row past the canvas, so a slice reaching its bottom edge still has one to close
+      rowY.push(height)
+      rowH.push(rowStep)
+      rows = rowY.count()
+      m.rowCount = rows
       rowE = m.rowE
       rowInvZ = m.rowInvZ
       rowXu = m.rowXu
@@ -256,18 +391,28 @@ namespace BGE
         rowInvZ.push(0.0)
         rowXu.push(0.0)
         m.rowRate.push(0.0)
+        m.rowInvETop.push(0.0)
+        m.rowInvEBottom.push(0.0)
         starts.push(0)
       end while
-      hh = m.hh
-      focal = m.focal
-      fy = m.pFy
-      fz = m.pFz
-      uy = m.pUy
-      uz = m.pUz
-      xu = m.pXu
-      half = rowStep * 0.5
+      rowAt = m.rowAt
+      rowFrom = m.rowFrom
+      rowAt.Clear()
+      rowFrom.Clear()
+      r = 0
+      for y = 0 to height + 1
+        while r + 1 < rows and rowY[r + 1] <= y
+          r++
+        end while
+        rowAt.push(r)
+        if rowY[r] >= y
+          rowFrom.push(r)
+        else
+          rowFrom.push(r + 1)
+        end if
+      end for
       for r = 0 to rows - 1
-        a = hh - (r * rowStep + half)
+        a = hh - (rowY[r] + rowH[r] * 0.5)
         den = a * uz + focal * uy
         e = 0.0
         if den > 1.0e-9 or den < -1.0e-9
@@ -282,23 +427,31 @@ namespace BGE
         end if
         rowXu[r] = e * xu
         ' the slopes at the span row's top and bottom edges
+        eTop = 0.0
+        aTop = hh - rowY[r]
+        den = aTop * uz + focal * uy
+        if den > 1.0e-9 or den < -1.0e-9
+          eTop = (-aTop * fz - focal * fy) / den
+        end if
+        eBottom = 0.0
+        aBottom = aTop - rowH[r]
+        den = aBottom * uz + focal * uy
+        if den > 1.0e-9 or den < -1.0e-9
+          eBottom = (-aBottom * fz - focal * fy) / den
+        end if
         rate = 0.0
         if e > 1.0e-9 or e < -1.0e-9
-          eTop = 0.0
-          aTop = hh - r * rowStep
-          den = aTop * uz + focal * uy
-          if den > 1.0e-9 or den < -1.0e-9
-            eTop = (-aTop * fz - focal * fy) / den
-          end if
-          eBottom = 0.0
-          aBottom = aTop - rowStep
-          den = aBottom * uz + focal * uy
-          if den > 1.0e-9 or den < -1.0e-9
-            eBottom = (-aBottom * fz - focal * fy) / den
-          end if
           rate = Abs(eTop - eBottom) / (e * e)
         end if
         m.rowRate[r] = rate
+        m.rowInvETop[r] = 0.0
+        if eTop > 1.0e-9 or eTop < -1.0e-9
+          m.rowInvETop[r] = 1 / eTop
+        end if
+        m.rowInvEBottom[r] = 0.0
+        if eBottom > 1.0e-9 or eBottom < -1.0e-9
+          m.rowInvEBottom[r] = 1 / eBottom
+        end if
       end for
     end sub
 
@@ -326,10 +479,20 @@ namespace BGE
     ' @param {boolean} finish see RoomSurfaceTexture.build()
     ' @return {boolean}
     function prepareTexture(tex as BGE.RoomSurfaceTexture, maxPixels as float, finish as boolean) as boolean
-      if not tex.allocate(m.farDepth, m.halfWidth, maxPixels)
-        return false
+      ' a new budget (another quality level): every bitmap made again at it
+      if maxPixels <> m.maxPixelsFor
+        m.maxPixelsFor = maxPixels
+        m.releaseIdleTextures(m.frame + 1)
       end if
-      tex.build(m.ox, m.oz, m.lfx, m.lfz, m.farDepth, m.halfWidth, finish)
+      tex.lastUsedFrame = m.frame
+      if not tex.allocate(m.farDepth, m.halfWidth, maxPixels)
+        ' out of texture memory: free those not drawn this frame or last (their queued draws
+        ' have run), and try once more
+        if m.releaseIdleTextures(m.frame - 1) = 0 or not tex.allocate(m.farDepth, m.halfWidth, maxPixels)
+          return false
+        end if
+      end if
+      tex.build(m.ox, m.oz, m.lfx, m.lfz, m.surfaceDepth, m.halfWidth * m.surfaceDepth / m.farDepth, finish)
       tex.finishLevels = finish
       ' turned off (a lower quality level, say): their memory back
       if m.depthMipLevels <= 0 and tex.levelRegion.count() > 1
@@ -454,7 +617,13 @@ namespace BGE
       rowStep = m.rowStep
       starts = m.starts
       maxRow = m.rowCount - 1
-      invStep = 1.0 / rowStep
+      rowAt = m.rowAt
+      rowFrom = m.rowFrom
+      lastY = rowAt.count() - 1
+      rowY = m.rowY
+      rowH = m.rowH
+      rowInvETop = m.rowInvETop
+      rowInvEBottom = m.rowInvEBottom
       ' drawing, moving the region by hand
       dh = height - m.oy
       hw = m.hw
@@ -498,11 +667,8 @@ namespace BGE
       levelX = tex.levelX
       levelY = tex.levelY
       levelW = tex.levelW
-      ' every span is a row tall, so the height is set once
-      if ch <> 1
-        region.Offset(0, 0, 0, 1 - ch)
-        ch = 1
-      end if
+      ' spans read a texel row, but a tall one near the eye reads every row it covers, so the
+      ' height is tracked like the rest
       pt = 0
       pb = 0
       prevRay = -2
@@ -512,18 +678,42 @@ namespace BGE
         for j = runLastSlice[q] to jEnd step -1
           i = rays[j]
           if i > prevRay
-            ct = Int(tops[j] * invStep)
-            cb = -Int(-bottoms[j] * invStep)
+            y = Int(tops[j])
+            if y < 0
+              y = 0
+            else if y > lastY
+              y = lastY
+            end if
+            ct = rowAt[y]
+            y = -Int(-bottoms[j])
+            if y < 0
+              y = 0
+            else if y > lastY
+              y = lastY
+            end if
+            cb = rowFrom[y]
             if j = jEnd and q + 1 < runs
               ' the next run starting on this ray (two of the room's walls meeting): its rows
               ' open here too, before anything closes
               nj = runLastSlice[q + 1]
               if rays[nj] = i
-                nt = Int(tops[nj] * invStep)
+                y = Int(tops[nj])
+                if y < 0
+                  y = 0
+                else if y > lastY
+                  y = lastY
+                end if
+                nt = rowAt[y]
                 if nt < ct
                   ct = nt
                 end if
-                nb = -Int(-bottoms[nj] * invStep)
+                y = -Int(-bottoms[nj])
+                if y < 0
+                  y = 0
+                else if y > lastY
+                  y = lastY
+                end if
+                nb = rowFrom[y]
                 if nb > cb
                   cb = nb
                 end if
@@ -591,28 +781,58 @@ namespace BGE
                         end if
                         if sw >= 1
                           level = 0
-                          if levels > 0
-                            ' rows of the bitmap the span's depth step covers
-                            rho = kDh * rowRate[r]
-                            if rho >= 1.5
-                              level = 1
-                              t = 3.0
-                              while level < levels and rho >= t
-                                level++
-                                t *= 2
-                              end while
-                              ' (a level built for a farther surface may not reach this row)
-                              while level > 0 and (sy >> level) >= levelRows[level]
-                                level--
-                              end while
+                          sh = 1
+                          h = rowH[r]
+                          scaleY = h
+                          y = rowY[r]
+                          ' rows of the bitmap the span's depth step covers
+                          rho = kDh * rowRate[r]
+                          if rho >= 1.5 and rho <= h
+                            ' a tall row near the eye: all of them, magnified (far edge at the
+                            ' top on a floor, the bottom on a ceiling, flipped)
+                            syFar = y0 - k * dh * rowInvETop[r]
+                            syNear = y0 - k * dh * rowInvEBottom[r]
+                            yFarEdge = y
+                            if syFar > syNear
+                              tmp = syFar
+                              syFar = syNear
+                              syNear = tmp
+                              yFarEdge = y + h
+                              scaleY = -(h + 1) / (syNear - syFar)
+                            else
+                              scaleY = (h + 1) / (syNear - syFar)
                             end if
+                            sy = Int(syFar)
+                            if sy < 0
+                              sy = 0
+                            end if
+                            sh = -Int(-syNear) - sy
+                            if sy + sh > maxH
+                              sh = maxH - sy
+                            end if
+                            if sh < 1
+                              sh = 1
+                            end if
+                            y = yFarEdge + (sy - syFar) * scaleY
+                          else if levels > 0 and rho >= 1.5
+                            level = 1
+                            t = 3.0
+                            while level < levels and rho >= t
+                              level++
+                              t *= 2
+                            end while
+                            ' (a level built for a farther surface may not reach this row)
+                            while level > 0 and (sy >> level) >= levelRows[level]
+                              level--
+                            end while
                           end if
                           if level = 0
                             spanRegion = region
-                            region.Offset(sx - cx, sy - cy, sw - cw, 0)
+                            region.Offset(sx - cx, sy - cy, sw - cw, sh - ch)
                             cx = sx
                             cy = sy
                             cw = sw
+                            ch = sh
                           else
                             spanRegion = levelRegions[level]
                             ly = sy >> level
@@ -631,7 +851,7 @@ namespace BGE
                             color = BGE.RendererHelpers.applyAlphaFade(rgba, (farDepth - f) / fadeSpan)
                           end if
                           x = xa + (sx - pxa) * scaleX
-                          draw2d.DrawScaledObject(x, r * rowStep, scaleX, rowStep, spanRegion, color)
+                          draw2d.DrawScaledObject(x, y, scaleX, scaleY, spanRegion, color)
                           draws++
                           if recording
                             m.recLevel.push(level)
@@ -639,8 +859,10 @@ namespace BGE
                             m.recSy.push(sy)
                             m.recSw.push(sw)
                             m.recX.push(x)
-                            m.recY.push(r * rowStep)
+                            m.recY.push(y)
                             m.recScale.push(scaleX)
+                            m.recScaleY.push(scaleY)
+                            m.recSh.push(sh)
                             m.recColor.push(color)
                           end if
                         end if
@@ -671,8 +893,20 @@ namespace BGE
           else if i = prevRay
             ' another slice on the ray just done (each wall meeting there recorded one up to its
             ' own foot), not taken in above: its rows open here too
-            ct = Int(tops[j] * invStep)
-            cb = -Int(-bottoms[j] * invStep)
+            y = Int(tops[j])
+            if y < 0
+              y = 0
+            else if y > lastY
+              y = lastY
+            end if
+            ct = rowAt[y]
+            y = -Int(-bottoms[j])
+            if y < 0
+              y = 0
+            else if y > lastY
+              y = lastY
+            end if
+            cb = rowFrom[y]
             if cb > maxRow
               cb = maxRow
             end if
@@ -708,11 +942,9 @@ namespace BGE
       cx = tex.regionX
       cy = tex.regionY
       cw = tex.regionW
-      if tex.regionH <> 1
-        region.Offset(0, 0, 0, 1 - tex.regionH)
-        tex.regionH = 1
-      end if
-      rowStep = m.rowStep
+      ch = tex.regionH
+      recScaleY = m.recScaleY
+      recSh = m.recSh
       recSx = m.recSx
       recSy = m.recSy
       recSw = m.recSw
@@ -735,11 +967,13 @@ namespace BGE
         level = recLevel[j]
         ' (a level since let go of reads the full bitmap)
         if level = 0 or level > levelCount
-          region.Offset(sx - cx, sy - cy, sw - cw, 0)
+          sh = recSh[j]
+          region.Offset(sx - cx, sy - cy, sw - cw, sh - ch)
           cx = sx
           cy = sy
           cw = sw
-          draw2d.DrawScaledObject(recX[j], recY[j], recScale[j], rowStep, region, recColor[j])
+          ch = sh
+          draw2d.DrawScaledObject(recX[j], recY[j], recScale[j], recScaleY[j], region, recColor[j])
         else
           spanRegion = levelRegions[level]
           ly = sy >> level
@@ -747,12 +981,13 @@ namespace BGE
           levelX[level] = sx
           levelY[level] = ly
           levelW[level] = sw
-          draw2d.DrawScaledObject(recX[j], recY[j], recScale[j], rowStep, spanRegion, recColor[j])
+          draw2d.DrawScaledObject(recX[j], recY[j], recScale[j], recScaleY[j], spanRegion, recColor[j])
         end if
       end for
       tex.regionX = cx
       tex.regionY = cy
       tex.regionW = cw
+      tex.regionH = ch
       m.spanDraws += finish - first
       return finish - first
     end function

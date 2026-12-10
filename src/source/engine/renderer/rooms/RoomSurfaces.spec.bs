@@ -138,6 +138,89 @@ namespace tests
       m.assertTrue(checked > 8000, `only ${checked} spans`)
     end function
 
+    @it("draws the same spans as listing them first with rows growing away from the horizon")
+    function _()
+      level = m.hallLevel()
+      checked = 0
+      for each eye in [[200.0, 50.0, -200.0], [80.0, 60.0, -320.0], [-150.0, 40.0, -250.0]]
+        for each turn in [[0.0, 0.0], [3.1, -0.3], [0.8, -0.2], [5.5, -0.4]]
+          m.look(eye[0], eye[1], eye[2], turn[0], turn[1])
+          view = new BGE.RoomsView(level)
+          m.assertTrue(view.update(m.camera, 8))
+          surfaces = m.newSurfaces()
+          tex = surfaces.getTexture("tiles", m.tile, 50) as BGE.RoomSurfaceTexture
+          surfaces.beginFrame(view, m.camera, 4, 1.06)
+          m.assertTrue(surfaces.prepareTexture(tex, 2000000, true))
+          m.drawSurfaces(surfaces, view, level, tex, true)
+          expected = m.takeDraws()
+          m.drawSurfaces(surfaces, view, level, tex, false)
+          actual = m.takeDraws()
+          m.assertEqual(expected, actual, `eye ${FormatJson(eye)} turn ${FormatJson(turn)}`)
+          checked += surfaces.spanDraws
+        end for
+      end for
+      m.assertTrue(checked > 500, `only ${checked} spans`)
+    end function
+
+    @it("grows rows away from the horizon to the band ratio, never under the row step, covering the canvas")
+    function _()
+      m.look(200, 50, -200, 0, 0)
+      view = new BGE.RoomsView(m.hallLevel())
+      m.assertTrue(view.update(m.camera, 8))
+      surfaces = m.newSurfaces()
+      surfaces.beginFrame(view, m.camera, 4, 1.06)
+      s = surfaces as roAssociativeArray
+      rowY = s.rowY as integer[]
+      rowH = s.rowH as integer[]
+      count = s.rowCount as integer
+      tallest = 0
+      for r = 0 to count - 1
+        ' (the canvas's edges cut its first and last rows)
+        if r > 0 and r < count - 2
+          m.assertTrue(rowH[r] >= 4, `row ${r} is ${rowH[r]} tall`)
+        end if
+        if r > 0
+          m.assertEqual(rowY[r], rowY[r - 1] + rowH[r - 1], `row ${r} doesn't follow on`)
+        end if
+        if rowH[r] > tallest
+          tallest = rowH[r]
+        end if
+      end for
+      m.assertTrue(rowY[0] <= 0)
+      m.assertTrue(rowY[count - 1] + rowH[count - 1] >= m.camera.frameSize.y)
+      ' the bottom edge of a level camera's canvas is far below the horizon
+      m.assertTrue(tallest > 4, `tallest ${tallest}`)
+      ' uniform without growth
+      surfaces.beginFrame(view, m.camera, 4)
+      rowH = s.rowH as integer[]
+      for r = 0 to (s.rowCount as integer) - 3
+        m.assertEqual(rowH[r], 4)
+      end for
+    end function
+
+    @it("draws the top-down textures as deep as the farthest wall, or the draw distance once a ray reached it")
+    function _()
+      m.look(200, 50, -200, 0, 0)
+      view = new BGE.RoomsView(m.hallLevel())
+      m.assertTrue(view.update(m.camera, 8))
+      surfaces = m.newSurfaces()
+      s = surfaces as roAssociativeArray
+      surfaces.beginFrame(view, m.camera, 4)
+      deepest = 0.0
+      for i = 0 to view.pieceCount - 1
+        if view.pieceDepth[i] > deepest
+          deepest = view.pieceDepth[i]
+        end if
+      end for
+      far = m.camera.getCurrentDrawDistance()
+      m.assertTrue(deepest > 0 and deepest < far, `deepest ${deepest} far ${far}`)
+      m.assertEqual(s.surfaceDepth, deepest)
+      ' recordFarSurfaces() ran in this walk
+      view.farSurfacesStamp = view.walkStamp
+      surfaces.beginFrame(view, m.camera, 4)
+      m.assertEqual(s.surfaceDepth, far)
+    end function
+
     @it("keeps the view's surface arrays the same length when its slices fill them")
     function _()
       level = m.hallLevel()
@@ -230,6 +313,31 @@ namespace tests
       m.assertTrue(surfaces.prepareTexture(tex, 2000000, true))
       m.assertEqual(0, tex.levelCount)
       m.assertEqual(1, tex.levelRegion.count())
+    end function
+
+    @it("frees a texture's bitmap once it goes unprepared a while, and makes a new one when it's drawn again")
+    function _()
+      level = m.hallLevel()
+      m.look(200, 50, -200, 1.6, 0)
+      view = new BGE.RoomsView(level)
+      m.assertTrue(view.update(m.camera, 8))
+      surfaces = new BGE.RoomSurfaces()
+      surfaces.idleFramesBeforeRelease = 40
+      used = surfaces.getTexture("tiles", m.tile, 50) as BGE.RoomSurfaceTexture
+      idle = surfaces.getTexture("tiles", m.tile, 25) as BGE.RoomSurfaceTexture
+      surfaces.beginFrame(view, m.camera, 4)
+      m.assertTrue(surfaces.prepareTexture(used, 2000000, true))
+      m.assertTrue(surfaces.prepareTexture(idle, 2000000, true))
+      for i = 1 to 60
+        surfaces.beginFrame(view, m.camera, 4)
+        m.assertTrue(surfaces.prepareTexture(used, 2000000, true))
+      end for
+      m.assertInvalid(idle.bmp)
+      m.assertNotInvalid(used.bmp)
+      surfaces.beginFrame(view, m.camera, 4)
+      m.assertTrue(surfaces.prepareTexture(idle, 2000000, true))
+      m.assertNotInvalid(idle.bmp)
+      m.assertTrue(idle.rebuilt)
     end function
 
     @it("replays a still view's spans from its third frame, and works them out again for a new walk or tint")
@@ -375,7 +483,6 @@ namespace tests
 
     ' the spans: rows of slices rowStep pixels tall; runs of rays sharing a row open and
     ' close as the slices change (DOOM's R_MakeSpans)
-    rowStep = surf.rowStep
     starts = surf.starts
     maxRow = surf.rowCount - 1
     spanRow = [] as integer[]
@@ -384,7 +491,9 @@ namespace tests
     spanRow.Clear()
     spanA.Clear()
     spanB.Clear()
-    invStep = 1.0 / rowStep
+    rowAt = surf.rowAt
+    rowFrom = surf.rowFrom
+    lastY = rowAt.count() - 1
     pt = 0
     pb = 0
     prevRay = -2
@@ -395,8 +504,8 @@ namespace tests
     while true
       if s < sliceCount
         i = sliceRay[s]
-        ct = Int(sliceTop[s] * invStep)
-        cb = -Int(-sliceBottom[s] * invStep)
+        ct = rowAt[Int(BGE.Math.Clamp(Int(sliceTop[s]), 0, lastY))]
+        cb = rowFrom[Int(BGE.Math.Clamp(-Int(-sliceBottom[s]), 0, lastY))]
         if cb > maxRow
           cb = maxRow
         end if
@@ -408,8 +517,8 @@ namespace tests
             exit while
           end if
           i = sliceRay[s]
-          ct = Int(sliceTop[s] * invStep)
-          cb = -Int(-sliceBottom[s] * invStep)
+          ct = rowAt[Int(BGE.Math.Clamp(Int(sliceTop[s]), 0, lastY))]
+          cb = rowFrom[Int(BGE.Math.Clamp(-Int(-sliceBottom[s]), 0, lastY))]
           if cb > maxRow
             cb = maxRow
           end if
@@ -497,11 +606,7 @@ namespace tests
     maxW = tex.maxW
     maxH = tex.maxH
     draws = 0
-    ' every span is a row tall, so the height is set once
-    if ch <> 1
-      region.Offset(0, 0, 0, 1 - ch)
-      ch = 1
-    end if
+    kDh = k * Abs(dh)
     for j = 0 to spanRow.count() - 1
       r = spanRow[j]
       e = rowE[r]
@@ -531,10 +636,44 @@ namespace tests
               sy = maxH - 1
             end if
             if sw >= 1
-              region.Offset(sx - cx, sy - cy, sw - cw, 0)
+              ' a texel row scaled to the row's height, or near the eye every texel row the
+              ' row covers (flipped on a ceiling)
+              sh = 1
+              h = surf.rowH[r]
+              scaleY = h
+              y = surf.rowY[r]
+              rho = kDh * surf.rowRate[r]
+              if rho >= 1.5 and rho <= h
+                syFar = y0 - k * dh * surf.rowInvETop[r]
+                syNear = y0 - k * dh * surf.rowInvEBottom[r]
+                yFarEdge = y
+                if syFar > syNear
+                  tmp = syFar
+                  syFar = syNear
+                  syNear = tmp
+                  yFarEdge = y + h
+                  scaleY = -(h + 1) / (syNear - syFar)
+                else
+                  scaleY = (h + 1) / (syNear - syFar)
+                end if
+                sy = Int(syFar)
+                if sy < 0
+                  sy = 0
+                end if
+                sh = -Int(-syNear) - sy
+                if sy + sh > maxH
+                  sh = maxH - sy
+                end if
+                if sh < 1
+                  sh = 1
+                end if
+                y = yFarEdge + (sy - syFar) * scaleY
+              end if
+              region.Offset(sx - cx, sy - cy, sw - cw, sh - ch)
               cx = sx
               cy = sy
               cw = sw
+              ch = sh
               xu = rowXu[r]
               xa = hw + (rayX[a] + xu) * invZ
               xb = hw + (rayX[b] + xu) * invZ
@@ -544,7 +683,7 @@ namespace tests
               if fades and f > fadeStart
                 color = BGE.RendererHelpers.applyAlphaFade(rgba, (farDepth - f) / fadeSpan)
               end if
-              draw2d.DrawScaledObject(xa + (sx - pxa) * scaleX, r * rowStep, scaleX, rowStep, region, color)
+              draw2d.DrawScaledObject(xa + (sx - pxa) * scaleX, y, scaleX, scaleY, region, color)
               draws++
             end if
           end if
