@@ -1029,6 +1029,24 @@ With `useImpostor` (the default), the model reuses its last drawing, scaled and 
 while the camera moves, and while the model moves or turns as far as the render quality allows. It
 falls back to strips or a redraw when the fit leaves the render quality's limits. See
 [Model Impostors](/model-impostors) for how it works, its fields, and `applyImpostorOptions()`.
+
+Further off, a model can skip its mesh altogether. Give the `DrawableModel` baked views of itself
+(`BGE.ModelSprites`: the model drawn once from `yaws` directions round it at each of `elevations`,
+one `cell`-square bitmap per view) as its `sprites`, and while a view would be at most
+`RenderQualitySettings.modelSpriteMaxPixels` across on screen, it draws as one scaled blit of the
+view nearest the direction it's seen from: always up to Medium, small or far ones at High and
+Ultra. Projection takes only its centre, and while it stays a sprite a move or turn moves only its
+bounding box, not every vertex. It switches back at the full size and to a sprite 10% under it, so
+one at the limit doesn't flicker. Views are drawn unlit; a sprite takes the drawable's color,
+flash and distance fade, but not lighting. Bake once per model and share it (firstPerson's drones:
+48 views, ~1.8 MB at 96 px; ~0.2 ms each a frame on a Roku Ultra as sprites, against ~2-2.6 ms as
+models).
+
+```brighterscript
+sprites = new BGE.ModelSprites(game, droneModel, {cell: 96, elevations: [-40.0, -18.0, 6.0]})
+body = new BGE.DrawableModel(m, droneModel, {isShaded: false, sprites: sprites})
+```
+
 A `Camera2d` projects the strips orthographically (rendererTest's `camera2d-model` demo). A face
 that crosses the camera's near plane has its strips cut back to it. A face columns can't draw (the
 per-frame column budget is spent, or its UV triangle has no area) is filled with its shaded color

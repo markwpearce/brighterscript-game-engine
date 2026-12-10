@@ -1,0 +1,150 @@
+namespace tests
+
+  @suite("BGE.SceneObjectModel - sprite LOD")
+  class SceneObjectModelSpritesTests extends rooibos.BaseTestSuite
+
+    game as BGE.Game
+    camera as BGE.Camera3d
+    renderer as BGE.Renderer
+    drawable as BGE.DrawableModel
+    sceneObj as BGE.SceneObjectModel
+    sprites as BGE.ModelSprites
+
+    protected override function beforeEach()
+      m.game = new BGE.Game(320, 240)
+      m.camera = new BGE.Camera3d()
+      m.camera.drawDistanceFadeFraction = 0
+      m.camera.drawDistanceTransitionSeconds = 0
+      ' under the simulator tier's 900 cap
+      m.camera.maxDrawDistance = 900
+      m.placeCamera(-500)
+      model = m.cubeModel(100)
+      m.sprites = new BGE.ModelSprites(m.game, model, {cell: 16, yaws: 4, elevations: [-30.0, 0.0, 30.0]})
+      bitmap = CreateObject("roBitmap", {width: 320, height: 240, alphaEnable: true})
+      m.renderer = new BGE.Renderer(bitmap, m.game, m.camera)
+      m.renderer.fixedDrawDistance = true
+      ' ownerless, so nothing reports it moving
+      m.drawable = new BGE.DrawableModel(invalid, model, {useImpostor: false, isShaded: false, sprites: m.sprites})
+      m.sceneObj = m.drawable.addToRenderer(m.renderer) as BGE.SceneObjectModel
+    end function
+
+    ' The camera on the z axis at `z`, looking at the cube's centre
+    private sub placeCamera(z as float)
+      m.camera.position = BGE.Math.VectorOps.create(50, 50, z)
+      m.camera.setTarget(BGE.Math.VectorOps.create(50, 50, 50))
+    end sub
+
+    private sub setMaxPixels(pixels as float)
+      settings = BGE.getRenderQualityPreset(BGE.RenderQualityLevel.medium)
+      settings.modelSpriteMaxPixels = pixels
+      m.renderer.setQualitySettings(settings)
+    end sub
+
+    private sub renderFrame()
+      m.renderer.resetDrawCallCounter()
+      m.renderer.setupCameraForFrame()
+      m.renderer.render()
+    end sub
+
+    ' A cube from 0 to `size` on each axis, its faces wound counter-clockwise from outside
+    private function cubeModel(size as float) as BGE.Model3d
+      faces = []
+      quads = [
+        [[0, 0, 0], [0, 1, 0], [1, 1, 0], [1, 0, 0]],
+        [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]],
+        [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]],
+        [[0, 1, 0], [0, 1, 1], [1, 1, 1], [1, 1, 0]],
+        [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]],
+        [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]]
+      ]
+      for each q in quads
+        corners = [] as BGE.Math.Vector[]
+        for each c in q
+          corners.push(BGE.Math.VectorOps.create(c[0] * size, c[1] * size, c[2] * size))
+        end for
+        faces.push(BGE.Model3dFaceOps.create([corners[0], corners[1], corners[2]]))
+        faces.push(BGE.Model3dFaceOps.create([corners[0], corners[2], corners[3]]))
+      end for
+      return new BGE.Model3d(faces)
+    end function
+
+    @describe("ModelSprites")
+
+    @it("bakes a view per yaw and elevation, centred on the model and wide enough for any side")
+    function _()
+      m.assertEqual(m.sprites.views.count(), 12)
+      m.assertEqual(m.sprites.views[0].GetWidth(), 16)
+      m.assertEqual(m.sprites.centreX, 50.0)
+      m.assertEqual(m.sprites.centreZ, 50.0)
+      ' the cube's diagonal, plus the margin
+      m.assertTrue(Abs(m.sprites.span - 2 * Sqr(3 * 50 * 50) * 1.04) < 0.01, `span ${m.sprites.span}`)
+    end function
+
+    @it("picks the view round the model, and the nearest elevation row")
+    function _()
+      m.assertEqual(m.sprites.viewIndex(0, 0, 1), 4)
+      m.assertEqual(m.sprites.viewIndex(1, 0, 0), 5)
+      m.assertEqual(m.sprites.viewIndex(0, 0, -1), 6)
+      m.assertEqual(m.sprites.viewIndex(-1, 0, 0), 7)
+      m.assertEqual(m.sprites.viewIndex(0, 1, 1), 8)
+      m.assertEqual(m.sprites.viewIndex(0, -1, 1), 0)
+    end function
+
+    @describe("drawing")
+
+    @it("draws as one blit while its sprite is within the quality level's size")
+    function _()
+      m.setMaxPixels(1000)
+      m.renderFrame()
+      m.assertEqual(m.renderer.getDrawCallsLastFrame(), 1)
+    end function
+
+    @it("draws its mesh with sprites off at the quality level")
+    function _()
+      m.setMaxPixels(0)
+      m.renderFrame()
+      m.assertTrue(m.renderer.getDrawCallsLastFrame() > 1, `draw calls ${m.renderer.getDrawCallsLastFrame()}`)
+    end function
+
+    @it("draws its mesh without sprites")
+    function _()
+      m.drawable.sprites = invalid
+      m.setMaxPixels(1000)
+      m.renderFrame()
+      m.assertTrue(m.renderer.getDrawCallsLastFrame() > 1, `draw calls ${m.renderer.getDrawCallsLastFrame()}`)
+    end function
+
+    @it("switches to its mesh as the camera comes near, and back as it leaves")
+    function _()
+      m.setMaxPixels(m.sprites.span * m.camera.getFocalLength() / 400)
+      m.placeCamera(-750)
+      m.renderFrame()
+      m.assertEqual(m.renderer.getDrawCallsLastFrame(), 1)
+      m.placeCamera(-150)
+      m.renderFrame()
+      m.assertTrue(m.renderer.getDrawCallsLastFrame() > 1, `near: draw calls ${m.renderer.getDrawCallsLastFrame()}`)
+      m.placeCamera(-750)
+      m.renderFrame()
+      m.assertEqual(m.renderer.getDrawCallsLastFrame(), 1)
+    end function
+
+    @it("moves its bounds while a sprite, and its mesh once it draws the mesh again")
+    function _()
+      m.setMaxPixels(m.sprites.span * m.camera.getFocalLength() / 400)
+      m.placeCamera(-750)
+      m.renderFrame()
+      m.drawable.offset = BGE.Math.VectorOps.create(30, 0, 0)
+      m.renderFrame()
+      m.renderFrame()
+      sphere = m.sceneObj.getBoundingSphere()
+      m.assertTrue(Abs(sphere.x - 80) < 0.01, `sprite: centre x ${sphere.x}`)
+      m.setMaxPixels(0)
+      m.renderFrame()
+      sphere = m.sceneObj.getBoundingSphere()
+      m.assertTrue(Abs(sphere.x - 80) < 0.01, `mesh: centre x ${sphere.x}`)
+      m.assertTrue(m.renderer.getDrawCallsLastFrame() > 1, `draw calls ${m.renderer.getDrawCallsLastFrame()}`)
+    end function
+
+  end class
+
+end namespace

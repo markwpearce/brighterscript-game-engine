@@ -7,6 +7,7 @@ import "../../drawables/Model3d.bs"
 import "../lighting/Lighting.bs"
 import "../occlusion/OccluderPanels.bs"
 import "../Renderer.bs"
+import "../cameras/Camera3d.bs"
 import "../FogSilhouettes.bs"
 import "../ImpostorFit.bs"
 import "../RendererHelpers.bs"
@@ -154,6 +155,20 @@ namespace BGE
     ' last backoff was
     private turnBackoff as integer = 0
     private turnBackoffLength as integer = 0
+
+    ' Sprite LOD (DrawableModel.sprites): whether this frame draws the baked view below
+    ' instead of the mesh, at spriteX, spriteY scaled by spriteScale
+    private spriteThisFrame as boolean = false
+    private spriteView as roBitmap = invalid
+    private spriteX as float = 0
+    private spriteY as float = 0
+    private spriteScale as float = 1
+    ' the last projection drew the sprite: the next move only moves the bounds (see
+    ' moveBoundsOnly()), leaving the mesh's world vertices stale until it's drawn again
+    private drewSprite as boolean = false
+    private meshWorldStale as boolean = false
+    ' the mesh's model-space bounds: lo x, y, z, hi x, y, z
+    private meshBounds = [] as float[]
 
     sub new(name as string, drawableObj as DrawableModel)
       super(name, drawableObj, SceneObjectType.Model)
@@ -1461,6 +1476,10 @@ namespace BGE
         return m.updateWorldFacesEach(faces)
       end if
 
+      if m.drewSprite and not m.isOccluder and m.moveBoundsOnly()
+        return true
+      end if
+      m.meshWorldStale = false
       if m.moveMeshWorld()
         return true
       end if
@@ -1709,7 +1728,150 @@ namespace BGE
         end for
         m.modelWorldFaces.push({vertices: corners, normal: {x: 0.0, y: 0.0, z: 0.0}, brightness: 1, priority: 1, color: face.color, Texture: face.Texture})
       end for
+      m.meshBounds = []
+      if m.meshX.count() > 0
+        b = [m.meshX[0], m.meshY[0], m.meshZ[0], m.meshX[0], m.meshY[0], m.meshZ[0]] as float[]
+        for u = 1 to m.meshX.count() - 1
+          b[0] = BGE.Math.Min(b[0], m.meshX[u])
+          b[1] = BGE.Math.Min(b[1], m.meshY[u])
+          b[2] = BGE.Math.Min(b[2], m.meshZ[u])
+          b[3] = BGE.Math.Max(b[3], m.meshX[u])
+          b[4] = BGE.Math.Max(b[4], m.meshY[u])
+          b[5] = BGE.Math.Max(b[5], m.meshZ[u])
+        end for
+        m.meshBounds = b
+      end if
     end sub
+
+    ' Drawn as a sprite last time: moves just the world bounds (the model-space box's 8
+    ' corners, transformed), not every vertex. The mesh catches up in ensureMeshWorld().
+    '
+    ' @return {boolean} false if the transform isn't affine
+    private function moveBoundsOnly() as boolean
+      b = m.meshBounds
+      mat = m.transformationMatrix
+      r0 = mat[0]
+      r1 = mat[1]
+      r2 = mat[2]
+      r3 = mat[3]
+      if b.count() <> 6 or r0[3] <> 0 or r1[3] <> 0 or r2[3] <> 0 or r3[3] <> 1
+        return false
+      end if
+      ' per axis, each row's term is smallest at one end of the box and largest at the other
+      lo = [r3[0], r3[1], r3[2]]
+      hi = [r3[0], r3[1], r3[2]]
+      rows = [r0, r1, r2]
+      for i = 0 to 2
+        row = rows[i]
+        for k = 0 to 2
+          p = b[i] * row[k]
+          q = b[i + 3] * row[k]
+          if p < q
+            lo[k] += p
+            hi[k] += q
+          else
+            lo[k] += q
+            hi[k] += p
+          end if
+        end for
+      end for
+      m.modelWorldBounds = [{x: lo[0], y: lo[1], z: lo[2]}, {x: hi[0], y: hi[1], z: hi[2]}]
+      m.boundsCubePoints = invalid
+      m.boundsSphere = invalid
+      ' a later move must transform every vertex (moveMeshWorld() would trust stale ones)
+      m.meshLinear = []
+      m.meshWorldStale = true
+      m.orientationVersion++
+      return true
+    end function
+
+    ' Brings the mesh's world vertices up to date after moves made as a sprite.
+    private sub ensureMeshWorld()
+      if m.meshWorldStale
+        m.drewSprite = false
+        m.updateWorldPosition(m.drawingMode as SceneObjectDrawMode)
+      end if
+    end sub
+
+    ' Whether this frame draws the model as its baked view (DrawableModel.sprites): it has
+    ' some, and the view would be at most RenderQualitySettings.modelSpriteMaxPixels across
+    ' (10% under it to switch from the mesh, so one hovering at the limit doesn't flicker).
+    ' Sets up the blit and the canvas bounds if so.
+    private function updateSpriteCanvasPosition(rendererObj as Renderer) as boolean
+      sprites = m.drawable.sprites
+      m.spriteThisFrame = false
+      if invalid = sprites or rendererObj.computeOverlapClusters or rendererObj.camera.name <> "Camera3d"
+        m.drewSprite = false
+        return false
+      end if
+      maxPixels = rendererObj.qualitySettings.modelSpriteMaxPixels
+      if not m.drewSprite
+        maxPixels *= 0.9
+      end if
+      camera = rendererObj.camera as Camera3d
+      mat = m.transformationMatrix
+      r0 = mat[0]
+      r1 = mat[1]
+      r2 = mat[2]
+      r3 = mat[3]
+      cx = sprites.centreX
+      cy = sprites.centreY
+      cz = sprites.centreZ
+      wx = cx * r0[0] + cy * r1[0] + cz * r2[0] + r3[0]
+      wy = cx * r0[1] + cy * r1[1] + cz * r2[1] + r3[1]
+      wz = cx * r0[2] + cy * r1[2] + cz * r2[2] + r3[2]
+      centre = {x: wx, y: wy, z: wz}
+      depth = camera.viewDepth(centre)
+      s0 = r0[0] * r0[0] + r0[1] * r0[1] + r0[2] * r0[2]
+      s1 = r1[0] * r1[0] + r1[1] * r1[1] + r1[2] * r1[2]
+      s2 = r2[0] * r2[0] + r2[1] * r2[1] + r2[2] * r2[2]
+      if maxPixels <= 0 or depth <= camera.getNearDepth() or s0 <= 0 or s1 <= 0 or s2 <= 0
+        m.drewSprite = false
+        return false
+      end if
+      scale = Sqr(BGE.Math.Max(s0, BGE.Math.Max(s1, s2)))
+      pixels = sprites.span * scale * camera.getFocalLength() / depth
+      canvas = invalid
+      if pixels <= maxPixels
+        canvas = camera.worldPointToCanvasPoint(centre)
+      end if
+      if invalid = canvas
+        m.drewSprite = false
+        return false
+      end if
+      ' the eye in the model's own axes (each row is an axis, times its scale)
+      eye = camera.position
+      dx = eye.x - wx
+      dy = eye.y - wy
+      dz = eye.z - wz
+      lx = (dx * r0[0] + dy * r0[1] + dz * r0[2]) / s0
+      ly = (dx * r1[0] + dy * r1[1] + dz * r1[2]) / s1
+      lz = (dx * r2[0] + dy * r2[1] + dz * r2[2]) / s2
+      m.spriteView = sprites.views[sprites.viewIndex(lx, ly, lz)]
+      m.spriteScale = pixels / sprites.cell
+      x0 = canvas.x - pixels / 2
+      y0 = canvas.y - pixels / 2
+      x1 = x0 + pixels
+      y1 = y0 + pixels
+      m.spriteX = x0
+      m.spriteY = y0
+      m.canvasPosition = canvas
+      m.modelCanvasBounds = [{x: x0, y: y0, z: 0}, {x: x1, y: y1, z: 0}]
+      m.modelCanvasSamplePoints = [{x: x0, y: y0, z: 0}, {x: x1, y: y0, z: 0}, {x: x1, y: y1, z: 0}, {x: x0, y: y1, z: 0}]
+      m.modelCanvasFaces = []
+      ' faces must be projected again before the mesh draws (see relight())
+      m.canvasFacesStale = true
+      m.impostorCapture = invalid
+      m.spriteThisFrame = true
+      m.drewSprite = true
+      return true
+    end function
+
+    ' Blits this frame's baked view, tinted by the drawable's color and faded with distance.
+    private function drawSprite(rendererObj as BGE.Renderer) as boolean
+      rgba = BGE.RendererHelpers.applyAlphaFade(m.drawable.getFillColorRGBA(), m.distanceFadeAlpha)
+      return rendererObj.drawScaledObject(m.spriteX, m.spriteY, m.spriteScale, m.spriteScale, m.spriteView, rgba)
+    end function
 
     ' The general path, for a model with a face that isn't a triangle.
     private function updateWorldFacesEach(faces as BGE.Model3dFace[]) as boolean
@@ -1895,6 +2057,10 @@ namespace BGE
       m.impostorMissReason = ""
       m.impostorStripResidual = -1.0
       m.impostorStripAllowed = -1.0
+      if m.updateSpriteCanvasPosition(rendererObj)
+        return true
+      end if
+      m.ensureMeshWorld()
       m.keepImpostorThroughQualityDrop(rendererObj)
       keptThroughLightChange = m.keepImpostorThroughSmallLightChange(rendererObj)
       m.impostorTooNear = false
@@ -1980,6 +2146,21 @@ namespace BGE
     ' A step down in quality keeps the impostor's rendering, since it was drawn at least as
     ' well as the new level would draw it - only a step up redraws it.
     protected override function performDraw(rendererObj as BGE.Renderer, drawMode as SceneObjectDrawMode) as boolean
+      if m.spriteThisFrame and m.qualityChangedThisDraw
+        ' the sprite size limit may have changed, though nothing moved
+        m.hasValidCanvasPosition = m.findCanvasPosition(rendererObj, drawMode)
+        if not m.hasValidCanvasPosition
+          return false
+        end if
+      end if
+      if m.spriteThisFrame
+        drawn = false
+        if not m.isOffCanvasThisFrame()
+          drawn = m.drawSprite(rendererObj)
+        end if
+        m.markDrawn()
+        return drawn
+      end if
       if m.isOffCanvasThisFrame()
         ' skipped without dropping the cached temp bitmap
         m.markDrawn()
