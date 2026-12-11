@@ -231,7 +231,8 @@ feet:
 - it slides along walls and stays out of gaps narrower than itself;
 - it falls off bigger drops under `gravity`.
 
-A flyer is a sphere kept its radius clear of floors, ceilings (none in sky rooms) and walls.
+A flyer is a sphere kept its radius clear of floors, ceilings (none in sky rooms), rooms over
+a sky room (a bridge over a yard) and walls.
 Sizes are world units, so scale them by `level.unitsPerMetre`:
 
 ```brighterscript
@@ -250,9 +251,10 @@ m.position.z = result.z
 
 A walker's `y` is its feet, and it ignores `dy`. It tries the whole move, then x alone, then
 z alone. `result.blocked` is true when the whole move didn't fit. Steps up to `stepUp` are
-taken at once and reported in `result.stepHeight`, so a first-person camera can ease the eye
-after them (the body doesn't). `result.landed` is true on the move a fall ends. With
-`gravity` 0, every drop is a step.
+taken at once and reported in `result.stepHeight` (up is +, down is -), so a first-person
+camera can ease the eye after them (the body doesn't). `result.landed` is true on the move a fall ends. With
+`gravity` 0, every drop is a step. A walker won't go under a room over a sky room lower than
+its head (checked at its centre).
 
 A flyer (`flying: true`) moves by `dx`, `dy` and `dz`, in steps no longer than its radius so a
 fast move can't cross a wall. A step that doesn't fit is tried along each axis alone.
