@@ -1409,7 +1409,7 @@ and these methods after `moveAndSlide()`:
       return body.fitsIn(m, x, y, z)
     end function
 
-    ' Whether a walking body of `radius`, twice as tall as it is wide and with no step, fits with
+    ' Whether a walking body of `radius`, as tall as it is wide and with no step, fits with
     ' its feet at `position` (see `fits()`). `BGE.MovementWorld`'s.
     '
     ' @param {BGE.Math.Vector} position its feet
@@ -1906,8 +1906,8 @@ Each body reuses one result, so read it before the body moves again. Moving allo
 nothing.
 
 `level.fits(body, x, y, z)` gives the room a body would fit in there, or -1, without moving
-it. `level.isFree(position, radius)` asks the same for a walker of that radius twice as tall
-as it is wide. Use them for spawn checks and AI that looks before it moves.
+it. `level.isFree(position, radius)` asks the same for a walker of that radius as tall as it
+is wide. Use them for spawn checks and AI that looks before it moves.
 
 ### Tracking bodies
 
