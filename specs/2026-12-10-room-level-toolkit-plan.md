@@ -10,7 +10,7 @@ PR merges, and saved beside this file as `2026-12-10-room-level-toolkit-plan-<n>
 | 1 | Format and loader | #976 | written: `...-plan-1-loader.md` |
 | 2 | Queries and `RoomsCameraBoom` | #973 | written: `...-plan-2-queries.md` |
 | 3 | Movement and `MovementWorld` | #974 | written: `...-plan-3-movement.md` |
-| 4 | Build tool back end, JS helpers, packaging | #977 | outline below |
+| 4 | Build tool back end, JS helpers, packaging | #977 | written: `...-plan-4-build-tool.md` |
 | 5 | Tiled and Doom-format importers | #977 | outline below |
 | 6 | firstPerson moved over | #976, #973, #974, #977 | outline below |
 

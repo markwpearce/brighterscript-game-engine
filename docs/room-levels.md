@@ -72,6 +72,63 @@ four types; every other type is yours to read with `getObjects()`:
 | `ambient` | a `BGE.AmbientLight` in `getLights()` | `color`, `intensity` (default 0.25) |
 | `exit` | a `BGE.RoomsExitArea` for its `room`, or the room at its position, in `getExitAreas()` | yours, e.g. the scene to go to |
 
+## Building levels
+
+Write level files by hand, build them from a level script, or (later) import them from Tiled
+or a Doom-format map. The `bge-rooms` tool ships with the engine:
+
+```sh
+npx bge-rooms build levels/reactor.js -o src/levels/reactor.rooms.json
+npx bge-rooms check src/levels/reactor.rooms.json
+```
+
+`check` reports what the engine's loader would, with the same messages: run it in your build
+or CI so a broken level never reaches a Roku. `build` checks what it writes.
+
+### Level scripts
+
+A level script exports a function that gets the helpers and returns the level's textures and
+settings. Sizes are metres; rectangles are `[x0, z0, x1, z1]` in any corner order, x east and
+z south (heading 0 faces north, -z).
+
+```js
+module.exports = ({ room, area, stairs, poly, deco, sides, object, properties }) => {
+  room('corridor', [0, 0, 2, -8], {
+    floor: 0, ceiling: 3, wall: 'pipes', floorTex: 'plate',
+    deco: [deco('e', -6, -4, { tex: 'panel', h: 3 })],          // a stretch of wall
+    sides: sides({ w: { openingBottom: 1, openingTop: 2 } })    // a window along the west side
+  });
+  area('store', [2, -2, 6, -6], {
+    floor: 0, ceiling: 3, wall: 'pipes',
+    blocks: [{ name: 'crate', rect: [4, -5, 5, -6], top: 1, wall: 'panel' }]
+  });
+  stairs('steps', [0, -8, 2, -10], 'n', 0, 2, { rise: 0.25 });
+  poly('yard', [[6, 0], [12, 0], [12, -6], [9, -3], [6, -6]], { floor: 0, ceiling: 5, sky: true });
+  object('spawn', { name: 'start', x: 1, y: 0, z: -1, heading: 0 });
+  object('exit', { room: 'yard', properties: { scene: 'next' } });
+  properties({ title: 'Reactor' });
+  return {
+    unitsPerMetre: 32,
+    textures: { pipes: 'textures/pipes.png', plate: 'textures/plate.png', panel: 'textures/panel.png' },
+    defaults: { wallTileHeight: 2.5 }
+  };
+};
+```
+
+| Helper | Makes |
+| --- | --- |
+| `room(name, rect, opts)` | One rectangular room. `opts`: `floor`, `ceiling`, `wall`, `floorTex`, `ceilingTex`, `sky`, `tile` (`[w, h]`), `deco`, `sides`, `properties` |
+| `area(name, rect, opts)` | A room with blocks in it, cut into as few rectangles as the blocks allow. A block with `top` is a room of its own (a crate's top is its floor); without, it's solid (a pillar) |
+| `stairs(name, rect, dir, floor0, steps, opts)` | A flight of rooms rising `rise` (default 0.5) each towards `dir` (`'n'`, `'s'`, `'e'`, `'w'`) |
+| `poly(name, points, opts)` | A room from `[x, z]` points. A concave outline, or one with `opts.holes`, is split into convex rooms: `name`, `name 2`, ... |
+| `deco(side, from, to, opts)` | A stretch of a side with its own texture (`tex`, `w`, `h`) and edge options (`openingBottom`, `openingTop`, `solid`) |
+| `sides(map)` | Edge options for whole sides: `{n: {openingBottom, openingTop, solid}, ...}` |
+| `object(type, fields)` | A level object: `name`, `x`, `y`, `z`, `heading`, `room`, `properties` |
+| `properties(fields)` | The level's own data |
+
+Rooms get ids in the order they're made. `area`, `stairs` and split polygons record what they
+made in `editor.groups`, so an editor can treat them as one thing.
+
 ## Loading a level
 
 From a file in the channel, all at once:
