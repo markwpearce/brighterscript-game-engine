@@ -294,3 +294,24 @@ is undone. `getTrackedBody(entity)` gives the body, for its room and `lastResult
 after teleporting it, or the jump is replayed as a move. `untrack()`, `untrackAll()`,
 `isTracked()` and `getTrackedCount()` work as they do on `SolidWorld`, and invalidated entities
 are dropped on the next resolve.
+
+### MovementWorld
+
+`BGE.RoomLevel` and `BGE.SolidWorld` are both a `BGE.MovementWorld`. Each has:
+- `track()`, `untrack()`, `untrackAll()`, `isTracked()`, `getTrackedCount()`
+- `resolveTracked(dt)`
+- `isFree(position, radius)`
+- `hasLineOfSight(from, target)`
+
+Set a scene's `trackedWorld` to either one, and the game resolves its tracked bodies right
+after `onPostUpdate()`, with the frame's time:
+
+```brighterscript
+override sub onCreate(args as roAssociativeArray)
+  m.trackedWorld = m.level
+  m.level.track(m.player, 0.3 * u, {height: 1.8 * u, stepUp: 0.5 * u, gravity: 9.8 * u})
+end sub
+```
+
+Game code written against `BGE.MovementWorld` works with both. `trackedSolidWorld` still works
+but is replaced by `trackedWorld`.
