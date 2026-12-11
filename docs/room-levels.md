@@ -177,6 +177,13 @@ m.wakeRooms = level.findRoomsNear(m.room, 2, {blockedRooms: m.space})
 m.moveRooms = level.findRoomsNear(m.room, 1, {minOpening: 2 * m.radius, blockedRooms: m.space})
 ```
 
+### Light zones
+
+`BGE.roomLightZones(level, lights, height)` gives, per room, the point light strongest at the
+room's middle, `height` over its floor (an index into `lights`), or -1. Rooms sharing a light
+are lit alike, so a game can bake one shading per light and pick it by room, as firstPerson
+does for its gun. A light with range 0 never fades, so it counts at full strength in every room.
+
 ### Keeping a camera in the level
 
 `BGE.RoomsCameraBoom` keeps an orbit or chase camera from passing through the level's walls,
@@ -213,10 +220,3 @@ for each light in level.getLights()
   m.addLight(light)
 end for
 ```
-
-### Light zones
-
-`BGE.roomLightZones(level, lights, height)` gives, per room, the point light strongest at the
-room's middle, `height` over its floor (an index into `lights`), or -1. Rooms sharing a light
-are lit alike, so a game can bake one shading per light and pick it by room, as firstPerson
-does for its gun. A light with range 0 never fades, so it counts at full strength in every room.
