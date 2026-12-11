@@ -289,7 +289,8 @@ level.trackBody(drone, droneBody)          ' a body made already
 level.resolveTracked(dt)
 ```
 
-`getTrackedBody(entity)` gives the body, for its room and `lastResult`. Track an entity again
+A tracked walker's `y` is set to its feet on every resolve, so changing it yourself (to jump, say)
+is undone. `getTrackedBody(entity)` gives the body, for its room and `lastResult`. Track an entity again
 after teleporting it, or the jump is replayed as a move. `untrack()`, `untrackAll()`,
 `isTracked()` and `getTrackedCount()` work as they do on `SolidWorld`, and invalidated entities
 are dropped on the next resolve.
