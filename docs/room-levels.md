@@ -148,7 +148,7 @@ a ray going up out of a sky room passes through any room over it, so bridges are
 | Option | Meaning |
 | --- | --- |
 | `room` | the room the ray starts in, if you know it, saving a lookup (-1 or left out: looked up) |
-| `passRooms` | rooms the ray leaves the level through, with no hit (open space) |
+| `passRooms` | rooms the ray leaves the level through, with no hit (open space); a ray starting in one has no hit either |
 | `blockedRooms` | rooms never entered: their openings are walls |
 
 `passRooms` and `blockedRooms` hold one boolean per room, indexed by room. Build them once,
@@ -168,7 +168,8 @@ Queries made every frame should pass an options AA kept from frame to frame, and
 ### Sight and nearby rooms
 
 `hasLineOfSight()` is the same walk without building a hit, so it's cheap enough for every
-enemy, a few times a second. A target right against a wall still counts as seen.
+enemy, a few times a second (left out, the options default to a new AA per call: pass a
+reused one, as above, to allocate nothing). A target right against a wall still counts as seen.
 
 `findRoomsNear(room, hops, options)` gives a boolean per room: the room itself, and the rooms
 reached through at most `hops` openings. Set `minOpening` to skip openings too low to pass
