@@ -20,11 +20,12 @@ export const isObject = (v) => v !== null && typeof v === 'object' && !Array.isA
 // Field-name case follows how the engine reads each field of a ParseJson associative array
 // (measured on a device; brs-cli agrees): doesExist() and aa[name] match case exactly, so a
 // field only present under another case counts as absent there (hasExact, then o[name]); dot
-// access (aa.name) ignores case and gives the first matching key (get). Fit keys and values
+// access (aa.name) ignores case, and with keys differing only in case a device gives the last
+// one (brs-cli gives the first; the device wins) (get). Fit keys and values
 // are compared exactly, as the engine's readFit does.
 function keyOf(o, k) {
   const lower = k.toLowerCase();
-  return Object.keys(o).find((key) => key.toLowerCase() === lower);
+  return Object.keys(o).findLast((key) => key.toLowerCase() === lower);
 }
 const get = (o, k) => {
   const key = keyOf(o, k);

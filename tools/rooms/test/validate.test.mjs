@@ -81,7 +81,7 @@ test('fields the engine checks with doesExist() or aa[name] match case exactly',
   }
 });
 
-test('fields the engine reads with dot access ignore case, the first match winning', () => {
+test('fields the engine reads with dot access ignore case, the last match winning as on a device', () => {
   const room = { name: 'a', outline: [[0, 0], [4, 0], [4, -4], [0, -4]], floor: 0, ceiling: 3 };
   const cases = [
     [{ rooms: [room], Defaults: { wallTexture: 'b' }, textures: { a: 'a.png' } }, 'room "a": unknown wallTexture "b"'],
@@ -89,14 +89,14 @@ test('fields the engine reads with dot access ignore case, the first match winni
     [{ rooms: [{ ...room, Edges: [{ Index: 9 }] }] }, 'room "a": edge index 9 is outside the outline'],
     [{ rooms: [{ ...room, edges: [{ index: 0, WallTexture: 'b' }] }], textures: { a: 'a.png' } }, 'room "a" edge 0: unknown wallTexture "b"'],
     // the value is read by dot access once doesExist() finds the exact name
-    [{ rooms: [{ ...room, ID: 'x', id: 1 }] }, 'room "a": id must be a whole number, 0 or more'],
-    [{ rooms: [room], objects: [{ type: 't', Heading: 'x', heading: 1 }] }, 'object 0: heading must be a number'],
+    [{ rooms: [{ ...room, id: 1, ID: 'x' }] }, 'room "a": id must be a whole number, 0 or more'],
+    [{ rooms: [room], objects: [{ type: 't', heading: 1, Heading: 'x' }] }, 'object 0: heading must be a number'],
     [{ Rooms: [{ Name: 'a', Outline: [[0, 0], [4, 0], [4, -4], [0, -4]], Floor: 3, Ceiling: 1 }] }, 'room "a": ceiling must be above floor']
   ];
   for (const [data, error] of cases) {
     assert.deepEqual(validateLevel(data).errors, [error], JSON.stringify(data));
   }
-  assert.deepEqual(validateLevel({ rooms: [{ ...room, id: 1, ID: 'x' }] }).errors, []);
+  assert.deepEqual(validateLevel({ rooms: [{ ...room, ID: 'x', id: 1 }] }).errors, []);
   const upper = { Rooms: [{ Name: 'a', Outline: [{ X: 0, Z: 0 }, [4, 0], [4, -4]], Floor: 0, Ceiling: 3 }] };
   assert.deepEqual(validateLevel(upper).errors, []);
 });
