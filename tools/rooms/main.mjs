@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { buildFromScript } from './build.mjs';
 import { parseLevel, formatLevel } from './format.mjs';
-import { validateLevel } from './validate.mjs';
+import { validateLevel, isObject } from './validate.mjs';
 
 const USAGE = [
   'Usage:',
@@ -54,6 +54,22 @@ async function build(args, io) {
   }
 }
 
+// The parsed file, or the engine's BGE.RoomLevels.fromFile message for a file that isn't
+// there, is empty, or isn't a JSON object.
+function readLevelFile(file) {
+  const text = fs.statSync(file, { throwIfNoEntry: false })?.isFile() ? fs.readFileSync(file, 'utf8') : '';
+  if (text === '') {
+    return { problem: `${file}: is missing or empty` };
+  }
+  let data;
+  try {
+    data = parseLevel(text, file);
+  } catch (e) {
+    data = undefined;
+  }
+  return isObject(data) ? { data } : { problem: `${file}: isn't a JSON object` };
+}
+
 function check(files, io) {
   if (files.length === 0) {
     io.error(USAGE);
@@ -61,14 +77,8 @@ function check(files, io) {
   }
   let failed = 0;
   for (const file of files) {
-    let lines;
-    try {
-      const { errors } = validateLevel(parseLevel(fs.readFileSync(file, 'utf8'), file));
-      lines = errors.map((error) => `${file}: ${error}`);
-    } catch (e) {
-      // parseLevel's message already starts with the file name
-      lines = [e.message];
-    }
+    const { data, problem } = readLevelFile(file);
+    const lines = problem ? [problem] : validateLevel(data).errors.map((error) => `${file}: ${error}`);
     if (lines.length) {
       failed++;
       lines.forEach((line) => io.error(line));

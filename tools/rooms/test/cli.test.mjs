@@ -65,8 +65,19 @@ test('check reports unreadable JSON, naming the file once', async () => {
   fs.writeFileSync(file, '{');
   const { io, lines } = capture();
   assert.equal(await main(['check', file], io), 1);
-  assert.match(lines.error.join('\n'), /isn't valid JSON/);
+  assert.match(lines.error.join('\n'), /broken\.rooms\.json: isn't a JSON object/);
   assert.equal(lines.error.join('\n').split('broken.rooms.json').length, 2);
+});
+
+test('check gives the engine file loader\'s messages for an empty file and a non-object', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bge-rooms-'));
+  const empty = path.join(dir, 'empty.rooms.json');
+  const list = path.join(dir, 'list.rooms.json');
+  fs.writeFileSync(empty, '');
+  fs.writeFileSync(list, '[1, 2]');
+  const { io, lines } = capture();
+  assert.equal(await main(['check', empty, list, path.join(dir, 'gone.rooms.json')], io), 1);
+  assert.deepEqual(lines.error, [`${empty}: is missing or empty`, `${list}: isn't a JSON object`, `${path.join(dir, 'gone.rooms.json')}: is missing or empty`]);
 });
 
 test('no command prints usage', async () => {
