@@ -318,5 +318,10 @@ override sub onCreate(args as roAssociativeArray)
 end sub
 ```
 
-Game code written against `BGE.MovementWorld` works with both. `trackedSolidWorld` still works
-but is replaced by `trackedWorld`.
+Game code written against `BGE.MovementWorld` works with both, with two differences. Through
+the interface a `SolidWorld` reads the x, z ground, so a 2D (xy) world has to be asked
+directly, passing `BGE.SeparationPlane.xy`. And a `SolidWorld` ignores heights where a room
+level doesn't: pass `hasLineOfSight()` eye positions, not feet, or a step between two walkers
+blocks the view. `trackedSolidWorld` still works but is replaced by `trackedWorld`, which
+passes `resolveTracked()` the frame's time: an override of it in a `SolidWorld` subclass has
+to take `dt` too.
