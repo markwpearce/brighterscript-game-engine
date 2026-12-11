@@ -28,6 +28,11 @@
 // floor (default the level's wallTileHeight). On an area it's split over the rooms along that side.
 // sides: {n: {openingBottom, openingTop, solid}, ...}: edge options for every edge on that side
 // (absolute heights).
+//
+// A level's pickups: [{type, x, z, floor?, room?, color?}]: type 'health', 'ammo', 'key' (color
+// 'red', 'blue' or 'yellow') or 'regen' (a regen station: stand it against a wall). It sits on
+// the floor of the room holding (x, floor + 0.5, z) (floor default 0), or the named room's.
+// doors: [{room, key}]: door rooms that stay locked until the player has that keycard.
 'use strict';
 
 const fs = require('fs');
@@ -356,6 +361,22 @@ function buildLevel(id) {
     if (!r) throw new Error(`${id}: drone at ${d.x}, ${d.y}, ${d.z} is in no room`);
     return { ...d, room: r.name };
   });
+  const colors = ['red', 'blue', 'yellow'];
+  const pickups = (def.pickups || []).map((p, i) => {
+    if (!['health', 'ammo', 'key', 'regen'].includes(p.type)) throw new Error(`${id}: pickup ${i} has unknown type ${p.type}`);
+    if (p.type === 'key' && !colors.includes(p.color)) throw new Error(`${id}: key ${i} needs color red, blue or yellow`);
+    const r = p.room ? rooms.find((q) => q.name === p.room) : roomAt(p.x, (p.floor ?? 0) + 0.5, p.z);
+    if (!r) throw new Error(`${id}: pickup ${i} at ${p.x}, ${p.z} is in no room`);
+    const out = { type: p.type, x: p.x, y: r.floor, z: p.z, room: r.name };
+    if (p.color) out.color = p.color;
+    return out;
+  });
+  const doors = (def.doors || []).map((d) => {
+    if (!roomNames.has(d.room)) throw new Error(`${id}: door room ${d.room} doesn't exist`);
+    if (!colors.includes(d.key)) throw new Error(`${id}: door ${d.room} needs key red, blue or yellow`);
+    if (!pickups.some((p) => p.type === 'key' && p.color === d.key)) throw new Error(`${id}: no ${d.key} keycard for door ${d.room}`);
+    return { room: d.room, key: d.key };
+  });
   const start = roomAt(def.player.x, 1, def.player.z);
   if (!start) throw new Error(`${id}: the player starts in no room`);
   if (!roomNames.has(def.exit)) throw new Error(`${id}: exit room ${def.exit} doesn't exist`);
@@ -375,6 +396,8 @@ function buildLevel(id) {
     ambient: def.ambient,
     lights: def.lights,
     drones,
+    pickups: pickups.length ? pickups : undefined,
+    doors: doors.length ? doors : undefined,
     tour: def.tour,
     rooms
   };

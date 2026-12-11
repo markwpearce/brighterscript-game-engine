@@ -3,7 +3,8 @@
 A first-person spaceship shooter on BGE room levels (#477): a five-level campaign (#939) from
 your ship through a docking hangar, a reactor, a habitat and a command deck. Shoot every drone
 (three hits each) to open a level's exit, a lift or hatch, then walk into it for the next level,
-keeping your health and ammo; after the last the campaign is won. The design is in
+keeping your health and ammo; after the last the campaign is won. Health packs, ammo crates,
+regen stations and keycards lie about, and some doors need a keycard. The design is in
 `specs/2026-12-04-first-person-shooter-design.md`.
 
 ## Run it
@@ -40,9 +41,11 @@ title-safe area, and only exist while shown. It doesn't step while the pause men
 
 ## Launch params
 
-`level=<1-5>` starts at that level of the campaign (1 the ship); `health=<n>` and `ammo=<n>`
-start with that much (a death replays the level with what it started with);
-`at=<x>,<z>,<headingDeg>[,<floorY>[,<pitchDeg>]]` (metres) starts there; `tour=1` walks a loop
+`level=<1-5>` starts at that level of the campaign (1 the ship); `health=<n>`, `ammo=<n>` (in
+the magazine) and `reserve=<n>` (carried) start with that much (a death replays the level with
+what it started with); `keys=<colour>[:<colour>...]` starts holding those keycards;
+`at=<x>,<z>,<headingDeg>[,<floorY>[,<pitchDeg>]]` (metres; `:` works between them too, for
+brs-cli's `-k`, which splits on commas) starts there; `tour=1` walks a loop
 through every deck (no damage, ignores input); `spin=1` turns on the spot; `fly=1` swaps in a
 free camera with no collision (fast-forward/rewind or R1/L1 raise and lower it, replay or Y
 resets, and replay also reloads); `where=1` prints the room and position each second and starts the debug cycle at its last level;
@@ -62,8 +65,8 @@ holding the sound and muzzle packs, see the script).
 
 Each level is `src/levels/<id>.json` (metres, 32 world units each), in the order
 `src/source/Level/Campaign.bs` lists them: rooms for `BGE.roomsFromData()`, plus the game's own
-`player`, `drones`, `lights`, `ambient`, `exit` (the room that ends it), `title`, `objective` and
-`tour` keys (`src/source/Level/ShipLevel.bs`). Rooms marked `"space": true` are untextured sky
+`player`, `drones`, `pickups`, `doors`, `lights`, `ambient`, `exit` (the room that ends it),
+`title`, `objective` and `tour` keys (`src/source/Level/ShipLevel.bs`). Rooms marked `"space": true` are untextured sky
 rooms outside the hull, so the skybox shows past the launch pad's railing; `"sky": true` leaves
 a room's ceiling open (the hangar and the habitat's atrium).
 
@@ -131,6 +134,31 @@ A shot within a few degrees of a drone bends onto it. With the remote, which has
 down, the shot also picks the pitch that hits it (DOOM-style vertical auto-aim), so drones above
 or below the eye can be hit. Walls block it by the same `ShipLevel.traceShot()` the shots use,
 passed as its `lineOfSight` callback: the drones have no colliders for its raycast to find.
+
+## Pickups, regen stations and locked doors
+
+A level's `pickups` (in `tools/levels/<id>.js`: `{type, x, z, floor?}`) are health packs (+25
+health), ammo crates (+30 rounds to the reserve, which holds up to 150), keycards (red, blue or
+yellow) and regen stations. Walk over a pickup to take it, with a sound, a flash of its colour
+and a notice under the crosshair; a health pack or ammo crate stays put while you're full
+(`src/source/Entities/Pickup.bs`). Each is a still billboard drawn once at start
+(`PickupArt.bs`), so the renderer can leave it parked. A regen station
+(`RegenStation.bs`) is a column of green light against a wall that heals 15 a second while you
+stand in it, from 60 health of charge, dimming as it runs down; the HUD's health label reads
+REGEN while it heals.
+
+Reloading draws from the reserve: the HUD shows the magazine big and the reserve after it, red at
+0. Firing empty reloads if there's reserve, else only clicks.
+
+A level's `doors` (`{room, key}`) lock door rooms until you have that keycard: the room is
+`ShipLevel.locked`, so the player can't walk into it, shots and drones' sight stop at it, and
+drones don't fly through it (`roomsNear()`). `LockedDoor.bs` fills it with a grey slab banded in
+the key's colour; walking up with the keycard rolls it up into the lintel and unlocks the room,
+without it you hear a buzz and see which keycard it needs. The HUD shows the keycards you hold,
+top right. The hangar's gantry needs the red keycard (in the cargo store), the habitat's north
+door the blue (in the lab) and the command deck's bridge the yellow (in the armory).
+
+The pickup, regen and door sounds are synthesised by `node tools/make-pickup-sounds.js`.
 
 Drones (`src/source/Entities/Drone.bs`, one shared 14-triangle mesh from `DroneModel.bs`, unlit:
 lighting them cost more than it gave) hover at the spawns in each level's JSON. The mesh is

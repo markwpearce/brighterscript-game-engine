@@ -10,6 +10,9 @@ import "../Entities/Player.bs"
 import "../Entities/Drone.bs"
 import "../Entities/DroneModel.bs"
 import "../Entities/DroneShot.bs"
+import "../Entities/LockedDoor.bs"
+import "../Entities/Pickup.bs"
+import "../Entities/RegenStation.bs"
 import "../Hud.bs"
 import "../Level/Campaign.bs"
 import "../Level/ShipLevel.bs"
@@ -18,9 +21,9 @@ import "../ShipPauseMenu.bs"
 
 ' One level of the campaign (Campaign.bs), walked by the Player.
 '
-' Scene args (launch params): level=<n> plays level n (from 1; default 1), with health=<h> and
-' ammo=<rounds> carried over from the last (the scene passes them on to the next);
-' at=<x>,<z>,<headingDeg>[,<floorY>[,<pitchDeg>]] (metres) starts
+' Scene args (launch params): level=<n> plays level n (from 1; default 1), with health=<h>,
+' ammo=<rounds> and reserve=<rounds> carried over from the last (the scene passes them on);
+' at=<x>,<z>,<headingDeg>[,<floorY>[,<pitchDeg>]] (metres; or ":" between them) starts
 ' the player there, on the floor of the room at floorY (default the player start);
 ' fit=stretch stretches wall textures instead of tiling them true size; tour=1 walks a loop
 ' through the level (its "tour"; for measuring fps), spin=1 turns on the spot; fly=1 swaps the player for
@@ -32,6 +35,7 @@ import "../ShipPauseMenu.bs"
 ' hides the arms holding it, gunArms=<pose> picks their pose (images/arms.json, default rifle; not with gun=model);
 ' perf=1 prints each gun bake's ms; restart=<s> restarts the scene every s
 ' seconds (for checking a restart frees the last visit's bitmaps);
+' keys=<colour>[:<colour>...] starts holding those keycards (red, blue, yellow);
 ' drones=<n> places only the first n drone spawns (0: none; they need the player, so fly=1 has
 ' none either), drone=<i> only spawn i (from 0); assist=0 turns off aim assist.
 ' Look tuning, for trying values on a device: lookExp=, turn=, pitch=, dz=, outer=, edge=, mouse= set
@@ -39,7 +43,8 @@ import "../ShipPauseMenu.bs"
 ' edgeTurnSpeed and mouseSensitivity; friction=, magnetism= and pull= set the aim assist's. Its rings (aimDebug=1) are
 ' a level of the debug cycle (ShipDebug.bs), which this scene applies when it's created.
 '
-' Shoot every drone to open the level's exit, then walk into it for the next level; after the
+' Health packs, ammo crates, keycards and regen stations lie about (Pickup, RegenStation); a
+' keycard opens the LockedDoors of its colour. Shoot every drone to open the level's exit, then walk into it for the next level; after the
 ' last, the campaign is won. Health 0 is death: OK (fire) plays the level again, from how it
 ' started. On the win screen OK starts the campaign again.
 '
@@ -67,6 +72,7 @@ class MainScene extends BGE.GameScene
   private levelIndex = 0
   private startHealth = 100.0
   private startAmmo = -1
+  private startReserve = -1
   ' seconds into the level (its title shows for the first few), and the last notice and seconds
   ' since it showed
   private levelSeconds = 0.0
@@ -131,6 +137,7 @@ class MainScene extends BGE.GameScene
     m.levelIndex = params.getInt("level", 1, 1, levels.count()) - 1
     m.startHealth = params.getFloat("health", 100)
     m.startAmmo = params.getInt("ammo", -1)
+    m.startReserve = params.getInt("reserve", -1)
     skyBmp = m.game.getBitmap("sky")
     skyRegion = CreateObject("roRegion", skyBmp, 0, 0, skyBmp.GetWidth(), skyBmp.GetHeight())
     m.addDrawable("sky", new BGE.DrawableSkybox(m, skyRegion))
@@ -174,7 +181,8 @@ class MainScene extends BGE.GameScene
     m.floorY = 0
     at = params.getString("at")
     if at <> ""
-      parts = at.split(",")
+      ' ":" too, for deep links that split on commas (brs-cli's -k)
+      parts = at.replace(":", ",").split(",")
       if parts.count() >= 2
         x = val(parts[0]) * m.metre
         z = val(parts[1]) * m.metre
@@ -209,6 +217,12 @@ class MainScene extends BGE.GameScene
       if m.startHealth > 0 and m.startHealth < walker.maxHealth
         walker.health = m.startHealth
       end if
+      ' debug: start holding these keycards (keys=red or keys=red:blue)
+      for each color in params.getString("keys").replace(":", ",").split(",")
+        if color <> ""
+          walker.keys[color] = true
+        end if
+      end for
       m.player = walker
     end if
 
@@ -223,8 +237,12 @@ class MainScene extends BGE.GameScene
     if m.startAmmo >= 0 and m.startAmmo <= weapon.magazineSize
       weapon.ammo = m.startAmmo
     end if
+    if m.startReserve >= 0
+      weapon.reserve = BGE.Math.Min(m.startReserve, weapon.maxReserve)
+    end if
     m.gun = weapon
     if invalid <> m.player
+      m.addPickups(weapon)
       m.addDrones(weapon, params.getInt("drones", m.ship.droneSpawns.count(), 0), params.getInt("drone", -1))
     end if
     fonts = CreateObject("roFontRegistry")
@@ -232,7 +250,7 @@ class MainScene extends BGE.GameScene
     m.titleFont = fonts.GetDefaultFont(Int(56 * uiScale), true, false)
     m.messageFont = fonts.GetDefaultFont(Int(24 * uiScale), false, false)
     m.hud = new Hud(m.game)
-    m.hudState = {health: 100, maxHealth: 100, ammo: 0, magazineSize: 0, reloading: false, dronesLeft: 0, hitMarker: false, killMarker: false} as HudState
+    m.hudState = {health: 100, maxHealth: 100, ammo: 0, reserve: 0, magazineSize: 0, reloading: false, dronesLeft: 0, hitMarker: false, killMarker: false, regen: false, keys: []} as HudState
     m.hudState.health = m.currentHealth()
     m.hud.resetHealth(m.hudState.health, 100)
     ' the debug cycle's level (ShipDebug.bs) carries over a restart, and the first visit starts
@@ -350,6 +368,33 @@ class MainScene extends BGE.GameScene
     m.gun.room = m.roomHint
   end sub
 
+  ' Adds the level's pickups and regen stations (one icon per kind, shared) and its locked doors.
+  private sub addPickups(weapon as Gun)
+    icons = {}
+    for each spot in m.ship.pickups
+      key = spot.kind + spot.color
+      if not icons.doesExist(key)
+        if spot.kind = "regen"
+          icons[key] = makeRegenGlow()
+        else
+          icons[key] = makePickupIcon(spot.kind, spot.color)
+        end if
+      end if
+      args = {ship: m.ship, player: m.player, gun: weapon, spot: spot, icon: icons[key]} as PickupArgs
+      if spot.kind = "regen"
+        station = new RegenStation(m.game)
+        m.game.addEntity(station, args)
+      else
+        item = new Pickup(m.game)
+        m.game.addEntity(item, args)
+      end if
+    end for
+    for each door in m.ship.doors
+      slab = new LockedDoor(m.game)
+      m.game.addEntity(slab, {ship: m.ship, player: m.player, door: door} as LockedDoorArgs)
+    end for
+  end sub
+
   ' Puts a drone at each of the ship's first `count` spawns (or only spawn `only`, if 0 or more),
   ' with the shot pool and burst pool they share.
   private sub addDrones(weapon as Gun, count as integer, only as integer)
@@ -431,10 +476,13 @@ class MainScene extends BGE.GameScene
       if m.endSeconds > 2
         ' a reload under way (stopped with the gun) finishes on the way
         ammo = m.gun.ammo
+        reserve = m.gun.reserve
         if m.gun.isReloading()
-          ammo = -1
+          take = gunReloadTake(ammo, m.gun.magazineSize, reserve)
+          ammo += take
+          reserve -= take
         end if
-        m.goToLevel(m.levelIndex + 1, m.player.health, ammo)
+        m.goToLevel(m.levelIndex + 1, m.player.health, ammo, reserve)
       end if
       return
     end if
@@ -445,16 +493,16 @@ class MainScene extends BGE.GameScene
     end if
     if m.endSeconds > 1 and m.game.controls.isActionPressed("fire")
       if m.endState = "won"
-        m.goToLevel(0, 100, -1)
+        m.goToLevel(0, 100, -1, -1)
       else
-        m.goToLevel(m.levelIndex, m.startHealth, m.startAmmo)
+        m.goToLevel(m.levelIndex, m.startHealth, m.startAmmo, m.startReserve)
       end if
     end if
   end sub
 
-  ' Starts level `index` (from 0) with that health and ammo (-1: a full magazine), keeping the
-  ' other launch params.
-  private sub goToLevel(index as integer, health as float, ammo as integer)
+  ' Starts level `index` (from 0) with that health, ammo (-1: a full magazine) and reserve (-1:
+  ' the gun's starting reserve), keeping the other launch params.
+  private sub goToLevel(index as integer, health as float, ammo as integer, reserve as integer)
     args = {}
     args.append(m.sceneArgs)
     if index <> m.levelIndex
@@ -464,6 +512,7 @@ class MainScene extends BGE.GameScene
     args.level = index + 1
     args.health = health
     args.ammo = ammo
+    args.reserve = reserve
     m.game.changeScene(m.name, args)
   end sub
 
@@ -505,9 +554,22 @@ class MainScene extends BGE.GameScene
     if not m.flying
       state.health = m.player.health
       state.maxHealth = m.player.maxHealth
+      state.regen = m.player.sinceRegen < 0.2
+      keys = state.keys
+      keys.Clear()
+      for each color in ["red", "blue", "yellow"]
+        if m.player.hasKey(color)
+          keys.push(color)
+        end if
+      end for
+      notice = m.player.takeNotice()
+      if notice <> ""
+        m.showNotice(notice)
+      end if
     end if
     weapon = m.gun
     state.ammo = weapon.ammo
+    state.reserve = weapon.reserve
     state.magazineSize = weapon.magazineSize
     state.reloading = weapon.isReloading()
     state.dronesLeft = weapon.targetsLeft()
@@ -531,6 +593,10 @@ class MainScene extends BGE.GameScene
       if alpha > 0
         center = uiRenderObj.getCanvasCenter()
         uiRenderObj.drawRectangle(0, 0, center.x * 2, center.y * 2, &hFF200000 + alpha)
+      else if m.player.sincePickup < 0.25
+        ' a pickup: a softer flash in its colour
+        center = uiRenderObj.getCanvasCenter()
+        uiRenderObj.drawRectangle(0, 0, center.x * 2, center.y * 2, (m.player.pickupColor << 8) + Int(60 * (1 - m.player.sincePickup / 0.25)))
       end if
     end if
     m.hud.draw(uiRenderObj, m.hudState)
