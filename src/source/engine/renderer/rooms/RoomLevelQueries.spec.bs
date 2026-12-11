@@ -1,0 +1,345 @@
+import "RoomLevel.bs"
+import "RoomQueries.bs"
+import "../../../math/vector.bs"
+
+namespace tests
+
+  ' Rooms are 100 x 100 squares in plan, x to the right and -z forward. row() is A | B | C:
+  ' A (floor 0) opens to B (floor 20) above a 20-high step; B looks into C through a window
+  ' from 50 to 80.
+  @suite("BGE.RoomLevel queries")
+  class RoomLevelQueriesTests extends rooibos.BaseTestSuite
+
+    ' A square room from (x, z) to (x + size, z - size), clockwise.
+    private function square(x as float, z as float, size as float, floor as float, ceiling as float) as BGE.Room
+      return {
+        outline: [
+          BGE.Math.VectorOps.create(x, 0, z)
+          BGE.Math.VectorOps.create(x + size, 0, z)
+          BGE.Math.VectorOps.create(x + size, 0, z - size)
+          BGE.Math.VectorOps.create(x, 0, z - size)
+        ],
+        floor: floor,
+        ceiling: ceiling
+      }
+    end function
+
+    private function row() as BGE.RoomLevel
+      a = m.square(0, 0, 100, 0, 100)
+      b = m.square(100, 0, 100, 20, 120)
+      b.edges = [invalid, {openingBottom: 50, openingTop: 80}]
+      c = m.square(200, 0, 100, 0, 100)
+      return new BGE.RoomLevel([a, b, c])
+    end function
+
+    ' A big room A with a strip B along the top of its right side: their shared edge is
+    ' only x 100, z -10..0, so a ray through it near z 0 leaves B close to A's corner.
+    private function corner() as BGE.RoomLevel
+      a = m.square(0, 0, 100, 0, 100)
+      b = {
+        outline: [
+          BGE.Math.VectorOps.create(100, 0, 0)
+          BGE.Math.VectorOps.create(200, 0, 0)
+          BGE.Math.VectorOps.create(200, 0, -10)
+          BGE.Math.VectorOps.create(100, 0, -10)
+        ],
+        floor: 0,
+        ceiling: 100
+      } as BGE.Room
+      return new BGE.RoomLevel([a, b])
+    end function
+
+    private function v(x as float, y as float, z as float) as BGE.Math.Vector
+      return BGE.Math.VectorOps.create(x, y, z)
+    end function
+
+    private function assertNear(actual as float, expected as float, message = "" as string)
+      m.assertTrue(Abs(actual - expected) < 0.01, `${message} expected ${expected}, got ${actual}`)
+    end function
+
+    private function assertVector(actual as BGE.Math.Vector, x as float, y as float, z as float, message = "" as string)
+      m.assertNear(actual.x, x, message + " x")
+      m.assertNear(actual.y, y, message + " y")
+      m.assertNear(actual.z, z, message + " z")
+    end function
+
+    @describe("raycast walls")
+
+    @it("goes through an opening and a window to the far wall")
+    function _()
+      level = m.row()
+      hit = level.raycast(m.v(50, 60, -50), m.v(1, 0, 0), 1000)
+      m.assertNotInvalid(hit)
+      m.assertNear(hit.distance, 250)
+      m.assertVector(hit.point, 300, 60, -50, "point")
+      m.assertVector(hit.normal, -1, 0, 0, "normal")
+      m.assertEqual(hit.room, 2)
+      m.assertEqual(hit.surface, BGE.RoomSurfaceKind.wall)
+      m.assertEqual(level.segmentRoom[hit.segment], 2)
+      m.assertEqual(level.segmentPortal[hit.segment], -1)
+    end function
+
+    @it("starts in options.room and walks back the other way")
+    function _()
+      level = m.row()
+      hit = level.raycast(m.v(250, 60, -50), m.v(-1, 0, 0), 1000, {room: 2})
+      m.assertNear(hit.distance, 250)
+      m.assertVector(hit.normal, 1, 0, 0, "normal")
+      m.assertEqual(hit.room, 0)
+    end function
+
+    @it("hits the step below an opening")
+    function _()
+      level = m.row()
+      hit = level.raycast(m.v(50, 10, -50), m.v(1, 0, 0), 1000)
+      m.assertNear(hit.distance, 50)
+      m.assertEqual(hit.room, 0)
+      m.assertEqual(hit.surface, BGE.RoomSurfaceKind.wall)
+      m.assertEqual(level.segmentPortal[hit.segment], -1)
+      segment = level.segments[hit.segment]
+      m.assertTrue(segment.bottom <= 10 and segment.top >= 10, "the step segment")
+    end function
+
+    @it("hits the wall above a window")
+    function _()
+      level = m.row()
+      hit = level.raycast(m.v(150, 90, -50), m.v(1, 0, 0), 1000)
+      m.assertNear(hit.distance, 50)
+      m.assertEqual(hit.room, 1)
+      m.assertEqual(level.segmentPortal[hit.segment], -1)
+      segment = level.segments[hit.segment]
+      m.assertTrue(segment.bottom <= 90 and segment.top >= 90, "the wall over the window")
+    end function
+
+    @it("gives invalid when nothing is within maxDistance")
+    function _()
+      m.assertInvalid(m.row().raycast(m.v(50, 60, -50), m.v(1, 0, 0), 100))
+    end function
+
+    @it("gives invalid for a zero direction")
+    function _()
+      m.assertInvalid(m.row().raycast(m.v(50, 60, -50), m.v(0, 0, 0), 100))
+    end function
+
+    @it("hits at distance 0 when the origin is outside every room")
+    function _()
+      hit = m.row().raycast(m.v(500, 60, -50), m.v(2, 0, 0), 1000)
+      m.assertNotInvalid(hit)
+      m.assertNear(hit.distance, 0)
+      m.assertVector(hit.point, 500, 60, -50, "point")
+      m.assertVector(hit.normal, -1, 0, 0, "normal")
+      m.assertEqual(hit.room, -1)
+      m.assertEqual(hit.segment, -1)
+    end function
+
+    @describe("raycast corners")
+
+    @it("hits the wall just past an opening near a corner, not back through the opening")
+    function _()
+      ' crosses x 100 at z -0.1, into B, and meets B's z 0 wall at x 100.1
+      level = m.corner()
+      hit = level.raycast(m.v(50, 50, -50), m.v(50, 0, 49.9), 1000)
+      m.assertNotInvalid(hit)
+      m.assertNear(hit.distance, 70.7816)
+      m.assertEqual(hit.room, 1)
+      m.assertEqual(hit.surface, BGE.RoomSurfaceKind.wall)
+      m.assertVector(hit.normal, 0, 0, -1, "normal")
+    end function
+
+    @it("doesn't see past a corner")
+    function _()
+      m.assertFalse(m.corner().hasLineOfSight(m.v(50, 50, -50), m.v(150, 50, 50)))
+    end function
+
+    @it("never gives a negative distance from just below a floor or above a ceiling")
+    function _()
+      hit = m.row().raycast(m.v(50, -0.3, -50), m.v(0, -1, 0), 1000)
+      m.assertNotInvalid(hit)
+      m.assertNear(hit.distance, 0)
+      m.assertEqual(hit.surface, BGE.RoomSurfaceKind.floor)
+      level = new BGE.RoomLevel([m.square(0, 0, 100, 0, 100)])
+      hit = level.raycast(m.v(50, 150, -50), m.v(0, 1, 0), 1000, {room: 0})
+      m.assertNotInvalid(hit)
+      m.assertNear(hit.distance, 0)
+      m.assertEqual(hit.surface, BGE.RoomSurfaceKind.ceiling)
+    end function
+
+    @describe("raycast floors and ceilings")
+
+    @it("hits the floor, with a direction that isn't unit length")
+    function _()
+      hit = m.row().raycast(m.v(50, 60, -50), m.v(0, -5, 0), 1000)
+      m.assertNear(hit.distance, 60)
+      m.assertVector(hit.point, 50, 0, -50, "point")
+      m.assertVector(hit.normal, 0, 1, 0, "normal")
+      m.assertEqual(hit.surface, BGE.RoomSurfaceKind.floor)
+      m.assertEqual(hit.segment, -1)
+      m.assertEqual(hit.room, 0)
+    end function
+
+    @it("hits the ceiling")
+    function _()
+      hit = m.row().raycast(m.v(50, 60, -50), m.v(0, 1, 0), 1000)
+      m.assertNear(hit.distance, 40)
+      m.assertVector(hit.normal, 0, -1, 0, "normal")
+      m.assertEqual(hit.surface, BGE.RoomSurfaceKind.ceiling)
+    end function
+
+    @it("goes down through an opening to the next room's floor")
+    function _()
+      ' falls 1 for every 2 across: crosses x 100 at y 35, meets B's floor (20) at x 130
+      hit = m.row().raycast(m.v(50, 60, -50), m.v(2, -1, 0), 1000)
+      m.assertNear(hit.distance, Sqr(80 * 80 + 40 * 40))
+      m.assertVector(hit.point, 130, 20, -50, "point")
+      m.assertEqual(hit.room, 1)
+      m.assertEqual(hit.surface, BGE.RoomSurfaceKind.floor)
+    end function
+
+    @it("passes up out of a sky room, but hits its walls")
+    function _()
+      yard = m.square(0, 0, 100, 0, 100)
+      yard.sky = true
+      level = new BGE.RoomLevel([yard])
+      m.assertInvalid(level.raycast(m.v(50, 50, -50), m.v(0, 1, 0), 1000))
+      hit = level.raycast(m.v(50, 50, -50), m.v(1, 0, 0), 1000)
+      m.assertNear(hit.distance, 50)
+    end function
+
+    @it("climbs out of a sky room through an opening taller than its walls")
+    function _()
+      yard = m.square(0, 0, 100, 0, 100)
+      yard.sky = true
+      hall = m.square(100, 0, 100, 0, 200)
+      level = new BGE.RoomLevel([yard, hall])
+      ' crosses x 100 at y 150: over the yard's walls, but under the hall's ceiling
+      hit = level.raycast(m.v(50, 50, -50), m.v(1, 2, 0), 1000)
+      m.assertNotInvalid(hit)
+      m.assertEqual(hit.room, 1)
+      m.assertEqual(hit.surface, BGE.RoomSurfaceKind.ceiling)
+      m.assertVector(hit.point, 125, 200, -50, "point")
+      m.assertFalse(level.hasLineOfSight(m.v(50, 50, -50), m.v(150, 250, -50)))
+    end function
+
+    @it("stops at a sky room's edge above its walls, on no segment")
+    function _()
+      yard = m.square(0, 0, 100, 0, 100)
+      yard.sky = true
+      level = new BGE.RoomLevel([yard])
+      hit = level.raycast(m.v(50, 150, -50), m.v(1, 0, 0), 1000)
+      m.assertNotInvalid(hit)
+      m.assertNear(hit.distance, 50)
+      m.assertEqual(hit.room, 0)
+      m.assertEqual(hit.segment, -1)
+    end function
+
+    @it("starts in the room at the origin's height when rooms are over rooms")
+    function _()
+      lower = m.square(0, 0, 100, 0, 100)
+      upper = m.square(0, 0, 100, 200, 300)
+      level = new BGE.RoomLevel([lower, upper])
+      hit = level.raycast(m.v(50, 250, -50), m.v(0, -1, 0), 1000)
+      m.assertNear(hit.distance, 50)
+      m.assertEqual(hit.room, 1)
+      hit = level.raycast(m.v(50, 50, -50), m.v(0, -1, 0), 1000)
+      m.assertNear(hit.distance, 50)
+      m.assertEqual(hit.room, 0)
+    end function
+
+    @describe("raycast options")
+
+    @it("leaves the level through a pass room: no hit")
+    function _()
+      m.assertInvalid(m.row().raycast(m.v(50, 60, -50), m.v(1, 0, 0), 1000, {passRooms: [false, true, false]}))
+    end function
+
+    @it("treats the opening into a blocked room as wall")
+    function _()
+      level = m.row()
+      hit = level.raycast(m.v(50, 60, -50), m.v(1, 0, 0), 1000, {blockedRooms: [false, true, false]})
+      m.assertNear(hit.distance, 50)
+      m.assertEqual(hit.room, 0)
+      m.assertEqual(hit.surface, BGE.RoomSurfaceKind.wall)
+      m.assertVector(hit.normal, -1, 0, 0, "normal")
+      m.assertEqual(level.segmentPortal[hit.segment], 1)
+    end function
+
+    @it("looks the room up for options.room -1")
+    function _()
+      hit = m.row().raycast(m.v(50, 60, -50), m.v(1, 0, 0), 1000, {room: -1})
+      m.assertNotInvalid(hit)
+      m.assertNear(hit.distance, 250)
+      m.assertEqual(hit.room, 2)
+    end function
+
+    @describe("hasLineOfSight")
+
+    @it("sees through an opening and a window")
+    function _()
+      m.assertTrue(m.row().hasLineOfSight(m.v(50, 60, -50), m.v(250, 60, -50)))
+    end function
+
+    @it("doesn't see past the wall above a window")
+    function _()
+      m.assertFalse(m.row().hasLineOfSight(m.v(150, 90, -50), m.v(250, 90, -50)))
+    end function
+
+    @it("doesn't see through the step below an opening")
+    function _()
+      ' crosses x 100 at y 17.5, under the opening's bottom (20)
+      m.assertFalse(m.row().hasLineOfSight(m.v(50, 10, -50), m.v(150, 25, -50)))
+    end function
+
+    @it("sees across a pass room, but not into a blocked one")
+    function _()
+      level = m.row()
+      m.assertTrue(level.hasLineOfSight(m.v(50, 60, -50), m.v(250, 60, -50), {passRooms: [false, true, false]}))
+      m.assertFalse(level.hasLineOfSight(m.v(50, 60, -50), m.v(250, 60, -50), {blockedRooms: [false, true, false]}))
+    end function
+
+    @it("sees nothing from outside every room, but a point sees itself")
+    function _()
+      level = m.row()
+      m.assertFalse(level.hasLineOfSight(m.v(500, 60, -50), m.v(50, 60, -50)))
+      m.assertTrue(level.hasLineOfSight(m.v(50, 60, -50), m.v(50, 60, -50)))
+    end function
+
+    @it("sees a target just in front of a wall")
+    function _()
+      m.assertTrue(m.row().hasLineOfSight(m.v(50, 60, -50), m.v(99.8, 60, -50)))
+    end function
+
+    @it("looks the room up for options.room -1")
+    function _()
+      m.assertTrue(m.row().hasLineOfSight(m.v(50, 60, -50), m.v(250, 60, -50), {room: -1}))
+    end function
+
+    @describe("findRoomsNear")
+
+    @it("finds rooms within a number of openings")
+    function _()
+      level = m.row()
+      m.assertEqual(level.findRoomsNear(0, 0), [true, false, false])
+      m.assertEqual(level.findRoomsNear(0, 1), [true, true, false])
+      m.assertEqual(level.findRoomsNear(0, 2), [true, true, true])
+    end function
+
+    @it("skips openings lower than minOpening, and blocked rooms")
+    function _()
+      level = m.row()
+      ' the window is 30 high, the opening to B 80
+      m.assertEqual(level.findRoomsNear(0, 2, {minOpening: 40}), [true, true, false])
+      m.assertEqual(level.findRoomsNear(0, 2, {blockedRooms: [false, true, false]}), [true, false, false])
+    end function
+
+    @it("finds nothing from room -1")
+    function _()
+      m.assertEqual(m.row().findRoomsNear(-1, 2), [false, false, false])
+    end function
+
+    @it("finds nothing from a room past the last")
+    function _()
+      m.assertEqual(m.row().findRoomsNear(3, 2), [false, false, false])
+    end function
+  end class
+
+end namespace

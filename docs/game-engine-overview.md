@@ -511,8 +511,9 @@ example when a door opens.
 
 When knockback and `BGE.separateCircles()` also move a body, track it with
 `m.solidWorld.track(entity, radius)` and call `m.solidWorld.resolveTracked()` once everything has
-moved, e.g. in `onPostUpdate()`. Setting the scene's `trackedSolidWorld` makes the game do that for
-you after `onPostUpdate()`. See [Tile maps](/tile-maps#tracking-bodies).
+moved, e.g. in `onPostUpdate()`. Setting the scene's `trackedWorld` makes the game do that for
+you after `onPostUpdate()`; it also takes a room level (see
+[Room Levels](/room-levels#moving-through-the-level)). See [Tile maps](/tile-maps#tracking-bodies).
 
 ### Hit flash and knockback
 
