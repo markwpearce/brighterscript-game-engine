@@ -1709,6 +1709,7 @@ gun.offset = BGE.Math.VectorOps.create(20, -20, -80)
 gun.rotation = BGE.Math.VectorOps.create(0, BGE.Math.PI, 0)
 gun.isShaded = true ' lit bakes only
 m.baked = new BGE.BakedViewModel(m.game, gun, m.camera, {lit: true, tint: true})
+m.baked.lightZone = m.zoneAt(m.camera.position) ' before start(), or the first zone bakes again
 m.baked.start()
 
 ' each frame, in the entity's onUpdate()

@@ -84,6 +84,7 @@ namespace BGE
   ' gun.offset = BGE.Math.VectorOps.create(20, -20, -80)
   ' gun.isShaded = true
   ' m.baked = new BGE.BakedViewModel(game, gun, camera, {lit: true, tint: true})
+  ' m.baked.lightZone = myZoneAt(camera.position) ' before start(), or the first zone bakes again
   ' m.baked.start()
   ' ' each frame
   ' m.baked.lightZone = myZoneAt(camera.position)
@@ -243,6 +244,8 @@ namespace BGE
       end if
       m.image = m.bake()
       if invalid = m.image
+        ' a lit bake may have kept its canvas and renderer (the model held by it) before failing
+        m.destroy()
         return false
       end if
       m.layer.add(m.image)
@@ -258,6 +261,10 @@ namespace BGE
     ' @param {BGE.Light} light
     sub ignoreLight(light as BGE.Light)
       m.ignoredLights.push(light)
+      ' the tint reads the lights prepared at the last bake: a flat bake may never bake again
+      if m.lit and invalid <> m.image
+        m.tintLights = BGE.Lighting.prepareLights(m.sceneLights())
+      end if
     end sub
 
     ' Runs fades, bakes again when the light zone changes or (relight) the view has turned or
@@ -276,16 +283,21 @@ namespace BGE
         end for
       end if
       if invalid <> m.fading
-        m.fadeProgress += dt / BGE.BakedView.fadeSeconds(walkPace, m.fadeStillSeconds, m.fadeWalkingSeconds)
+        fadeSeconds = BGE.BakedView.fadeSeconds(walkPace, m.fadeStillSeconds, m.fadeWalkingSeconds)
+        if fadeSeconds > 0
+          m.fadeProgress += dt / fadeSeconds
+        else
+          m.fadeProgress = 1
+        end if
         if m.fadeProgress >= 1
           m.endFade()
         else
           m.image.alpha = 255 * m.fadeProgress
         end if
       end if
-      if m.lit and m.lightZone >= 0 and invalid <> m.image
+      if m.lit and invalid <> m.image
         m.sinceBake += dt
-        if m.lightZone <> m.bakedZone
+        if m.lightZone >= 0 and m.lightZone <> m.bakedZone
           ' a flat bake has no zone's light to change
           if m.sinceBake >= m.zoneSettleSeconds and not m.bakedFlat
             m.rebake()
@@ -348,6 +360,10 @@ namespace BGE
     '
     ' @return {boolean} false if out of texture memory, keeping the bake shown
     function rebake() as boolean
+      ' start() makes the first bake; none after destroy()
+      if invalid = m.image
+        return false
+      end if
       m.endFade()
       old = m.image
       oldR = m.tintBakedR
@@ -358,10 +374,6 @@ namespace BGE
         return false
       end if
       m.image = baked
-      if invalid = old
-        m.layer.add(m.image)
-        return true
-      end if
       ' shared, so moveFromRest() moves both; at one depth the layer draws the later-added on top
       m.image.offset = old.offset
       m.image.alpha = 0
@@ -620,8 +632,16 @@ namespace BGE
       top = BGE.Math.Max(0, Int(top) - 2)
       cropWidth = BGE.Math.Min(width, Int(right) + 3) - left
       cropHeight = BGE.Math.Min(height, Int(bottom) + 3) - top
+      ' at the model's depth: canvas pixels per world unit there (none unless it's ahead of the eye)
+      depth = m.model.offset.z
+      origin = camera.worldPointToCanvasPoint(BGE.Math.VectorOps.create(0, 0, depth))
+      across = camera.worldPointToCanvasPoint(BGE.Math.VectorOps.create(1, 0, depth))
+      perUnit = 0.0
+      if invalid <> origin and invalid <> across
+        perUnit = across.x - origin.x
+      end if
       picture = invalid
-      if cropWidth > 0 and cropHeight > 0
+      if cropWidth > 0 and cropHeight > 0 and perUnit > 0
         picture = CreateObject("roBitmap", {width: cropWidth, height: cropHeight, alphaEnable: true})
       end if
       if invalid = picture
@@ -639,17 +659,14 @@ namespace BGE
         m.holds.push({frames: 30, source: target, renderer: renderer, replaced: invalid} as BGE.BakedViewHold)
       end if
 
-      ' at the model's depth: canvas pixels per world unit there, then the crop's centre
-      depth = m.model.offset.z
-      origin = camera.worldPointToCanvasPoint(BGE.Math.VectorOps.create(0, 0, depth))
-      across = camera.worldPointToCanvasPoint(BGE.Math.VectorOps.create(1, 0, depth))
-      perUnit = across.x - origin.x
+      ' the crop's centre, at the model's depth
       m.restX = (left + cropWidth / 2 - origin.x) / perUnit
       m.restY = -(top + cropHeight / 2 - origin.y) / perUnit
       m.restZ = depth
-      ' each bake its own region id, so nothing cached from the last is reused
+      ' each bake its own region id, unique across instances (the view layer outlives scenes), so
+      ' nothing cached from another picture is reused
       m.bakeCount++
-      image = new BGE.Image(invalid, CreateObject("roRegion", picture, 0, 0, cropWidth, cropHeight), {regionId: m.name + m.bakeCount.toStr()})
+      image = new BGE.Image(invalid, CreateObject("roRegion", picture, 0, 0, cropWidth, cropHeight), {regionId: m.name + "_" + BGE.newSceneObjectId()})
       image.setAnchor(0.5, 0.5)
       image.scale = BGE.Math.createScaleVector(1 / perUnit)
       image.isShaded = false
