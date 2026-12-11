@@ -82,8 +82,9 @@ npx bge-rooms build levels/reactor.js -o src/levels/reactor.rooms.json
 npx bge-rooms check src/levels/reactor.rooms.json
 ```
 
-`check` reports what the engine's loader would, with the same messages: run it in your build
-or CI so a broken level never reaches a Roku. `build` checks what it writes.
+`check` reports what the engine's loader would about the file's structure and texture names,
+with the same messages: run it in your build or CI so a malformed level never reaches a Roku. It
+doesn't check that the texture image files exist. `build` checks what it writes.
 
 ### Level scripts
 
@@ -120,7 +121,7 @@ module.exports = ({ room, area, stairs, poly, deco, sides, object, properties })
 | `room(name, rect, opts)` | One rectangular room. `opts`: `floor`, `ceiling`, `wall`, `floorTex`, `ceilingTex`, `sky`, `tile` (`[w, h]`), `deco`, `sides`, `properties` |
 | `area(name, rect, opts)` | A room with blocks in it, cut into as few rectangles as the blocks allow. A block with `top` is a room of its own (a crate's top is its floor); without, it's solid (a pillar) |
 | `stairs(name, rect, dir, floor0, steps, opts)` | A flight of rooms rising `rise` (default 0.5) each towards `dir` (`'n'`, `'s'`, `'e'`, `'w'`) |
-| `poly(name, points, opts)` | A room from `[x, z]` points. A concave outline, or one with `opts.holes`, is split into convex rooms: `name`, `name 2`, ... |
+| `poly(name, points, opts)` | A room from `[x, z]` points (at least 3, enclosing some area). A concave outline, or one with `opts.holes`, is split into convex rooms: `name`, `name 2`, ... It takes no `deco` or `sides`: on a convex poly without holes, give `edges` (edge `index` i runs from point i to point i + 1, as written) |
 | `deco(side, from, to, opts)` | A stretch of a side with its own texture (`tex`, `w`, `h`) and edge options (`openingBottom`, `openingTop`, `solid`) |
 | `sides(map)` | Edge options for whole sides: `{n: {openingBottom, openingTop, solid}, ...}` |
 | `object(type, fields)` | A level object: `name`, `x`, `y`, `z`, `heading`, `room`, `properties` |

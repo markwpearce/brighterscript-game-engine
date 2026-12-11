@@ -5,8 +5,10 @@
 // (e.g. a texture named "12") keeps its data but not that key order.
 
 export function parseLevel(text, source = 'level') {
+  // a UTF-8 byte order mark (Windows Notepad writes one) isn't JSON
+  const body = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
   try {
-    return JSON.parse(text);
+    return JSON.parse(body);
   } catch (e) {
     throw new Error(`${source}: isn't valid JSON (${e.message})`);
   }

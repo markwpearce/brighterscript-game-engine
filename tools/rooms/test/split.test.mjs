@@ -87,3 +87,39 @@ test('greedyRectangles takes the biggest free rectangle first', () => {
   assert.deepEqual(rects[0], { x0: 0, z0: 0, x1: 3, z1: 1 });
   assert.equal(rects.length, 3);
 });
+
+test('a hole bridge never runs through another vertex', () => {
+  // the nearest cut, [1,0] to [-12,0], runs through the hole's [-5,0]
+  const outer = [[15, 0], [10, 10], [0, 15], [-9, 9], [-12, 0], [-11, -11], [0, -15], [10, -10]];
+  const hole = [[1, 0], [-2, 2], [-5, 0], [-2, -3]];
+  const pieces = splitOutline(outer, [hole]);
+  assertGoodSplit(pieces, Math.abs(signedArea(outer)) - Math.abs(signedArea(hole)));
+  for (const p of pieces) {
+    assert.ok(!inside(centroid(p), hole), 'a piece lies in the hole');
+  }
+});
+
+test('a hole that crosses itself is an error', () => {
+  const hexagon = [[2, 0], [6, 0], [8, 3], [6, 6], [2, 6], [0, 3]];
+  assert.throws(() => splitOutline(hexagon, [[[3, 2], [5, 4], [5, 2], [3, 4]]]), /could not be split/);
+});
+
+test('a hole that crosses the outline is an error off the grid, and clipped on it', () => {
+  const hexagon = [[2, 0], [6, 0], [8, 3], [6, 6], [2, 6], [0, 3]];
+  assert.throws(() => splitOutline(hexagon, [[[3, 2], [9, 2], [4, 4]]]), /could not be split/);
+  // axis-aligned: the outline minus the part of the hole inside it
+  assertGoodSplit(splitOutline([[0, 0], [6, 0], [6, -6], [0, -6]], [[[2, -2], [8, -2], [8, -4], [2, -4]]]), 28);
+});
+
+test('repeated and straight-on points are dropped', () => {
+  const L = [[0, 0], [2, 0], [4, 0], [4, 0], [4, -2], [2, -2], [2, -4], [0, -4], [0, -2], [0, 0]];
+  const rects = splitOutline(L);
+  assertGoodSplit(rects, 12);
+  assert.equal(rects.length, 2);
+  const chevron = [[0, 0], [3, 2], [3, 2], [6, 0], [6, 3], [4.5, 4], [3, 5], [0, 3], [0, 1.5]];
+  const pieces = splitOutline(chevron);
+  assertGoodSplit(pieces, 18);
+  for (const p of pieces) {
+    assert.ok(p.every((q, i) => q[0] !== p[(i + 1) % p.length][0] || q[1] !== p[(i + 1) % p.length][1]), 'a piece repeats a point');
+  }
+});

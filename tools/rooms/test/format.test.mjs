@@ -27,3 +27,7 @@ test('arrays hold one entry per line; empty arrays stay on one line', () => {
 test('bad JSON names the source', () => {
   assert.throws(() => parseLevel('{', 'deck.rooms.json'), /^Error: deck\.rooms\.json: isn't valid JSON/);
 });
+
+test('a leading UTF-8 byte order mark is skipped', () => {
+  assert.deepEqual(parseLevel('﻿{"rooms":[]}'), { rooms: [] });
+});

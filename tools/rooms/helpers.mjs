@@ -3,7 +3,7 @@
 // examples/firstPerson/tools/build-levels.js. All sizes are metres; rectangles are
 // [x0, z0, x1, z1] in any corner order, x east and z south. No Node APIs.
 
-import { splitOutline, greedyRectangles } from './split.mjs';
+import { splitOutline, greedyRectangles, signedArea } from './split.mjs';
 import { isConvex } from './validate.mjs';
 
 const EPS = 1e-6;
@@ -28,10 +28,12 @@ const normRect = ([a, b, c, d]) => [Math.min(a, c), Math.min(b, d), Math.max(a, 
  *   rising `rise` (opts, default 0.5) each towards dir ('n', 's', 'e' or 'w'); the first step is
  *   floor0 + rise. opts.headroom (default 3) is each step's ceiling over its floor. Records a
  *   `stairs` group.
- * - poly(name, points, opts): a room from [x, z] points (any winding). A concave outline, or
- *   one with opts.holes (a list of outlines), is split into convex rooms: the first keeps the
- *   name, the rest are "name 2", "name 3", …, and a `split` group records the outline. opts.edges
- *   (edge objects with an index) works on a convex poly only.
+ * - poly(name, points, opts): a room from [x, z] points (any winding; at least 3, enclosing
+ *   some area). A concave outline, or one with opts.holes (a list of outlines), is split into
+ *   convex rooms: the first keeps the name, the rest are "name 2", "name 3", …, and a `split`
+ *   group records the outline. opts.edges (edge objects with an index: edge i runs from point i
+ *   to point i + 1 as written) works on a convex poly without holes only. deco and sides don't
+ *   apply to a poly: use edges.
  * - deco(side, from, to, opts): a deco entry, {side, from, to, ...opts}.
  * - sides(map): a sides value, returned as given.
  * - object(type, fields): adds a level object {id, type, ...fields} (ids 0, 1, 2…; fields.id
@@ -71,19 +73,25 @@ export function makeLib() {
   }
 
   function poly(name, points, opts = {}) {
-    if (isConvex(points) && !opts.holes) {
-      return addRoom({ name, kind: 'poly', points, opts: { ...opts } });
+    // copies, so a caller reusing its arrays can't change the level afterwards
+    const pts = points.map((p) => [...p]);
+    const holes = opts.holes ? opts.holes.map((h) => h.map((p) => [...p])) : null;
+    if (pts.length < 3 || Math.abs(signedArea(pts)) < EPS * EPS) {
+      throw new Error(`${name}: a poly needs at least 3 points enclosing some area`);
     }
-    if (opts.edges) {
-      throw new Error(`${name}: edges on a concave poly aren't supported`);
-    }
-    const pieces = splitOutline(points, opts.holes || []);
     const roomOpts = { ...opts };
     delete roomOpts.holes;
+    if (isConvex(pts) && !holes) {
+      return addRoom({ name, kind: 'poly', points: pts, opts: roomOpts });
+    }
+    if (opts.edges) {
+      throw new Error(`${name}: edges on a concave or holed poly aren't supported`);
+    }
+    const pieces = splitOutline(pts, holes || []);
     const out = pieces.map((piece, i) => addRoom({ name: i === 0 ? name : `${name} ${i + 1}`, kind: 'poly', points: piece, opts: { ...roomOpts } }));
-    const group = { kind: 'split', name, rooms: out.map((r) => r.id), outline: points };
-    if (opts.holes) {
-      group.holes = opts.holes;
+    const group = { kind: 'split', name, rooms: out.map((r) => r.id), outline: pts.map((p) => [...p]) };
+    if (holes) {
+      group.holes = holes;
     }
     groups.push(group);
     return out;
@@ -296,12 +304,18 @@ function buildRoom(r, defaults) {
       const [bx, bz] = outline[(i + 1) % outline.length];
       area += ax * bz - bx * az;
     }
-    if (area > 0) {
+    const reversed = area > 0;
+    if (reversed) {
       outline.reverse();
     }
-    const sides = o.edges || [];
-    for (const e of sides) {
-      edges.push({ ...e });
+    const n = outline.length;
+    for (const e of o.edges || []) {
+      const edge = { ...e };
+      // reversed, the points' edge i runs backwards as edge n - 2 - i
+      if (reversed && typeof edge.index === 'number') {
+        edge.index = (((n - 2 - Math.trunc(edge.index)) % n) + n) % n;
+      }
+      edges.push(edge);
     }
   } else {
     for (const side of ['s', 'e', 'n', 'w']) {

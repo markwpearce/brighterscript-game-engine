@@ -155,7 +155,10 @@ function bridgeHoles(outer, holes) {
       if (!pointInPolygon(mid, poly) || pointInPolygon(mid, hole) || rest.some((h) => pointInPolygon(mid, h))) {
         continue;
       }
-      if (edges.some(([a, b]) => properlyCross(M, V, a, b))) {
+      // a cut through another vertex touches that ring, which ear clipping can't untangle
+      const onCut = (p) => !same(p, M) && !same(p, V) && Math.abs(cross(M, V, p)) < EPS &&
+        (p[0] - M[0]) * (p[0] - V[0]) + (p[1] - M[1]) * (p[1] - V[1]) < 0;
+      if (edges.some(([a, b]) => properlyCross(M, V, a, b) || onCut(a))) {
         continue;
       }
       best = i;

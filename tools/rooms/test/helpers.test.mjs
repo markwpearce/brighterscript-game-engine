@@ -108,3 +108,89 @@ test('problems are errors: duplicate names, unknown return keys, bad textures', 
     return { textures: {} };
   }), /room "a": unknown wallTexture "brick"/);
 });
+
+const edgeEnds = (room, index) => [room.outline[index], room.outline[(index + 1) % room.outline.length]].map((p) => p.join(',')).sort();
+
+test('poly() edges name the same wall whichever way the points wind', () => {
+  const square = [[0, 0], [4, 0], [4, -4], [0, -4]];
+  const solidWall = (points, index) => {
+    const { data } = buildFromFunction(({ poly }) => {
+      poly('p', points, { edges: [{ index, solid: true }] });
+      return { textures: {} };
+    });
+    const room = data.rooms[0];
+    assert.ok(signedArea(room.outline) < 0);
+    const ends = edgeEnds(room, room.edges[0].index);
+    // edge `index` of the points as written runs from points[index] to the next point
+    assert.deepEqual(ends, [points[index], points[(index + 1) % points.length]].map((p) => p.join(',')).sort());
+    return ends;
+  };
+  for (let i = 0; i < 4; i++) {
+    // the same wall in the counter-clockwise list [p3, p2, p1, p0] is edge 2 - i
+    assert.deepEqual(solidWall([...square].reverse(), (2 - i + 4) % 4), solidWall(square, i));
+  }
+  // the review's probe: edge 0 of these counter-clockwise points is the west wall
+  assert.deepEqual(solidWall([[0, 0], [0, -4], [4, -4], [4, 0]], 0), ['0,-4', '0,0']);
+});
+
+test('poly() with holes splits round them and records them', () => {
+  const outer = [[0, 0], [6, 0], [6, -6], [0, -6]];
+  const hole = [[2, -2], [4, -2], [4, -4], [2, -4]];
+  const { data } = buildFromFunction(({ poly }) => {
+    poly('hall', outer, { holes: [hole], floor: 0, ceiling: 3 });
+    return { textures: {} };
+  });
+  assert.deepEqual(validateLevel(data).errors, []);
+  const group = data.editor.groups.find((g) => g.kind === 'split');
+  assert.deepEqual(group.holes, [hole]);
+  assert.equal(group.rooms.length, 4);
+  const area = group.rooms.reduce((s, id) => s + Math.abs(signedArea(data.rooms[id].outline)), 0);
+  assert.equal(area, 32);
+  for (const id of group.rooms) {
+    assert.ok(isConvex(data.rooms[id].outline));
+  }
+});
+
+test('poly() edges on a concave or holed poly are an error', () => {
+  assert.throws(() => buildFromFunction(({ poly }) => {
+    poly('p', [[0, 0], [4, 0], [4, -4], [0, -4]], { holes: [[[1, -1], [2, -1], [2, -2], [1, -2]]], edges: [{ index: 0, solid: true }] });
+    return { textures: {} };
+  }), /p: edges on a concave or holed poly aren't supported/);
+  assert.throws(() => buildFromFunction(({ poly }) => {
+    poly('p', [[6, 0], [12, 0], [12, -6], [9, -3], [6, -6]], { edges: [{ index: 0, solid: true }] });
+    return { textures: {} };
+  }), /edges on a concave or holed poly/);
+});
+
+test('poly() copies its points and holes', () => {
+  const points = [[0, 0], [4, 0], [4, -4], [0, -4]];
+  const holes = [[[1, -1], [2, -1], [2, -2], [1, -2]]];
+  const { data } = buildFromFunction(({ poly }) => {
+    poly('a', points.map((p) => [p[0] + 10, p[1]]));
+    poly('b', points, { holes });
+    points[0][0] = 99;
+    holes[0][0][0] = 99;
+    return { textures: {} };
+  });
+  const group = data.editor.groups.find((g) => g.kind === 'split');
+  assert.deepEqual(group.outline[0], [0, 0]);
+  assert.deepEqual(group.holes[0][0], [1, -1]);
+  assert.ok(data.rooms.every((r) => r.outline.every((p) => p[0] !== 99)));
+});
+
+test('poly() with fewer than 3 points or no area is an error', () => {
+  for (const points of [[[0, 0], [1, 0]], [[0, 0], [1, 0], [2, 0]]]) {
+    assert.throws(() => buildFromFunction(({ poly }) => {
+      poly('flat', points);
+      return { textures: {} };
+    }), /^Error: flat: a poly needs at least 3 points enclosing some area$/);
+  }
+});
+
+test('the unused-texture warning ignores case, as validation does', () => {
+  const { warnings } = buildFromFunction(({ room }) => {
+    room('a', [0, 0, 1, -1], { wall: 'plate' });
+    return { textures: { Plate: 'p.png' } };
+  });
+  assert.deepEqual(warnings, []);
+});

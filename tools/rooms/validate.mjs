@@ -17,7 +17,25 @@ const FIT_VALUES = {
 export const isNumber = (v) => typeof v === 'number' && Number.isFinite(v);
 export const isString = (v) => typeof v === 'string';
 export const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+// The engine reads ParseJson associative arrays, whose keys ignore case, so field names are
+// looked up the same way (the last match wins, as a repeated key overwrites). Only fit keys and
+// values are compared exactly, as the engine's readFit does.
+function keyOf(o, k) {
+  const lower = k.toLowerCase();
+  let found;
+  for (const key of Object.keys(o)) {
+    if (key.toLowerCase() === lower) {
+      found = key;
+    }
+  }
+  return found;
+}
+const has = (o, k) => keyOf(o, k) !== undefined;
+const get = (o, k) => {
+  const key = keyOf(o, k);
+  return key === undefined ? undefined : o[key];
+};
+const hasExact = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const isSet = (v) => v !== undefined && v !== null;
 
 // Whether the outline is convex: every turn goes the same way (straight-on points allowed,
@@ -81,8 +99,8 @@ export function validateLevel(data, options = {}) {
   // the file's names and the caller's together; none given accepts any name. The engine keeps
   // them as associative-array keys, which ignore case, so names are folded to lower case.
   let known = null;
-  if (isObject(data) && isObject(data.textures)) {
-    known = new Set(Object.keys(data.textures).map(fold));
+  if (isObject(data) && isObject(get(data, 'textures'))) {
+    known = new Set(Object.keys(get(data, 'textures')).map(fold));
   }
   if (options.textures) {
     known = known || new Set();
@@ -106,18 +124,21 @@ const isKnown = (known, name) => known === null || known.has(fold(name));
 // Every texture name a room or edge of the file uses (not the defaults').
 export function textureNamesUsed(data) {
   const used = new Set();
-  for (const room of (isObject(data) && Array.isArray(data.rooms) ? data.rooms : [])) {
+  for (const room of (isObject(data) && Array.isArray(get(data, 'rooms')) ? get(data, 'rooms') : [])) {
     if (!isObject(room)) {
       continue;
     }
     for (const field of ['wallTexture', 'floorTexture', 'ceilingTexture']) {
-      if (isString(room[field]) && room[field] !== '') {
-        used.add(room[field]);
+      const name = get(room, field);
+      if (isString(name) && name !== '') {
+        used.add(name);
       }
     }
-    for (const edge of (Array.isArray(room.edges) ? room.edges : [])) {
-      if (isObject(edge) && isString(edge.wallTexture) && edge.wallTexture !== '') {
-        used.add(edge.wallTexture);
+    const edges = get(room, 'edges');
+    for (const edge of (Array.isArray(edges) ? edges : [])) {
+      const name = isObject(edge) ? get(edge, 'wallTexture') : undefined;
+      if (isString(name) && name !== '') {
+        used.add(name);
       }
     }
   }
@@ -125,28 +146,29 @@ export function textureNamesUsed(data) {
 }
 
 function checkHeader(data, errors) {
-  if (has(data, 'format') && !(isString(data.format) && data.format === FORMAT)) {
+  if (has(data, 'format') && !(isString(get(data, 'format')) && get(data, 'format') === FORMAT)) {
     errors.push(`format must be "${FORMAT}"`);
   }
   if (has(data, 'version')) {
-    if (!isNumber(data.version)) {
+    if (!isNumber(get(data, 'version'))) {
       errors.push('version must be a number');
-    } else if (data.version > VERSION) {
-      errors.push(`version ${JSON.stringify(data.version)} is newer than this engine reads (${VERSION})`);
+    } else if (get(data, 'version') > VERSION) {
+      errors.push(`version ${JSON.stringify(get(data, 'version'))} is newer than this engine reads (${VERSION})`);
     }
   }
 }
 
 function checkTextureNames(data, errors) {
-  if (!isSet(data.textures)) {
+  if (!isSet(get(data, 'textures'))) {
     return;
   }
-  if (!isObject(data.textures)) {
+  if (!isObject(get(data, 'textures'))) {
     errors.push('textures must be an object of name to image path');
     return;
   }
-  for (const name of Object.keys(data.textures)) {
-    const file = data.textures[name];
+  const textures = get(data, 'textures');
+  for (const name of Object.keys(textures)) {
+    const file = textures[name];
     if (!(isString(file) && file !== '')) {
       errors.push(`texture ${name}: needs an image path`);
     }
@@ -158,27 +180,27 @@ function roomsFromData(data, errors, known) {
     errors.push("room data isn't a JSON object");
     return [];
   }
-  if (!Array.isArray(data.rooms)) {
+  if (!Array.isArray(get(data, 'rooms'))) {
     errors.push('room data needs a rooms array');
     return [];
   }
-  if (data.rooms.length === 0) {
+  if (get(data, 'rooms').length === 0) {
     errors.push('room data has no rooms');
     return [];
   }
-  if (has(data, 'unitsPerMetre') && !(isNumber(data.unitsPerMetre) && data.unitsPerMetre > 0)) {
+  if (has(data, 'unitsPerMetre') && !(isNumber(get(data, 'unitsPerMetre')) && get(data, 'unitsPerMetre') > 0)) {
     errors.push("room data's unitsPerMetre must be a number above 0");
     return [];
   }
-  const defaults = isObject(data.defaults) ? data.defaults : {};
+  const defaults = isObject(get(data, 'defaults')) ? get(data, 'defaults') : {};
   const start = errors.length;
   let defaultFit = null;
-  if (isSet(defaults.wallTextureFit)) {
+  if (isSet(get(defaults, 'wallTextureFit'))) {
     // on errors the rooms are still checked, so one run reports every problem
-    defaultFit = readFit(defaults.wallTextureFit, {}, "room data's defaults", errors);
+    defaultFit = readFit(get(defaults, 'wallTextureFit'), {}, "room data's defaults", errors);
   }
   const rooms = [];
-  data.rooms.forEach((src, index) => {
+  get(data, 'rooms').forEach((src, index) => {
     const room = buildRoom(src, index, defaults, defaultFit, known, errors);
     if (room) {
       rooms.push(room);
@@ -195,18 +217,18 @@ function readPoint(src) {
     x = src[0];
     z = src[1];
   } else if (isObject(src)) {
-    x = src.x;
-    z = src.z;
+    x = get(src, 'x');
+    z = get(src, 'z');
   }
   return isNumber(x) && isNumber(z) ? [x, z] : null;
 }
 
 function pick(src, defaults, field) {
   if (has(src, field)) {
-    return src[field];
+    return get(src, field);
   }
   if (has(defaults, field)) {
-    return defaults[field];
+    return get(defaults, field);
   }
   return undefined;
 }
@@ -227,7 +249,7 @@ function readFit(src, base, label, errors) {
   }
   for (const key of Object.keys(src)) {
     const value = src[key];
-    const allowed = has(FIT_VALUES, key) ? FIT_VALUES[key] : null;
+    const allowed = hasExact(FIT_VALUES, key) ? FIT_VALUES[key] : null;
     if (!allowed) {
       errors.push(`${label}: unknown wallTextureFit field "${key}"`);
     } else if (value === null) {
@@ -249,15 +271,15 @@ function buildRoom(src, index, defaults, defaultFit, known, errors) {
     errors.push(`${label}: not an object`);
     return null;
   }
-  if (isString(src.name)) {
-    label = `room "${src.name}"`;
+  if (isString(get(src, 'name'))) {
+    label = `room "${get(src, 'name')}"`;
   }
   const start = errors.length;
   let points = [];
-  if (!Array.isArray(src.outline)) {
+  if (!Array.isArray(get(src, 'outline'))) {
     errors.push(`${label}: needs an outline array`);
   } else {
-    for (const p of src.outline) {
+    for (const p of get(src, 'outline')) {
       const point = readPoint(p);
       if (!point) {
         errors.push(`${label}: outline points must be [x, z] or {x, z} numbers`);
@@ -282,23 +304,24 @@ function buildRoom(src, index, defaults, defaultFit, known, errors) {
       }
     }
   }
-  if (!isNumber(src.floor) || !isNumber(src.ceiling)) {
+  if (!isNumber(get(src, 'floor')) || !isNumber(get(src, 'ceiling'))) {
     errors.push(`${label}: needs numeric floor and ceiling`);
-  } else if (src.ceiling <= src.floor) {
+  } else if (get(src, 'ceiling') <= get(src, 'floor')) {
     errors.push(`${label}: ceiling must be above floor`);
   }
   if (errors.length > start) {
     return null;
   }
-  const room = { name: isString(src.name) ? src.name : undefined, id: undefined };
+  const room = { name: isString(get(src, 'name')) ? get(src, 'name') : undefined, id: undefined };
   if (has(src, 'id')) {
-    if (isNumber(src.id) && src.id === Math.trunc(src.id) && src.id >= 0) {
-      room.id = src.id;
+    const id = get(src, 'id');
+    if (isNumber(id) && id === Math.trunc(id) && id >= 0) {
+      room.id = id;
     } else {
       errors.push(`${label}: id must be a whole number, 0 or more`);
     }
   }
-  if (has(src, 'properties') && !isObject(src.properties)) {
+  if (has(src, 'properties') && !isObject(get(src, 'properties'))) {
     errors.push(`${label}: properties must be an object`);
   }
   for (const field of ['wallTexture', 'floorTexture', 'ceilingTexture']) {
@@ -311,31 +334,31 @@ function buildRoom(src, index, defaults, defaultFit, known, errors) {
       checkTexture(value, field, known, label, errors);
     }
   }
-  if (has(src, 'wallTextureFit') && src.wallTextureFit !== null) {
-    readFit(src.wallTextureFit, defaultFit || {}, label, errors);
+  if (has(src, 'wallTextureFit') && get(src, 'wallTextureFit') !== null) {
+    readFit(get(src, 'wallTextureFit'), defaultFit || {}, label, errors);
   }
-  if (Array.isArray(src.edges)) {
-    for (const edge of src.edges) {
-      if (!(isObject(edge) && isNumber(edge.index))) {
+  if (Array.isArray(get(src, 'edges'))) {
+    for (const edge of get(src, 'edges')) {
+      if (!(isObject(edge) && isNumber(get(edge, 'index')))) {
         errors.push(`${label}: each edge needs a numeric index`);
         continue;
       }
       // `${-0}` is "0", as the engine's fix() gives
-      const i = Math.trunc(edge.index);
+      const i = Math.trunc(get(edge, 'index'));
       if (i < 0 || i >= points.length) {
         errors.push(`${label}: edge index ${i} is outside the outline`);
         continue;
       }
       const edgeLabel = `${label} edge ${i}`;
-      if (isSet(edge.wallTexture)) {
-        if (!isString(edge.wallTexture)) {
+      if (isSet(get(edge, 'wallTexture'))) {
+        if (!isString(get(edge, 'wallTexture'))) {
           errors.push(`${edgeLabel}: wallTexture must be a texture name`);
-        } else if (!isKnown(known, edge.wallTexture)) {
-          errors.push(`${edgeLabel}: unknown wallTexture "${edge.wallTexture}"`);
+        } else if (!isKnown(known, get(edge, 'wallTexture'))) {
+          errors.push(`${edgeLabel}: unknown wallTexture "${get(edge, 'wallTexture')}"`);
         }
       }
-      if (isSet(edge.wallTextureFit)) {
-        readFit(edge.wallTextureFit, {}, edgeLabel, errors);
+      if (isSet(get(edge, 'wallTextureFit'))) {
+        readFit(get(edge, 'wallTextureFit'), {}, edgeLabel, errors);
       }
     }
   }
@@ -369,19 +392,19 @@ function objectsFromData(data, rooms, errors) {
   if (!isObject(data) || !has(data, 'objects')) {
     return;
   }
-  if (!Array.isArray(data.objects)) {
+  if (!Array.isArray(get(data, 'objects'))) {
     errors.push('objects must be an array');
     return;
   }
   const seen = new Set();
-  data.objects.forEach((src, index) => {
+  get(data, 'objects').forEach((src, index) => {
     let label = `object ${index}`;
     if (!isObject(src)) {
       errors.push(`${label}: not an object`);
       return;
     }
-    if (isString(src.name)) {
-      label += ` (${src.name})`;
+    if (isString(get(src, 'name'))) {
+      label += ` (${get(src, 'name')})`;
     }
     const id = buildObject(src, rooms, label, errors);
     if (id !== null && id >= 0) {
@@ -396,30 +419,31 @@ function objectsFromData(data, rooms, errors) {
 // The object's id (-1 if it has none yet), or null when it has problems.
 function buildObject(src, rooms, label, errors) {
   const start = errors.length;
-  if (!(isString(src.type) && src.type !== '')) {
+  if (!(isString(get(src, 'type')) && get(src, 'type') !== '')) {
     errors.push(`${label}: needs a type`);
   }
   let id = -1;
   if (has(src, 'id')) {
-    if (isNumber(src.id) && src.id === Math.trunc(src.id) && src.id >= 0) {
-      id = src.id;
+    const value = get(src, 'id');
+    if (isNumber(value) && value === Math.trunc(value) && value >= 0) {
+      id = value;
     } else {
       errors.push(`${label}: id must be a whole number, 0 or more`);
     }
   }
   for (const axis of ['x', 'y', 'z']) {
-    if (has(src, axis) && !isNumber(src[axis])) {
+    if (has(src, axis) && !isNumber(get(src, axis))) {
       errors.push(`${label}: ${axis} must be a number`);
     }
   }
-  if (has(src, 'heading') && !isNumber(src.heading)) {
+  if (has(src, 'heading') && !isNumber(get(src, 'heading'))) {
     errors.push(`${label}: heading must be a number`);
   }
-  if (has(src, 'properties') && !isObject(src.properties)) {
+  if (has(src, 'properties') && !isObject(get(src, 'properties'))) {
     errors.push(`${label}: properties must be an object`);
   }
-  if (has(src, 'room') && findRoomRef(src.room, rooms) < 0) {
-    errors.push(`${label}: no room ${JSON.stringify(src.room)}`);
+  if (has(src, 'room') && findRoomRef(get(src, 'room'), rooms) < 0) {
+    errors.push(`${label}: no room ${JSON.stringify(get(src, 'room'))}`);
   }
   return errors.length > start ? null : id;
 }

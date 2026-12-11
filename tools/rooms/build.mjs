@@ -46,7 +46,9 @@ export function buildFromFunction(levelFn) {
       used.add(data.defaults[field]);
     }
   }
-  const warnings = Object.keys(data.textures).filter((t) => !used.has(t)).map((t) => `texture ${t} is never used`);
+  // names ignore case, as validation (and the engine) treat them
+  const usedFolded = new Set([...used].map((t) => t.toLowerCase()));
+  const warnings = Object.keys(data.textures).filter((t) => !usedFolded.has(t.toLowerCase())).map((t) => `texture ${t} is never used`);
   return { data, warnings };
 }
 
