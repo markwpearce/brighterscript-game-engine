@@ -1520,7 +1520,7 @@ level.addToRenderer(renderer)
 **Rooms from JSON.** `BGE.roomsFromData()` builds the rooms from parsed data, so a level can
 live in a file. Positions, heights and tile sizes are metres, multiplied by `unitsPerMetre`
 (default 1); `defaults` fills what a room leaves out; `edges` entries name their edge by `index`.
-Other top-level keys are ignored, so the file can hold the game's own data (spawns, lights).
+Other top-level keys are ignored, so the file can hold the game's own data (spawns, lights). To load a whole level file (rooms, textures, objects and your own data) in one call, see [Room Levels](/room-levels).
 
 ```json
 {

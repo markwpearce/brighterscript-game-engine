@@ -1,0 +1,139 @@
+---
+title: Room Levels
+group: Guides
+order: 10
+---
+
+# Room Levels
+
+A room level is a 3D level built from rooms: each a convex floor outline with a floor and
+ceiling height, joined to its neighbours where their edges touch. Buildings with storeys,
+stairs, windows and courtyards, for first- and third-person games.
+`BGE.DrawableRoomLevel` draws one (see
+[Drawables and scene objects](/drawables-and-scene-objects#room-levels-drawableroomlevel--sceneobjectroomlevel));
+this guide is about the level file, loading it, and what game code can ask it.
+
+## The level file
+
+A level is a `*.rooms.json` file. Everything is in metres; `unitsPerMetre` turns metres into
+world units when it loads.
+
+```json
+{
+  "format": "bge-rooms", "version": 1,
+  "unitsPerMetre": 32,
+  "textures": { "plate": "textures/plate.webp", "pipes": "textures/pipes.webp" },
+  "defaults": { "wallTileHeight": 2.8, "floorTexture": "plate" },
+  "properties": { "title": "Reactor" },
+  "rooms": [
+    { "id": 1, "name": "corridor", "outline": [[0, 0], [3, 0], [3, -8], [0, -8]],
+      "floor": 0, "ceiling": 3, "wallTexture": "pipes",
+      "edges": [ { "index": 1, "openingBottom": 1, "openingTop": 2.2 } ],
+      "properties": { "zone": "a" } }
+  ],
+  "objects": [
+    { "id": 1, "type": "spawn", "name": "start", "x": 1.5, "y": 0, "z": -1, "heading": 0 },
+    { "id": 2, "type": "light", "x": 1.5, "y": 2.5, "z": -4,
+      "properties": { "color": "FFC080", "range": 6, "intensity": 0.9 } },
+    { "id": 3, "type": "exit", "room": "corridor", "properties": { "scene": "next" } }
+  ]
+}
+```
+
+| Key | What it is |
+| --- | --- |
+| `format`, `version` | `"bge-rooms"` and `1`. Another format or a newer version won't load; a file without them is read as version 1. |
+| `unitsPerMetre` | World units per metre. Rooms and object positions are multiplied by it. |
+| `textures` | Texture name to image path, **relative to the level file**, so a level loads from `pkg:/` or a URL alike. |
+| `defaults` | Fills any texture, tile size or `wallTextureFit` a room leaves out. |
+| `properties` | Your game's own data for the level: anything. |
+| `rooms` | The rooms (fields below). |
+| `objects` | Things placed in the level (below). |
+| `editor` | Left alone by the engine: level tools keep their own state here. |
+
+A room has `outline` (`[[x, z], ...]`, convex, either winding), `floor`, `ceiling`, `sky`,
+`wallTexture`, `floorTexture`, `ceilingTexture`, tile sizes, `wallTextureFit` and `edges`
+(per-edge openings, windows and textures), as described in
+[Drawables and scene objects](/drawables-and-scene-objects#room-levels-drawableroomlevel--sceneobjectroomlevel),
+plus:
+
+- `id`: a whole number, unique among the rooms. Rooms without one get the next free numbers.
+- `name`: for finding it (`findRoomNamed()`), error messages and tools.
+- `properties`: your game's own data for the room.
+
+An object has `type`, and optionally `id`, `name`, `x`/`y`/`z` (metres, default 0), `heading`
+(radians, 0 faces -z), `room` (a room's name or id) and `properties`. The engine understands
+four types; every other type is yours to read with `getObjects()`:
+
+| Type | Becomes | Properties |
+| --- | --- | --- |
+| `spawn` | a spawn point in `getSpawnPoints()`, named by `name` (or its `id` when it has no name) | |
+| `light` | a `BGE.PointLight` in `getLights()` | `color` (`"RRGGBB"`), `range` (metres; 0 never fades), `intensity` |
+| `ambient` | a `BGE.AmbientLight` in `getLights()` | `color`, `intensity` (default 0.25) |
+| `exit` | a `BGE.RoomsExitArea` for its `room`, or the room at its position, in `getExitAreas()` | yours, e.g. the scene to go to |
+
+## Loading a level
+
+From a file in the channel, all at once:
+
+```brighterscript
+level = BGE.RoomLevels.fromFile("pkg:/levels/reactor.rooms.json")
+if invalid = level
+  ' each problem was printed: "[BGE.RoomLevels] pkg:/levels/reactor.rooms.json: room "pump": outline is not convex"
+end if
+m.addDrawable("level", new BGE.DrawableRoomLevel(m, level.rooms, level.textures, {level: level, isShaded: true}))
+```
+
+Passing `{level: level}` makes the drawable share the loaded level rather than join the rooms
+a second time. The textures argument still feeds the drawable's surfaces; `level` only stops it
+joining the rooms again.
+
+Behind a loading screen, or from a URL, use the scene's loader. It loads the file and every
+texture over as many frames as it takes; textures resolve relative to the level file, so a
+level at a URL fetches them from beside it:
+
+```brighterscript
+override sub onLoad(loader as BGE.AssetLoader, args as roAssociativeArray)
+  loader.loadRoomLevel("reactor", "https://example.com/levels/reactor.rooms.json")
+end sub
+
+override sub onCreate(args as roAssociativeArray)
+  level = m.game.getRoomLevel("reactor")
+end sub
+```
+
+A level that won't load fails its task and isn't registered. `m.game.unloadRoomLevel("reactor")`
+frees it and its textures.
+
+`BGE.RoomLevels.fromData(data, options, errors)` builds a level from data you've parsed or
+made yourself; pass already loaded textures as `options.textures` (name to `roRegion`). `fromFile` doesn't
+load the names already in `options.textures`: it uses your regions for them and loads the rest. Both
+`fromData` and `fromFile` take an optional `errors` array that receives every problem as well.
+
+## Asking the level
+
+| Want | Call |
+| --- | --- |
+| The room a point is in | `findRoom(x, y, z, hint)` |
+| A room by name or id | `findRoomNamed(name)`, `findRoomById(id)` (-1 if none) |
+| A room's floor, ceiling, middle | `getFloor(r)`, `getCeiling(r)`, `getRoomCentre(r)` |
+| A room's name, id, properties | `getRoomName(r)`, `getRoomId(r)`, `getRoomProperties(r)` |
+| The level's own data | `level.properties`, `level.unitsPerMetre`, `level.textures` |
+| Objects | `getObjects(type)`, `getSpawnPoints()`, `getLights()`, `getExitAreas()` |
+
+Spawns and exits plug into the engine's scene flow as they do elsewhere:
+
+```brighterscript
+m.spawns = level.getSpawnPoints()
+spawn = m.spawns.resolve(args, "start")
+m.player.position = BGE.Math.VectorOps.copy(spawn.position)
+
+m.exits = new BGE.SceneExits(m.game)
+for each area in level.getExitAreas()
+  m.exits.add(area, area.properties.scene)
+end for
+
+for each light in level.getLights()
+  m.addLight(light)
+end for
+```
