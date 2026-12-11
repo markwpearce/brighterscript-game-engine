@@ -103,6 +103,9 @@ export function makeLib() {
   }
 
   function stairs(name, rect, dir, floor0, steps, opts = {}) {
+    if (!['n', 's', 'e', 'w'].includes(dir)) {
+      throw new Error(`${name}: dir must be 'n', 's', 'e' or 'w'`);
+    }
     const [x0, z0, x1, z1] = normRect(rect);
     const rise = opts.rise ?? 0.5;
     const headroom = opts.headroom ?? 3;
@@ -177,6 +180,8 @@ export function makeLib() {
         const part = room(b.name || `${name} block${b.index + 1}`, b.rect, {
           ...roomOpts,
           floor: floor + b.top,
+          // the area's ceiling, not 3 m over the block's top
+          ceiling: roomOpts.ceiling ?? floor + 3,
           floorTex: b.topTex ?? roomOpts.floorTex,
           deco: roomOpts.deco
         });
@@ -231,8 +236,7 @@ function sideEdges(r, side, defaults) {
   const fixed = { s: z1, n: z0, e: x1, w: x0 }[side];
   const spans = [];
   // deco on this side (an area's deco is on the area's outer sides only)
-  const onOuter = !r.areaRect || Math.abs(fixed - { s: r.areaRect[3], n: r.areaRect[1], e: r.areaRect[2], w: r.areaRect[0] }[side]) < EPS;
-  if (onOuter) {
+  if (onOuterSide(r, side)) {
     for (const d of r.opts.deco || []) {
       if (d.side === side) {
         const edgeOpts = {};
@@ -295,6 +299,16 @@ function sideEdges(r, side, defaults) {
   return out;
 }
 
+// Whether the room's side lies on its area's outer side (always, for a room not in an area).
+function onOuterSide(r, side) {
+  if (!r.areaRect) {
+    return true;
+  }
+  const [x0, z0, x1, z1] = r.rect;
+  const fixed = { s: z1, n: z0, e: x1, w: x0 }[side];
+  return Math.abs(fixed - { s: r.areaRect[3], n: r.areaRect[1], e: r.areaRect[2], w: r.areaRect[0] }[side]) < EPS;
+}
+
 function buildRoom(r, defaults) {
   const o = r.opts;
   const json = { id: r.id, name: r.name };
@@ -324,11 +338,16 @@ function buildRoom(r, defaults) {
     }
   } else {
     for (const side of ['s', 'e', 'n', 'w']) {
-      const sideOpts = (o.sides || {})[side];
+      // like deco, an area's sides are its outer sides, not the edges between its pieces
+      const sideOpts = onOuterSide(r, side) ? (o.sides || {})[side] : undefined;
       for (const e of sideEdges(r, side, defaults)) {
         const index = outline.length;
         outline.push([round(e.a[0]), round(e.a[1])]);
         const edge = { index };
+        // a deco stretch's own options win over its whole side's
+        if (sideOpts) {
+          Object.assign(edge, sideOpts);
+        }
         if (e.span && e.span.edgeOpts) {
           Object.assign(edge, e.span.edgeOpts);
         }
@@ -347,9 +366,6 @@ function buildRoom(r, defaults) {
           if (e.span.w) {
             edge.wallTextureFit.horizontalAnchor = 'start';
           }
-        }
-        if (sideOpts) {
-          Object.assign(edge, sideOpts);
         }
         if (Object.keys(edge).length > 1) {
           edges.push(edge);

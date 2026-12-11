@@ -196,3 +196,49 @@ test('the unused-texture warning ignores case, as validation does', () => {
   });
   assert.deepEqual(warnings, []);
 });
+
+test('area() sides apply to its outer sides only, not between its pieces', () => {
+  const { data } = buildFromFunction(({ area }) => {
+    area('store', [0, 0, 4, -4], { sides: { n: { solid: true } }, blocks: [{ name: 'crate', rect: [1, -1, 2, -2], top: 1 }] });
+    return { textures: {} };
+  });
+  for (const room of data.rooms) {
+    for (const edge of room.edges || []) {
+      const [a, b] = [room.outline[edge.index], room.outline[(edge.index + 1) % room.outline.length]];
+      assert.ok(a[1] === -4 && b[1] === -4, `${room.name} edge ${edge.index} is solid off the north side`);
+    }
+  }
+  assert.ok(data.rooms.some((r) => (r.edges || []).length > 0), 'the north side is solid');
+});
+
+test('area() block rooms keep the area\'s ceiling', () => {
+  const { data } = buildFromFunction(({ area }) => {
+    area('store', [0, 0, 4, -4], { blocks: [{ name: 'crate', rect: [1, -1, 2, -2], top: 1 }] });
+    return { textures: {} };
+  });
+  assert.equal(byName(data, 'crate').floor, 1);
+  assert.ok(data.rooms.every((r) => r.ceiling === 3));
+});
+
+test('a deco stretch\'s edge options win over its side\'s', () => {
+  const { data } = buildFromFunction(({ room, deco }) => {
+    room('r', [0, 0, 2, -8], { sides: { e: { openingBottom: 0, openingTop: 3 } }, deco: [deco('e', -6, -4, { openingBottom: 1, openingTop: 2 })] });
+    return { textures: {} };
+  });
+  const windows = data.rooms[0].edges.filter((e) => e.openingBottom === 1 && e.openingTop === 2);
+  assert.equal(windows.length, 1);
+});
+
+test('stairs() with an unknown direction is an error', () => {
+  assert.throws(() => buildFromFunction(({ stairs }) => {
+    stairs('steps', [0, 0, 2, -2], 'N', 0, 2);
+    return { textures: {} };
+  }), /^Error: steps: dir must be 'n', 's', 'e' or 'w'$/);
+});
+
+test('an async level function is an error that says so', () => {
+  assert.throws(() => buildFromFunction(async ({ room }) => {
+    room('a', [0, 0, 1, -1]);
+    return { textures: {} };
+  }), /returns its level, not a promise/);
+});

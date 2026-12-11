@@ -12,6 +12,9 @@ export const LEVEL_KEYS = ['unitsPerMetre', 'textures', 'defaults', 'properties'
 export function buildFromFunction(levelFn) {
   const lib = makeLib();
   const returned = levelFn(lib) || {};
+  if (typeof returned.then === 'function') {
+    throw new Error('a level function returns its level, not a promise: make it synchronous');
+  }
   for (const key of Object.keys(returned)) {
     if (!LEVEL_KEYS.includes(key)) {
       throw new Error(`the level returned "${key}": return only ${LEVEL_KEYS.join(', ')}, and put game data in properties() or object()`);
