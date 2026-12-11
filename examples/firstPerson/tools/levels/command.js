@@ -93,15 +93,15 @@ module.exports = ({ room, area }) => {
     // the bridge needs the yellow keycard, from the armory
     doors: [{ room: 'bridge door', key: 'yellow' }],
     drones: [
-      { x: 1, y: 2, z: -5 },
+      { x: 1, y: 2, z: -5, type: 'rammer' },
       { x: -4.5, y: 2.2, z: -3 },
-      { x: -3, y: 2.2, z: -5.5 },
+      { x: -3, y: 2.2, z: -5.5, type: 'rammer' },
       { x: 5, y: 2.2, z: -2.5 },
       { x: 6, y: 2.2, z: -6 },
       { x: -3.5, y: 2.8, z: -10 },
       { x: 5.5, y: 2.8, z: -10 },
-      { x: -3, y: 3.2, z: -14 },
-      { x: 5, y: 3.2, z: -14 },
+      { x: -3, y: 0.75, z: -14, type: 'heavy' },
+      { x: 5, y: 0.75, z: -14, type: 'heavy' },
       { x: -2, y: 2.4, z: -17.8 },
       { x: 4, y: 2.4, z: -17.8 }
     ],

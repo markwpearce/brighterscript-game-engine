@@ -353,6 +353,7 @@ function buildLevel(id) {
     return best;
   };
   const drones = (def.drones || []).map((d) => {
+    if (d.type && !['drone', 'rammer', 'heavy'].includes(d.type)) throw new Error(`${id}: drone type ${d.type} isn't drone, rammer or heavy`);
     if (d.room) {
       if (!roomNames.has(d.room)) throw new Error(`${id}: drone room ${d.room} doesn't exist`);
       return d;
