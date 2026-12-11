@@ -9,7 +9,7 @@ PR merges, and saved beside this file as `2026-12-10-room-level-toolkit-plan-<n>
 | --- | --- | --- | --- |
 | 1 | Format and loader | #976 | written: `...-plan-1-loader.md` |
 | 2 | Queries and `RoomsCameraBoom` | #973 | written: `...-plan-2-queries.md` |
-| 3 | Movement and `MovementWorld` | #974 | outline below |
+| 3 | Movement and `MovementWorld` | #974 | written: `...-plan-3-movement.md` |
 | 4 | Build tool back end, JS helpers, packaging | #977 | outline below |
 | 5 | Tiled and Doom-format importers | #977 | outline below |
 | 6 | firstPerson moved over | #976, #973, #974, #977 | outline below |
@@ -80,3 +80,12 @@ PR merges, and saved beside this file as `2026-12-10-room-level-toolkit-plan-<n>
   `{passRooms: space}` / `{blockedRooms: space}`.
 - traceShot's corner-clip leak is fixed in the engine: shots and sight at doorway jambs may now
   be blocked where they passed before.
+- Movement: `Player` on a walking `RoomBody`. The tight-corner check's slack is `joinTolerance`
+  (0.5) where `Player.pushOutOfWalls` used 1 world unit. Eye easing goes on
+  `result.stepHeight`.
+- `Drone` on a flying `RoomBody`: `blockedRooms` is the inverse of its `moveRooms`
+  (`findRoomsNear(room, 1, {minOpening: 2 * radius})`). The engine splits a move into
+  radius-long steps and slides along each axis where the drone capped its step and, when
+  blocked, only kept its height.
+- The Express A/B (firstPerson `level=3 tour=1 perf=1`) for movement moved here from Plan 3:
+  until firstPerson uses `RoomBody`, the A/B can't measure it.

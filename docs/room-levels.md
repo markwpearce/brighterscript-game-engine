@@ -224,3 +224,104 @@ for each light in level.getLights()
   m.addLight(light)
 end for
 ```
+
+## Moving through the level
+
+A `BGE.RoomBody` moves room to room only through openings it fits. A walker is a circle with
+feet:
+- it climbs steps and sills up to `stepUp` and needs `height` of clearance under a lintel;
+- it slides along walls and stays out of gaps narrower than itself;
+- it falls off bigger drops under `gravity`.
+
+A flyer is a sphere kept its radius clear of floors, ceilings (none in sky rooms), rooms over
+a sky room (a bridge over a yard) and walls.
+Sizes are world units, so scale them by `level.unitsPerMetre`:
+
+```brighterscript
+u = level.unitsPerMetre
+m.body = new BGE.RoomBody({radius: 0.3 * u, height: 1.8 * u, stepUp: 0.5 * u, gravity: 9.8 * u})
+if not m.body.placeAt(level, m.position)
+  ' the position is in no room
+end if
+
+' each frame
+result = level.moveAndSlide(m.body, dx, 0, dz, dt)
+m.position.x = result.x
+m.position.y = result.y
+m.position.z = result.z
+```
+
+A walker's `y` is its feet, and it ignores `dy`. It tries the whole move, then x alone, then
+z alone. `result.blocked` is true when the whole move didn't fit. Steps up to `stepUp` are
+taken at once and reported in `result.stepHeight` (up is +, down is -), so a first-person
+camera can ease the eye after them (the body doesn't). `result.landed` is true on the move a fall ends. With
+`gravity` 0, every drop is a step. A walker won't go under a room over a sky room lower than
+its head (checked at its centre).
+
+A flyer (`flying: true`) moves by `dx`, `dy` and `dz`, in steps no longer than its radius so a
+fast move can't cross a wall. A step that doesn't fit is tried along each axis alone.
+
+`blockedRooms` (a boolean per room) keeps a body out of rooms. For example, a drone that keeps
+to its own rooms:
+
+```brighterscript
+allowed = level.findRoomsNear(startRoom, 1, {minOpening: 2 * radius})
+blocked = []
+for r = 0 to allowed.count() - 1
+  blocked.push(not allowed[r])
+end for
+m.body = new BGE.RoomBody({radius: radius, flying: true, blockedRooms: blocked})
+```
+
+Each body reuses one result, so read it before the body moves again. Moving allocates
+nothing.
+
+`level.fits(body, x, y, z)` gives the room a body would fit in there, or -1, without moving
+it. `level.isFree(position, radius)` asks the same for a walker of that radius as tall as it
+is wide. Use them for spawn checks and AI that looks before it moves.
+
+### Tracking bodies
+
+As with `BGE.SolidWorld`, the level can track entities and move each by its own move since the
+last resolve. Walkers fall even when they haven't moved:
+
+```brighterscript
+level.track(m.player, 0.3 * u, {height: 1.8 * u, stepUp: 0.5 * u, gravity: 9.8 * u})
+level.trackBody(drone, droneBody)          ' a body made already
+
+' once everything has moved, e.g. in the scene's onPostUpdate()
+level.resolveTracked(dt)
+```
+
+A tracked walker's `y` is set to its feet on every resolve, so changing it yourself (to jump, say)
+is undone. `getTrackedBody(entity)` gives the body, for its room and `lastResult`. Track an entity again
+after teleporting it, or the jump is replayed as a move. `untrack()`, `untrackAll()`,
+`isTracked()` and `getTrackedCount()` work as they do on `SolidWorld`, and invalidated entities
+are dropped on the next resolve.
+
+### MovementWorld
+
+`BGE.RoomLevel` and `BGE.SolidWorld` are both a `BGE.MovementWorld`. Each has:
+- `track()`, `untrack()`, `untrackAll()`, `isTracked()`, `getTrackedCount()`
+- `resolveTracked(dt)`
+- `isFree(position, radius)`
+- `hasLineOfSight(from, target)`
+
+Set a scene's `trackedWorld` to either one, and the game resolves its tracked bodies right
+after `onPostUpdate()`, with the frame's time:
+
+```brighterscript
+override sub onCreate(args as roAssociativeArray)
+  u = m.level.unitsPerMetre
+  m.trackedWorld = m.level
+  m.level.track(m.player, 0.3 * u, {height: 1.8 * u, stepUp: 0.5 * u, gravity: 9.8 * u})
+end sub
+```
+
+Game code written against `BGE.MovementWorld` works with both, with two differences. Through
+the interface a `SolidWorld` reads the x, z ground, so a 2D (xy) world has to be asked
+directly, passing `BGE.SeparationPlane.xy`. And a `SolidWorld` ignores heights where a room
+level doesn't: pass `hasLineOfSight()` eye positions, not feet, or a step between two walkers
+blocks the view. `trackedSolidWorld` still works but is replaced by `trackedWorld`, which
+passes `resolveTracked()` the frame's time: an override of it in a `SolidWorld` subclass has
+to take `dt` too.

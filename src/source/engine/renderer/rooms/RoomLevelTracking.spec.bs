@@ -1,0 +1,215 @@
+import "pkg:/source/engine/Game.bs"
+import "pkg:/source/engine/GameEntity.bs"
+import "RoomLevel.bs"
+import "RoomBody.bs"
+import "../../../math/vector.bs"
+
+namespace tests
+
+  ' steps(): see "Shared test levels" in specs/2026-12-10-room-level-toolkit-plan-3-movement.md.
+  @suite("BGE.RoomLevel tracking")
+  class RoomLevelTrackingTests extends rooibos.BaseTestSuite
+
+    private game as BGE.Game
+    private level as BGE.RoomLevel
+
+    protected override function beforeEach()
+      m.game = new BGE.Game(320, 240)
+      m.level = new BGE.RoomLevel([
+        m.square(0, 0, 100, 0, 100)
+        m.square(100, 0, 100, 10, 100)
+        m.square(200, 0, 100, 40, 140)
+        m.square(300, 0, 100, 0, 120)
+      ])
+    end function
+
+    private function square(x as float, z as float, size as float, floor as float, ceiling as float) as BGE.Room
+      return {
+        outline: [
+          BGE.Math.VectorOps.create(x, 0, z)
+          BGE.Math.VectorOps.create(x + size, 0, z)
+          BGE.Math.VectorOps.create(x + size, 0, z - size)
+          BGE.Math.VectorOps.create(x, 0, z - size)
+        ],
+        floor: floor,
+        ceiling: ceiling
+      }
+    end function
+
+    private function newBody(x as float, y as float, z as float) as BGE.GameEntity
+      body = new BGE.GameEntity(m.game, {name: "Body"})
+      m.game.addEntity(body)
+      body.position.x = x
+      body.position.y = y
+      body.position.z = z
+      return body
+    end function
+
+    private function walking() as BGE.RoomTrackOptions
+      return {height: 60, stepUp: 15, gravity: 100}
+    end function
+
+    private sub assertClose(expected as float, actual as float, label as string)
+      m.assertTrue(Abs(expected - actual) < 0.01, label + ": expected " + expected.toStr() + " but got " + actual.toStr())
+    end sub
+
+    @describe("track and resolveTracked")
+
+    @it("does nothing when nothing is tracked")
+    function _()
+      entity = m.newBody(50, 0, -50)
+      entity.position.z = 20
+      m.level.resolveTracked(0.1)
+      m.assertClose(20, entity.position.z, "z")
+      m.assertEqual(m.level.getTrackedCount(), 0)
+    end function
+
+    @it("builds a walking body from the options and stands it on the floor")
+    function _()
+      entity = m.newBody(50, 3, -50)
+      m.level.track(entity, 10, m.walking())
+      m.assertTrue(m.level.isTracked(entity))
+      m.assertEqual(m.level.getTrackedCount(), 1)
+      m.assertClose(0, entity.position.y, "y")
+      body = m.level.getTrackedBody(entity)
+      m.assertEqual(body.radius, 10.0)
+      m.assertEqual(body.height, 60.0)
+      m.assertEqual(body.room, 0)
+    end function
+
+    @it("replays the entity's move since the last resolve through the rooms")
+    function _()
+      entity = m.newBody(50, 0, -15)
+      m.level.track(entity, 10, m.walking())
+      entity.position.x = 55
+      entity.position.z = 5
+      m.level.resolveTracked(0.1)
+      ' the whole move leaves the room: x alone fits
+      m.assertClose(55, entity.position.x, "x")
+      m.assertClose(-15, entity.position.z, "z")
+    end function
+
+    @it("remembers the resolved position for the next frame")
+    function _()
+      entity = m.newBody(50, 0, -15)
+      m.level.track(entity, 10, m.walking())
+      entity.position.z = 5
+      m.level.resolveTracked(0.1)
+      entity.position.x = 60
+      m.level.resolveTracked(0.1)
+      m.assertClose(60, entity.position.x, "x")
+      m.assertClose(-15, entity.position.z, "z")
+    end function
+
+    @it("reports a tracked walker's step up in its body's lastResult")
+    function _()
+      entity = m.newBody(95, 0, -50)
+      m.level.track(entity, 10, m.walking())
+      entity.position.x = 105
+      m.level.resolveTracked(0.1)
+      ' into B, whose floor is 10
+      m.assertClose(10, entity.position.y, "y")
+      m.assertClose(10, m.level.getTrackedBody(entity).lastResult.stepHeight, "stepHeight")
+    end function
+
+    @it("lets a walker fall when it hasn't moved")
+    function _()
+      entity = m.newBody(50, 50, -50)
+      m.level.track(entity, 10, m.walking())
+      m.level.resolveTracked(0.1)
+      m.assertClose(49, entity.position.y, "y")
+    end function
+
+    @it("passes flying and blockedRooms to the body")
+    function _()
+      entity = m.newBody(95, 50, -50)
+      m.level.track(entity, 10, {flying: true, blockedRooms: [false, true]})
+      entity.position.x = 105
+      m.level.resolveTracked(0.1)
+      m.assertClose(50, entity.position.y, "y")
+      m.assertTrue(entity.position.x <= 100.5, "x " + entity.position.x.toStr())
+    end function
+
+    @it("trackBody uses a body made already")
+    function _()
+      entity = m.newBody(50, 50, -50)
+      body = new BGE.RoomBody({radius: 10, flying: true})
+      m.level.trackBody(entity, body)
+      m.assertEqual(body.room, 0)
+      entity.position.x = 60
+      m.level.resolveTracked(0.1)
+      m.assertClose(60, body.x, "body x")
+      m.assertClose(50, entity.position.y, "y")
+    end function
+
+    @it("tracking again forgets the move so far, e.g. after a teleport")
+    function _()
+      entity = m.newBody(50, 0, -50)
+      m.level.track(entity, 10, m.walking())
+      entity.position.x = 350
+      m.level.track(entity, 10, m.walking())
+      m.level.resolveTracked(0.1)
+      m.assertClose(350, entity.position.x, "x")
+      m.assertEqual(m.level.getTrackedBody(entity).room, 3)
+      m.assertEqual(m.level.getTrackedCount(), 1)
+    end function
+
+    @it("leaves a body that isn't in a room where it is, and places it once it is")
+    function _()
+      entity = m.newBody(-50, 0, -50)
+      m.level.track(entity, 10, m.walking())
+      m.assertEqual(m.level.getTrackedBody(entity).room, -1)
+      entity.position.x = -40
+      m.level.resolveTracked(0.1)
+      m.assertClose(-40, entity.position.x, "x outside")
+      entity.position.x = 50
+      m.level.resolveTracked(0.1)
+      m.assertEqual(m.level.getTrackedBody(entity).room, 0)
+      m.assertClose(50, entity.position.x, "x inside")
+    end function
+
+    @describe("untrack")
+
+    @it("stops resolving an untracked body")
+    function _()
+      entity = m.newBody(50, 0, -15)
+      m.level.track(entity, 10, m.walking())
+      m.assertTrue(m.level.untrack(entity))
+      m.assertFalse(m.level.untrack(entity))
+      m.assertFalse(m.level.isTracked(entity))
+      m.assertInvalid(m.level.getTrackedBody(entity))
+      entity.position.z = 20
+      m.level.resolveTracked(0.1)
+      m.assertClose(20, entity.position.z, "z")
+    end function
+
+    @it("untrackAll stops tracking everyone")
+    function _()
+      m.level.track(m.newBody(50, 0, -50), 10, m.walking())
+      m.level.track(m.newBody(60, 0, -50), 10, m.walking())
+      m.level.untrackAll()
+      m.assertEqual(m.level.getTrackedCount(), 0)
+    end function
+
+    @it("drops invalidated bodies when it next resolves")
+    function _()
+      gone = m.newBody(50, 0, -50)
+      m.level.track(gone, 10, m.walking())
+      m.level.track(m.newBody(60, 0, -50), 10, m.walking())
+      gone.invalidate()
+      m.level.resolveTracked(0.1)
+      m.assertEqual(m.level.getTrackedCount(), 1)
+    end function
+
+    @it("ignores an invalid body")
+    function _()
+      body = m.newBody(50, 0, -50)
+      body.invalidate()
+      m.level.track(body, 10, m.walking())
+      m.assertEqual(m.level.getTrackedCount(), 0)
+      m.assertFalse(m.level.isTracked(body))
+    end function
+
+  end class
+
+end namespace

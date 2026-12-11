@@ -8,6 +8,9 @@ import "../../sceneFlow/RoomsExitArea.bs"
 import "../../debug/Log.bs"
 import "RoomLevelData.bs"
 import "RoomQueries.bs"
+import "RoomBody.bs"
+import "../../colliders/SolidWorld.bs"
+import "../../colliders/MovementWorld.bs"
 
 namespace BGE
 
@@ -26,6 +29,15 @@ namespace BGE
     optional wallTileWidth as float
     optional wallTileHeight as float
     optional wallTextureFit as BGE.WallTextureFitOptions
+  end interface
+
+  ' A body `BGE.RoomLevel.track()` moves through the rooms. The body's x, y, z are where the
+  ' entity was after the last resolve.
+  interface RoomTrackedBody extends roAssociativeArray
+    entity as BGE.SolidTrackable
+    ' The entity's id when it was tracked: it no longer matches once the entity is invalidated
+    entityId as string
+    body as BGE.RoomBody
   end interface
 
   ' One room of a BGE.RoomLevel: plain data, so it could come from an editor or a file.
@@ -93,6 +105,7 @@ namespace BGE
   ' findRoomNamed(), findRoomById(), getRoomName(), getRoomId(), getRoomProperties(), getRoomCentre(),
   ' getObjects(), raycast(), hasLineOfSight(), findRoomsNear(). A level loaded from a file
   ' (BGE.RoomLevels) also has its unitsPerMetre, textures, properties and objects.
+  ' It's a `BGE.MovementWorld`: a scene's `trackedWorld` can be a room level.
   class RoomLevel
 
     rooms as BGE.Room[]
@@ -162,6 +175,9 @@ namespace BGE
     ' least its wall height (#920)
     private roomHintTop = [] as float[]
     private stackCount as integer = 0
+    ' isFree()'s body, made on first use
+    private freeBody as BGE.RoomBody = invalid
+    protected tracked = [] as BGE.RoomTrackedBody[]
 
     ' The last trace()'s hit: scalars, so a trace allocates nothing
     private traceHit as boolean = false
@@ -516,6 +532,191 @@ namespace BGE
         frontier = nextFrontier
       end for
       return near
+    end function
+
+    ' Moves a body through the rooms by (dx, dy, dz), going room to room only through openings
+    ' it fits. A walker (see `BGE.RoomBody`) tries the whole move, then x only, then z only,
+    ' slides along walls, climbs steps up to its stepUp and falls off bigger drops; it ignores
+    ' dy. A flyer moves in steps no longer than its radius and slides along what stops it.
+    '
+    ' @param {BGE.RoomBody} body placed with `body.placeAt()`
+    ' @param {float} dx
+    ' @param {float} dy
+    ' @param {float} dz
+    ' @param {float} [dt=0] seconds since its last move: pass it for a walker with gravity, which
+    '   never falls with dt 0
+    ' @return {BGE.RoomSlideResult} the body's one result, reused by its next move
+    function moveAndSlide(body as BGE.RoomBody, dx as float, dy as float, dz as float, dt = 0.0 as float) as BGE.RoomSlideResult
+      return body.moveIn(m, dx, dy, dz, dt)
+    end function
+
+    ' The room a body would fit in at (x, y, z) (a walker's feet, a flyer's centre), or -1.
+    ' Doesn't move it. For spawn checks and AI that looks before it moves.
+    '
+    ' @param {BGE.RoomBody} body
+    ' @param {float} x
+    ' @param {float} y
+    ' @param {float} z
+    ' @return {integer} room index or -1
+    function fits(body as BGE.RoomBody, x as float, y as float, z as float) as integer
+      return body.fitsIn(m, x, y, z)
+    end function
+
+    ' Whether a walking body of `radius`, as tall as it is wide and with no step, fits with
+    ' its feet at `position` (see `fits()`). `BGE.MovementWorld`'s.
+    '
+    ' @param {BGE.Math.Vector} position its feet
+    ' @param {float} radius
+    ' @return {boolean}
+    function isFree(position as BGE.Math.Vector, radius as float) as boolean
+      if invalid = m.freeBody
+        m.freeBody = new BGE.RoomBody({radius: radius})
+      end if
+      body = m.freeBody
+      body.radius = radius
+      body.height = radius * 2
+      body.room = -1
+      return body.fitsIn(m, position.x, position.y, position.z) >= 0
+    end function
+
+    ' Starts moving `entity` through the rooms from where it is now: `resolveTracked()` replays
+    ' each move it makes after this through `moveAndSlide()` (and lets a walker fall). Its
+    ' position is a walker's feet (stood on the floor when within stepUp of it) or a flyer's
+    ' centre. Tracking an entity again rebuilds its body and forgets its move so far: do that
+    ' after teleporting it, or the jump is replayed as a move.
+    '
+    ' @param {BGE.SolidTrackable} entity
+    ' @param {float} radius
+    ' @param {BGE.RoomTrackOptions} [options={}] `height`, `stepUp`, `gravity`, `flying`,
+    '   `blockedRooms`, as `BGE.RoomBodyOptions`
+    sub track(entity as BGE.SolidTrackable, radius as float, options = {} as BGE.RoomTrackOptions)
+      if invalid = entity or invalid = entity.id
+        return
+      end if
+      bodyOptions = {radius: radius} as BGE.RoomBodyOptions
+      if invalid <> options
+        bodyOptions.Append(options)
+      end if
+      bodyOptions.radius = radius
+      m.trackBody(entity, new BGE.RoomBody(bodyOptions))
+    end sub
+
+    ' `track()` with a body made already, placed where the entity is now.
+    '
+    ' @param {BGE.SolidTrackable} entity
+    ' @param {BGE.RoomBody} body
+    sub trackBody(entity as BGE.SolidTrackable, body as BGE.RoomBody)
+      if invalid = entity or invalid = entity.id or invalid = body
+        return
+      end if
+      body.placeAt(m, entity.position)
+      entity.position.y = body.y
+      entry = m.findTracked(entity)
+      if invalid = entry
+        entry = {entity: entity, entityId: entity.id} as BGE.RoomTrackedBody
+        m.tracked.push(entry)
+      end if
+      entry.body = body
+    end sub
+
+    ' The body tracking `entity` (its room, grounded, lastResult), or invalid if it isn't
+    ' tracked.
+    '
+    ' @param {BGE.SolidTrackable} entity
+    ' @return {BGE.RoomBody}
+    function getTrackedBody(entity as BGE.SolidTrackable) as BGE.RoomBody
+      entry = m.findTracked(entity)
+      if invalid = entry
+        return invalid
+      end if
+      return entry.body
+    end function
+
+    ' Stops moving `entity` through the rooms.
+    '
+    ' @param {BGE.SolidTrackable} entity
+    ' @return {boolean} true if it was tracked
+    function untrack(entity as BGE.SolidTrackable) as boolean
+      index = m.findTrackedIndex(entity)
+      if index < 0
+        return false
+      end if
+      m.tracked.Delete(index)
+      return true
+    end function
+
+    ' Stops tracking every body.
+    sub untrackAll()
+      m.tracked = []
+    end sub
+
+    ' @param {BGE.SolidTrackable} entity
+    ' @return {boolean} whether `entity` is tracked (an invalidated entity never is)
+    function isTracked(entity as BGE.SolidTrackable) as boolean
+      return invalid <> m.findTracked(entity)
+    end function
+
+    ' @return {integer} how many bodies are tracked, counting invalidated ones not yet dropped by
+    '   `resolveTracked()`
+    function getTrackedCount() as integer
+      return m.tracked.count()
+    end function
+
+    ' Moves every tracked body by its entity's move since the last resolve (or `track()`),
+    ' through the rooms, and lets walkers fall; the entity's position becomes the result. Call
+    ' once a frame after everything has moved the bodies, or set the scene's `trackedWorld` to
+    ' have the game call it. Invalidated entities are dropped.
+    '
+    ' @param {float} [dt=0] seconds since the last resolve, for falling
+    sub resolveTracked(dt = 0.0 as float)
+      for i = m.tracked.count() - 1 to 0 step -1
+        entry = m.tracked[i]
+        if invalid <> entry.entity.id and entry.entity.id = entry.entityId
+          m.resolveTrackedBody(entry, dt)
+        else
+          m.tracked.Delete(i)
+        end if
+      end for
+    end sub
+
+    ' Resolves one tracked body. Override to move some bodies differently.
+    '
+    ' @param {BGE.RoomTrackedBody} entry
+    ' @param {float} dt
+    protected sub resolveTrackedBody(entry as BGE.RoomTrackedBody, dt as float)
+      body = entry.body
+      position = entry.entity.position
+      if body.room < 0
+        ' in no room yet: tries again where the entity is now, without moving it there
+        if body.placeAt(m, position)
+          position.y = body.y
+        end if
+        return
+      end if
+      result = body.moveIn(m, position.x - body.x, position.y - body.y, position.z - body.z, dt)
+      position.x = result.x
+      position.y = result.y
+      position.z = result.z
+    end sub
+
+    private function findTracked(entity as BGE.SolidTrackable) as BGE.RoomTrackedBody
+      index = m.findTrackedIndex(entity)
+      if index < 0
+        return invalid
+      end if
+      return m.tracked[index]
+    end function
+
+    private function findTrackedIndex(entity as BGE.SolidTrackable) as integer
+      if invalid = entity or invalid = entity.id
+        return -1
+      end if
+      for i = 0 to m.tracked.count() - 1
+        if m.tracked[i].entityId = entity.id
+          return i
+        end if
+      end for
+      return -1
     end function
 
     ' options.room, or (when it's left out or -1) the room holding the point.

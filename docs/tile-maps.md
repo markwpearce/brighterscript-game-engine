@@ -273,10 +273,17 @@ override sub onPostUpdate(dt as float)
 end sub
 ```
 
-Or set the scene's `trackedSolidWorld = m.solidWorld` and the game calls
+Or set the scene's `trackedWorld = m.solidWorld` and the game calls
 `resolveTracked()` for you, right after `onPostUpdate()`. It's off until you
 set it. Call it yourself when something has to see the resolved positions in
-the same frame, like a camera that follows the player.
+the same frame, like a camera that follows the player. `trackedWorld` takes any
+`BGE.MovementWorld`, which a room level also is (see
+[Room Levels](/room-levels#movementworld)); the older `trackedSolidWorld` still
+works.
+
+A `SolidWorld` also answers `isFree(position, radius)` (the feet box clear of
+solids) and `hasLineOfSight(from, target)` (no solid between the two points),
+on the x, z ground unless you pass `BGE.SeparationPlane.xy`.
 
 `plane` defaults to `xz`, the ground in a 3D game. Pass `{slide: {cornerNudge:
 0}}` to give a body its own `moveAndSlide()` options. Track a body again after
