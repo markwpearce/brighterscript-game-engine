@@ -1,0 +1,424 @@
+import "../../../math/vector.bs"
+import "RoomMovement.bs"
+import "RoomLevel.bs"
+
+namespace BGE
+
+  ' A body that moves through a `BGE.RoomLevel`'s rooms, going room to room only through
+  ' openings it fits. A walker is a circle with feet: it climbs steps and sills up to `stepUp`,
+  ' needs `height` of clearance under a lintel, slides along walls, and falls off bigger drops
+  ' under `gravity`. A flyer (`flying: true`) is a sphere kept clear of floors, ceilings and
+  ' walls.
+  '
+  ' Place it with `placeAt()`, then move it with `level.moveAndSlide()`, or have the level
+  ' track an entity (`level.track()`). Moving allocates nothing: each body keeps its own scratch
+  ' space and one result it reuses.
+  '
+  ' @example
+  ' u = level.unitsPerMetre
+  ' m.body = new BGE.RoomBody({radius: 0.3 * u, height: 1.8 * u, stepUp: 0.5 * u, gravity: 9.8 * u})
+  ' m.body.placeAt(level, m.position)
+  ' ' each frame:
+  ' result = level.moveAndSlide(m.body, dx, 0, dz, dt)
+  ' m.position.x = result.x
+  ' m.position.y = result.y
+  ' m.position.z = result.z
+  class RoomBody
+
+    radius = 0.0
+    ' A walker's head over its feet
+    height = 0.0
+    ' The highest step or sill a walker climbs
+    stepUp = 0.0
+    ' A walker's fall acceleration (0: every drop is a step)
+    gravity = 0.0
+    flying = false
+    ' Per room index: true where the body may not go
+    blockedRooms = [] as boolean[]
+
+    ' The room it's in (-1 until placed)
+    room = -1
+    x = 0.0
+    ' A walker's feet, a flyer's centre
+    y = 0.0
+    z = 0.0
+    ' A walker's fall speed, units a second downwards
+    fallSpeed = 0.0
+    ' False while a walker falls
+    grounded = true
+    ' What the last move returned (reused by the next one)
+    lastResult as BGE.RoomSlideResult
+
+    ' the walking move being settled, and the rooms its circle touches
+    private moveX = 0.0
+    private moveZ = 0.0
+    private nearRooms = [-1, -1, -1, -1, -1] as integer[]
+    private nearCount = 0
+
+    ' @param {BGE.RoomBodyOptions} options `radius`, and optionally `height` (default radius * 4),
+    '   `stepUp` (0), `gravity` (0), `flying` (false), `blockedRooms`
+    sub new(options as BGE.RoomBodyOptions)
+      m.radius = CSng(options.radius)
+      m.height = m.radius * 4
+      if options.DoesExist("height")
+        m.height = CSng(options.height)
+      end if
+      if options.DoesExist("stepUp")
+        m.stepUp = CSng(options.stepUp)
+      end if
+      if options.DoesExist("gravity")
+        m.gravity = CSng(options.gravity)
+      end if
+      if options.DoesExist("flying")
+        m.flying = options.flying
+      end if
+      if options.DoesExist("blockedRooms") and invalid <> options.blockedRooms
+        m.blockedRooms = options.blockedRooms
+      end if
+      m.lastResult = {x: 0.0, y: 0.0, z: 0.0, room: -1, blocked: false, landed: false, stepHeight: 0.0} as BGE.RoomSlideResult
+    end sub
+
+    ' Puts the body at `position` (a walker's feet, a flyer's centre) and finds its room: to
+    ' start, and after a teleport. A walker within stepUp of its floor stands on it; higher up it
+    ' falls. A flyer keeps its height.
+    '
+    ' @param {BGE.RoomLevel} level
+    ' @param {BGE.Math.Vector} position
+    ' @return {boolean} false if the position is in no room, or only a blocked one: the body's
+    '   room is then -1 and it doesn't move
+    function placeAt(level as BGE.RoomLevel, position as BGE.Math.Vector) as boolean
+      m.x = position.x
+      m.y = position.y
+      m.z = position.z
+      m.fallSpeed = 0
+      m.grounded = true
+      lookY = m.y
+      if not m.flying
+        lookY = m.y + m.stepUp
+      end if
+      found = level.findRoom(m.x, lookY, m.z)
+      if found >= 0 and m.isBlocked(found)
+        found = -1
+      end if
+      m.room = found
+      if found < 0
+        return false
+      end if
+      if not m.flying
+        floor = level.roomFloor[found]
+        if m.y - floor <= m.stepUp
+          m.y = floor
+        else
+          m.grounded = false
+        end if
+      end if
+      return true
+    end function
+
+    ' Moves the body: what `BGE.RoomLevel.moveAndSlide()` calls (use that).
+    '
+    ' @param {BGE.RoomLevel} level
+    ' @param {float} dx
+    ' @param {float} dy ignored for a walker
+    ' @param {float} dz
+    ' @param {float} dt seconds, for a walker's fall
+    ' @return {BGE.RoomSlideResult} this body's lastResult
+    function moveIn(level as BGE.RoomLevel, dx as float, dy as float, dz as float, dt as float) as BGE.RoomSlideResult
+      result = m.lastResult
+      result.blocked = false
+      result.landed = false
+      result.stepHeight = 0
+      if m.room < 0
+        result.blocked = dx <> 0 or dz <> 0 or (m.flying and dy <> 0)
+      else if m.flying
+        m.fly(level, dx, dy, dz)
+      else
+        m.walk(level, dx, dz)
+        m.fall(level, dt)
+      end if
+      result.x = m.x
+      result.y = m.y
+      result.z = m.z
+      result.room = m.room
+      return result
+    end function
+
+    private function isBlocked(room as integer) as boolean
+      return room < m.blockedRooms.count() and m.blockedRooms[room]
+    end function
+
+    ' Flying: added in Task 2.
+    private sub fly(level as BGE.RoomLevel, dx as float, dy as float, dz as float)
+    end sub
+
+    ' Moves by dx, dz if it can, else along x only, then z only.
+    private sub walk(level as BGE.RoomLevel, dx as float, dz as float)
+      if dx = 0 and dz = 0
+        return
+      end if
+      x = m.x
+      z = m.z
+      if m.tryMove(level, x, z, x + dx, z + dz)
+        return
+      end if
+      m.lastResult.blocked = true
+      if dx <> 0
+        if m.tryMove(level, x, z, x + dx, z)
+          return
+        end if
+      end if
+      if dz <> 0
+        m.tryMove(level, x, z, x, z + dz)
+      end if
+    end sub
+
+    ' Moves to nx, nz, pushed out of walls, if the centre gets there from x, z and each radius
+    ' point from the new centre; true if it moved.
+    private function tryMove(level as BGE.RoomLevel, x as float, z as float, nx as float, nz as float) as boolean
+      m.moveX = nx
+      m.moveZ = nz
+      centre = -1
+      reached = 0
+      settled = false
+      for pass = 0 to 2
+        centre = m.reach(level, m.room, x, z, m.moveX, m.moveZ)
+        if centre < 0
+          return false
+        end if
+        reached = m.findNearRooms(level, centre)
+        if not m.pushOutOfWalls(level, m.y, true)
+          ' nothing pushed: centre and near rooms are already those of the final spot
+          settled = true
+          exit for
+        end if
+      end for
+      if not settled
+        centre = m.reach(level, m.room, x, z, m.moveX, m.moveZ)
+        if centre < 0
+          return false
+        end if
+        reached = m.findNearRooms(level, centre)
+        ' still in a wall after the passes (a tight corner): stay
+        if m.pushOutOfWalls(level, m.y, false)
+          return false
+        end if
+      end if
+      if reached < 4
+        return false
+      end if
+      m.room = centre
+      m.x = m.moveX
+      m.z = m.moveZ
+      return true
+    end function
+
+    ' Lists the centre's room and the rooms the four radius points reach (nearRooms); returns
+    ' how many of those points got through.
+    private function findNearRooms(level as BGE.RoomLevel, centre as integer) as integer
+      near = m.nearRooms
+      near[0] = centre
+      count = 1
+      reached = 0
+      r = m.radius
+      x = m.moveX
+      z = m.moveZ
+      for i = 0 to 3
+        px = x
+        pz = z
+        if i = 0
+          px = x + r
+        else if i = 1
+          px = x - r
+        else if i = 2
+          pz = z + r
+        else
+          pz = z - r
+        end if
+        found = m.reach(level, centre, x, z, px, pz)
+        if found >= 0
+          reached++
+          known = false
+          for k = 0 to count - 1
+            if near[k] = found
+              known = true
+            end if
+          end for
+          if not known
+            near[count] = found
+            count++
+          end if
+        end if
+      end for
+      m.nearCount = count
+      return reached
+    end function
+
+    ' Pushes moveX, moveZ out of the near rooms' walls that reach between feet + stepUp and
+    ' feet + height (or, with push false, only checks); true if any wall was inside the radius
+    ' (by more than joinTolerance when only checking).
+    private function pushOutOfWalls(level as BGE.RoomLevel, feet as float, push as boolean) as boolean
+      segments = level.segments
+      portals = level.segmentPortal
+      firsts = level.roomFirstSegment
+      counts = level.roomSegmentCount
+      near = m.nearRooms
+      r = m.radius
+      low = feet + m.stepUp
+      high = feet + m.height
+      limit = r * r
+      if not push
+        slack = r - level.joinTolerance
+        if slack < 0
+          slack = 0
+        end if
+        limit = slack * slack
+      end if
+      hit = false
+      for k = 0 to m.nearCount - 1
+        room = near[k]
+        first = firsts[room]
+        for s = first to first + counts[room] - 1
+          if portals[s] < 0
+            seg = segments[s]
+            if seg.top > low and seg.bottom < high and seg.length > 0
+              qx = seg.bx - seg.ax
+              qz = seg.bz - seg.az
+              t = ((m.moveX - seg.ax) * qx + (m.moveZ - seg.az) * qz) / (qx * qx + qz * qz)
+              if t < 0
+                t = 0
+              else if t > 1
+                t = 1
+              end if
+              dx = m.moveX - (seg.ax + qx * t)
+              dz = m.moveZ - (seg.az + qz * t)
+              d2 = dx * dx + dz * dz
+              if d2 < limit
+                hit = true
+                if push
+                  dist = Sqr(d2)
+                  if dist > 0.01
+                    m.moveX += dx / dist * (r - dist)
+                    m.moveZ += dz / dist * (r - dist)
+                  else
+                    m.moveX += seg.normalX * r
+                    m.moveZ += seg.normalZ * r
+                  end if
+                end if
+              end if
+            end if
+          end if
+        end for
+      end for
+      return hit
+    end function
+
+    ' The room the line from (ox, oz) in room `from` to (px, pz) ends in, going through
+    ' openings the walker fits (at most three), or -1 if a wall, a sill too high, a lintel too
+    ' low or a blocked room stops it.
+    private function reach(level as BGE.RoomLevel, from as integer, ox as float, oz as float, px as float, pz as float) as integer
+      segments = level.segments
+      portals = level.segmentPortal
+      openBottom = level.segmentOpenBottom
+      openTop = level.segmentOpenTop
+      firsts = level.roomFirstSegment
+      counts = level.roomSegmentCount
+      floors = level.roomFloor
+      blocked = m.blockedRooms
+      blockedCount = blocked.count()
+      feet = m.y
+      sill = feet + m.stepUp
+      head = m.height
+      room = from
+      rx = px - ox
+      rz = pz - oz
+      ' where along o->p the last crossing was, and the room it left
+      lastT = -0.001
+      previous = -1
+      for hop = 0 to 3
+        if level.containsPoint(room, px, pz)
+          return room
+        end if
+        nextRoom = -1
+        nextT = 2.0
+        first = firsts[room]
+        for s = first to first + counts[room] - 1
+          target = portals[s]
+          if target >= 0 and target <> room and target <> previous and openBottom[s] <= sill
+            allowed = true
+            if target < blockedCount
+              allowed = not blocked[target]
+            end if
+            if allowed
+              standY = feet
+              if floors[target] > standY
+                standY = floors[target]
+              end if
+              if openTop[s] >= standY + head
+                seg = segments[s]
+                ' o + t r = a + u q: crosses if t and u are both in 0..1; the first crossing
+                ' after the last one is the way on
+                qx = seg.bx - seg.ax
+                qz = seg.bz - seg.az
+                wx = seg.ax - ox
+                wz = seg.az - oz
+                denom = rx * qz - rz * qx
+                if denom <> 0
+                  t = (wx * qz - wz * qx) / denom
+                  u = (wx * rz - wz * rx) / denom
+                  if t >= lastT and t < nextT and t <= 1.001 and u >= -0.001 and u <= 1.001
+                    nextRoom = target
+                    nextT = t
+                  end if
+                end if
+              end if
+            end if
+          end if
+        end for
+        if nextRoom < 0
+          return -1
+        end if
+        previous = room
+        room = nextRoom
+        lastT = nextT
+      end for
+      return -1
+    end function
+
+    ' Settles the feet on the room's floor: steps up and down (to stepUp) at once, bigger drops
+    ' fall with gravity (with none, every drop is a step).
+    private sub fall(level as BGE.RoomLevel, dt as float)
+      floor = level.roomFloor[m.room]
+      before = m.y
+      wasGrounded = m.grounded
+      fell = false
+      if m.y < floor
+        m.y = floor
+        m.fallSpeed = 0
+        m.grounded = true
+      else if m.y > floor
+        if m.gravity <= 0 or (m.grounded and m.y - floor <= m.stepUp)
+          m.y = floor
+          m.fallSpeed = 0
+          m.grounded = true
+        else
+          fell = true
+          m.grounded = false
+          m.fallSpeed += m.gravity * dt
+          m.y -= m.fallSpeed * dt
+          if m.y <= floor
+            m.y = floor
+            m.fallSpeed = 0
+            m.grounded = true
+          end if
+        end if
+      end if
+      if fell or not wasGrounded
+        m.lastResult.landed = m.grounded
+      else
+        m.lastResult.stepHeight = m.y - before
+      end if
+    end sub
+
+  end class
+
+end namespace
