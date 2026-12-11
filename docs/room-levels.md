@@ -308,6 +308,7 @@ after `onPostUpdate()`, with the frame's time:
 
 ```brighterscript
 override sub onCreate(args as roAssociativeArray)
+  u = m.level.unitsPerMetre
   m.trackedWorld = m.level
   m.level.track(m.player, 0.3 * u, {height: 1.8 * u, stepUp: 0.5 * u, gravity: 9.8 * u})
 end sub
