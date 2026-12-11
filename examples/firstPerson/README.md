@@ -174,7 +174,7 @@ either way OK restarts. On the tour (`tour=1`) the player takes no damage.
 Two more kinds extend `Drone` (a level's drone entry takes `type: 'rammer'` or `'heavy'`; the
 ship has only drones):
 
-- **Rammer** (`Rammer.bs`, an 8-triangle orange dart from `EnemyModels.bs`): one hit downs it.
+- **Rammer** (`Rammer.bs`, a 16-triangle grey dart with red fins, from `EnemyModels.bs`): one hit downs it.
   Alert, it shakes and whines for 0.7 s, then charges at 7 m/s, homing on you but turning at
   only 2.2 rad/s, so a late sidestep makes it overshoot. It blows up within 0.8 m for 20 damage;
   a wall stops it and it winds up again. Shoot it during the wind-up, or dodge.
