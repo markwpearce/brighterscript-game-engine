@@ -89,3 +89,7 @@ PR merges, and saved beside this file as `2026-12-10-room-level-toolkit-plan-<n>
   blocked, only kept its height.
 - The Express A/B (firstPerson `level=3 tour=1 perf=1`) for movement moved here from Plan 3:
   until firstPerson uses `RoomBody`, the A/B can't measure it.
+- firstPerson's level scripts return game keys (`title`, `player`, `drones`, `lights`, `tour`, …);
+  `bge-rooms build` rejects those, so they move to `properties()` and `object()`.
+- Plan 4 deferred: `poly` rounds points to millimetres after its convexity check; the design's
+  "snap" step (Plan 5's importers need it).
