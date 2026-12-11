@@ -141,7 +141,8 @@ end if
 
 The direction needn't be unit length. A ray starting outside every room hits at once
 (distance 0). Above a sky room's walls a ray stops at the room's edge (`hit.segment` -1), and
-a ray going up out of a sky room passes through any room over it, so bridges aren't hit.
+a ray going up out of a sky room passes through any room over it, so bridges aren't hit
+(unless it leaves through an opening taller than the sky room's walls, into the room beyond).
 `BGE.RoomQueryOptions` takes:
 
 | Option | Meaning |
