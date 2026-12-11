@@ -57,30 +57,53 @@ test('textureNamesUsed lists room, default-free and edge textures', () => {
   assert.deepEqual([...used].sort(), ['glass', 'pipes']);
 });
 
-test('field names ignore case, as the engine\'s associative arrays do', () => {
+test('fields the engine checks with doesExist() or aa[name] match case exactly', () => {
+  const room = { name: 'a', outline: [[0, 0], [4, 0], [4, -4], [0, -4]], floor: 0, ceiling: 3 };
+  // under another case doesExist() is false, so the engine treats each as absent
+  const ignored = [
+    { rooms: [room], Objects: 5 },
+    { rooms: [room], Version: 2 },
+    { rooms: [room], Format: 'x' },
+    { rooms: [room], UnitsPerMetre: 0 },
+    { rooms: [{ ...room, ID: 1.5 }] },
+    { rooms: [{ ...room, Properties: 1 }] },
+    { rooms: [{ ...room, WallTexture: 'b' }], textures: { a: 'a.png' } },
+    { rooms: [{ ...room, WallTextureFit: { anchor: 'x' } }] },
+    { rooms: [room], defaults: { WallTexture: 'b' }, textures: { a: 'a.png' } },
+    { rooms: [room], objects: [{ type: 't', X: 'a' }] },
+    { rooms: [room], objects: [{ type: 't', ID: 'a' }] },
+    { rooms: [room], objects: [{ type: 't', Heading: 'a' }] },
+    { rooms: [room], objects: [{ type: 't', Properties: 1 }] },
+    { rooms: [room], objects: [{ type: 't', Room: 'nope' }] }
+  ];
+  for (const data of ignored) {
+    assert.deepEqual(validateLevel(data).errors, [], JSON.stringify(data));
+  }
+});
+
+test('fields the engine reads with dot access ignore case, the first match winning', () => {
   const room = { name: 'a', outline: [[0, 0], [4, 0], [4, -4], [0, -4]], floor: 0, ceiling: 3 };
   const cases = [
-    [{ rooms: [room], Objects: 5 }, 'objects must be an array'],
-    [{ rooms: [room], Version: 2 }, 'version 2 is newer than this engine reads (1)'],
-    [{ rooms: [room], Format: 'x' }, 'format must be "bge-rooms"'],
-    [{ rooms: [room], UnitsPerMetre: 0 }, "room data's unitsPerMetre must be a number above 0"],
-    [{ rooms: [{ ...room, ID: 1.5 }] }, 'room "a": id must be a whole number, 0 or more'],
-    [{ rooms: [{ ...room, Properties: 1 }] }, 'room "a": properties must be an object'],
-    [{ rooms: [room], objects: [{ type: 't', X: 'a' }] }, 'object 0: x must be a number'],
-    [{ rooms: [room], objects: [{ type: 't', Room: 'nope' }] }, 'object 0: no room "nope"'],
-    [{ rooms: [{ ...room, WallTexture: 'b' }], textures: { a: 'a.png' } }, 'room "a": unknown wallTexture "b"'],
-    [{ rooms: [room], Defaults: { wallTexture: 'b' }, textures: { a: 'a.png' } }, 'room "a": unknown wallTexture "b"']
+    [{ rooms: [room], Defaults: { wallTexture: 'b' }, textures: { a: 'a.png' } }, 'room "a": unknown wallTexture "b"'],
+    [{ rooms: [room], Textures: { a: '' } }, 'texture a: needs an image path'],
+    [{ rooms: [{ ...room, Edges: [{ Index: 9 }] }] }, 'room "a": edge index 9 is outside the outline'],
+    [{ rooms: [{ ...room, edges: [{ index: 0, WallTexture: 'b' }] }], textures: { a: 'a.png' } }, 'room "a" edge 0: unknown wallTexture "b"'],
+    // the value is read by dot access once doesExist() finds the exact name
+    [{ rooms: [{ ...room, ID: 'x', id: 1 }] }, 'room "a": id must be a whole number, 0 or more'],
+    [{ rooms: [room], objects: [{ type: 't', Heading: 'x', heading: 1 }] }, 'object 0: heading must be a number'],
+    [{ Rooms: [{ Name: 'a', Outline: [[0, 0], [4, 0], [4, -4], [0, -4]], Floor: 3, Ceiling: 1 }] }, 'room "a": ceiling must be above floor']
   ];
   for (const [data, error] of cases) {
     assert.deepEqual(validateLevel(data).errors, [error], JSON.stringify(data));
   }
+  assert.deepEqual(validateLevel({ rooms: [{ ...room, id: 1, ID: 'x' }] }).errors, []);
   const upper = { Rooms: [{ Name: 'a', Outline: [{ X: 0, Z: 0 }, [4, 0], [4, -4]], Floor: 0, Ceiling: 3 }] };
   assert.deepEqual(validateLevel(upper).errors, []);
 });
 
 test('wallTextureFit keys and values match case exactly, as the engine checks them', () => {
   const room = { name: 'a', outline: [[0, 0], [4, 0], [4, -4], [0, -4]], floor: 0, ceiling: 3 };
-  assert.deepEqual(validateLevel({ rooms: [{ ...room, WallTextureFit: { VerticalFit: 'repeat' } }] }).errors,
+  assert.deepEqual(validateLevel({ rooms: [{ ...room, wallTextureFit: { VerticalFit: 'repeat' } }] }).errors,
     ['room "a": unknown wallTextureFit field "VerticalFit"']);
   assert.deepEqual(validateLevel({ rooms: [{ ...room, wallTextureFit: { verticalFit: 'Repeat' } }] }).errors,
     ['room "a": unknown wallTextureFit.verticalFit "Repeat"']);

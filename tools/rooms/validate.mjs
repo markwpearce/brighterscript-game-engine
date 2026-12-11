@@ -17,20 +17,15 @@ const FIT_VALUES = {
 export const isNumber = (v) => typeof v === 'number' && Number.isFinite(v);
 export const isString = (v) => typeof v === 'string';
 export const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-// The engine reads ParseJson associative arrays, whose keys ignore case, so field names are
-// looked up the same way (the last match wins, as a repeated key overwrites). Only fit keys and
-// values are compared exactly, as the engine's readFit does.
+// Field-name case follows how the engine reads each field of a ParseJson associative array
+// (measured on a device; brs-cli agrees): doesExist() and aa[name] match case exactly, so a
+// field only present under another case counts as absent there (hasExact, then o[name]); dot
+// access (aa.name) ignores case and gives the first matching key (get). Fit keys and values
+// are compared exactly, as the engine's readFit does.
 function keyOf(o, k) {
   const lower = k.toLowerCase();
-  let found;
-  for (const key of Object.keys(o)) {
-    if (key.toLowerCase() === lower) {
-      found = key;
-    }
-  }
-  return found;
+  return Object.keys(o).find((key) => key.toLowerCase() === lower);
 }
-const has = (o, k) => keyOf(o, k) !== undefined;
 const get = (o, k) => {
   const key = keyOf(o, k);
   return key === undefined ? undefined : o[key];
@@ -129,7 +124,7 @@ export function textureNamesUsed(data) {
       continue;
     }
     for (const field of ['wallTexture', 'floorTexture', 'ceilingTexture']) {
-      const name = get(room, field);
+      const name = pick(room, {}, field);
       if (isString(name) && name !== '') {
         used.add(name);
       }
@@ -146,10 +141,10 @@ export function textureNamesUsed(data) {
 }
 
 function checkHeader(data, errors) {
-  if (has(data, 'format') && !(isString(get(data, 'format')) && get(data, 'format') === FORMAT)) {
+  if (hasExact(data, 'format') && !(isString(get(data, 'format')) && get(data, 'format') === FORMAT)) {
     errors.push(`format must be "${FORMAT}"`);
   }
-  if (has(data, 'version')) {
+  if (hasExact(data, 'version')) {
     if (!isNumber(get(data, 'version'))) {
       errors.push('version must be a number');
     } else if (get(data, 'version') > VERSION) {
@@ -188,7 +183,7 @@ function roomsFromData(data, errors, known) {
     errors.push('room data has no rooms');
     return [];
   }
-  if (has(data, 'unitsPerMetre') && !(isNumber(get(data, 'unitsPerMetre')) && get(data, 'unitsPerMetre') > 0)) {
+  if (hasExact(data, 'unitsPerMetre') && !(isNumber(get(data, 'unitsPerMetre')) && get(data, 'unitsPerMetre') > 0)) {
     errors.push("room data's unitsPerMetre must be a number above 0");
     return [];
   }
@@ -224,11 +219,11 @@ function readPoint(src) {
 }
 
 function pick(src, defaults, field) {
-  if (has(src, field)) {
-    return get(src, field);
+  if (hasExact(src, field)) {
+    return src[field];
   }
-  if (has(defaults, field)) {
-    return get(defaults, field);
+  if (hasExact(defaults, field)) {
+    return defaults[field];
   }
   return undefined;
 }
@@ -313,7 +308,7 @@ function buildRoom(src, index, defaults, defaultFit, known, errors) {
     return null;
   }
   const room = { name: isString(get(src, 'name')) ? get(src, 'name') : undefined, id: undefined };
-  if (has(src, 'id')) {
+  if (hasExact(src, 'id')) {
     const id = get(src, 'id');
     if (isNumber(id) && id === Math.trunc(id) && id >= 0) {
       room.id = id;
@@ -321,7 +316,7 @@ function buildRoom(src, index, defaults, defaultFit, known, errors) {
       errors.push(`${label}: id must be a whole number, 0 or more`);
     }
   }
-  if (has(src, 'properties') && !isObject(get(src, 'properties'))) {
+  if (hasExact(src, 'properties') && !isObject(get(src, 'properties'))) {
     errors.push(`${label}: properties must be an object`);
   }
   for (const field of ['wallTexture', 'floorTexture', 'ceilingTexture']) {
@@ -334,7 +329,7 @@ function buildRoom(src, index, defaults, defaultFit, known, errors) {
       checkTexture(value, field, known, label, errors);
     }
   }
-  if (has(src, 'wallTextureFit') && get(src, 'wallTextureFit') !== null) {
+  if (hasExact(src, 'wallTextureFit') && get(src, 'wallTextureFit') !== null) {
     readFit(get(src, 'wallTextureFit'), defaultFit || {}, label, errors);
   }
   if (Array.isArray(get(src, 'edges'))) {
@@ -389,7 +384,7 @@ function assignRoomIds(rooms, errors) {
 }
 
 function objectsFromData(data, rooms, errors) {
-  if (!isObject(data) || !has(data, 'objects')) {
+  if (!isObject(data) || !hasExact(data, 'objects')) {
     return;
   }
   if (!Array.isArray(get(data, 'objects'))) {
@@ -423,7 +418,7 @@ function buildObject(src, rooms, label, errors) {
     errors.push(`${label}: needs a type`);
   }
   let id = -1;
-  if (has(src, 'id')) {
+  if (hasExact(src, 'id')) {
     const value = get(src, 'id');
     if (isNumber(value) && value === Math.trunc(value) && value >= 0) {
       id = value;
@@ -432,17 +427,17 @@ function buildObject(src, rooms, label, errors) {
     }
   }
   for (const axis of ['x', 'y', 'z']) {
-    if (has(src, axis) && !isNumber(get(src, axis))) {
+    if (hasExact(src, axis) && !isNumber(src[axis])) {
       errors.push(`${label}: ${axis} must be a number`);
     }
   }
-  if (has(src, 'heading') && !isNumber(get(src, 'heading'))) {
+  if (hasExact(src, 'heading') && !isNumber(get(src, 'heading'))) {
     errors.push(`${label}: heading must be a number`);
   }
-  if (has(src, 'properties') && !isObject(get(src, 'properties'))) {
+  if (hasExact(src, 'properties') && !isObject(get(src, 'properties'))) {
     errors.push(`${label}: properties must be an object`);
   }
-  if (has(src, 'room') && findRoomRef(get(src, 'room'), rooms) < 0) {
+  if (hasExact(src, 'room') && findRoomRef(get(src, 'room'), rooms) < 0) {
     errors.push(`${label}: no room ${JSON.stringify(get(src, 'room'))}`);
   }
   return errors.length > start ? null : id;
