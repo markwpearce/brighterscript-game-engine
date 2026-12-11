@@ -120,6 +120,44 @@ load the names already in `options.textures`: it uses your regions for them and 
 | A room's name, id, properties | `getRoomName(r)`, `getRoomId(r)`, `getRoomProperties(r)` |
 | The level's own data | `level.properties`, `level.unitsPerMetre`, `level.textures` |
 | Objects | `getObjects(type)`, `getSpawnPoints()`, `getLights()`, `getExitAreas()` |
+| The nearest wall, floor or ceiling along a ray | `raycast(origin, direction, maxDistance, options)` |
+
+### Rays
+
+`raycast()` walks the ray room to room: through an opening only where the opening's height
+holds the line, up and out of a sky room. It gives a `BGE.RoomRaycastHit` or `invalid`:
+
+```brighterscript
+hit = level.raycast(eye, aim, 2000, {room: m.room})
+if invalid <> hit
+  ' hit.point, hit.distance, hit.normal, hit.room
+  ' hit.surface: BGE.RoomSurfaceKind.wall, .floor or .ceiling
+  ' hit.segment: the wall segment (level.segments), -1 for floors and ceilings
+end if
+```
+
+The direction needn't be unit length. A ray starting outside every room hits at once
+(distance 0). `BGE.RoomQueryOptions` takes:
+
+| Option | Meaning |
+| --- | --- |
+| `room` | the room the ray starts in, if you know it, saving a lookup |
+| `passRooms` | rooms the ray leaves the level through, with no hit (open space) |
+| `blockedRooms` | rooms never entered: their openings are walls |
+
+`passRooms` and `blockedRooms` hold one boolean per room, indexed by room. Build them once,
+for example from room properties:
+
+```brighterscript
+m.space = []
+for r = 0 to level.rooms.count() - 1
+  m.space.push(level.getRoomProperties(r).space = true)
+end for
+m.shotOptions = {passRooms: m.space}
+```
+
+Queries made every frame should pass an options AA kept from frame to frame, and set its
+`room` before each call.
 
 Spawns and exits plug into the engine's scene flow as they do elsewhere:
 
