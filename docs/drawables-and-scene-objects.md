@@ -456,13 +456,35 @@ m.label.setAnchor(0.5, 1)
 m.addDrawable("label", m.label)
 ```
 
-The text is drawn into its own bitmap, which is only redrawn when `text`, `textColor` or
-`alignment` changes. Assign `text` directly to change it. To change the font, call `setFont()`:
+The text is drawn into its own bitmap, which is only redrawn when `text`, `textColor`'s RGB,
+the shadow or `alignment` changes. Assign `text` directly to change it. To change the font, call `setFont()`:
 a plain assignment to `font` isn't noticed. `textColor` is packed **RGBA** (white by default),
 and the result is tinted by `color` like any drawable, so leaving `textColor` white and setting
 `color` works well. `alignment` (`BGE.UI.HorizAlignment`) aligns the lines of a multi-line
 string (split on `Chr(10)`). Text draws through `SceneObjectText`, a billboard, so it takes the
 usual draw modes and `setAnchor()`.
+
+To keep text readable over pale or busy backgrounds, give it a drop shadow. It is drawn into the
+same bitmap, so it costs nothing extra per frame:
+
+```brighterscript
+m.label.setShadow(2) ' 2 pixels right and down, in BGE.Colors.Black
+m.label.setShadow(3, &h402010FF) ' or any color
+```
+
+The shadow is drawn opaque (its color's alpha is ignored), like the text.
+
+The image grows by the offset, so `getSize()` includes the shadow. `textColor`'s alpha fades the
+text and its shadow together as the image is drawn, rather than when it's drawn into the bitmap
+(see-through text drawn onto a clear bitmap fades twice), so fading text by its alpha doesn't
+redraw it. To draw the image yourself, as UI widgets do, take it from `getTextImage()` and blit
+it with `getImageRGBA()`:
+
+```brighterscript
+renderer.drawObject(x, y, m.text.getTextImage(), m.text.getImageRGBA())
+```
+
+`BGE.UI.Label` has the same `setShadow()`.
 
 ## SceneObjectDrawMode
 
@@ -1672,11 +1694,57 @@ or turns, since the world's lights move in camera space; set `isShaded = false` 
 doesn't need the world's lighting. Lights are followed only while something in the layer is shaded.
 
 A held model that bobs redraws in full every frame, and that adds up: examples/firstPerson's
-textured gun, at 100 faces, cost about 17 ms a frame on a Roku Ultra unshaded and 30 ms shaded. It
-bakes the model instead (a `Renderer` on its own bitmap, then the cropped picture as an `Image` in
-the layer at the model's depth, scaled to cover the same pixels), lit by the world's lights, and
-bakes again only on entering another lighting area: a one-off ~40 ms hitch on an Ultra. A device
-runs bitmap draws later, so it keeps each replaced bake's bitmaps referenced for a few frames.
+textured gun, at 100 faces, cost about 17 ms a frame on a Roku Ultra unshaded and 30 ms shaded.
+Bake it instead with a `BakedViewModel`.
+
+### Baked view models (`BakedViewModel`)
+
+A `BakedViewModel` draws a held model once, at rest, into a bitmap, and shows that picture as an
+`Image` in the view layer at the model's depth, scaled to cover the same pixels. Each frame is
+then one blit. Pose the model in camera space as you would for the view layer, but don't add it:
+
+```brighterscript
+gun = new BGE.DrawableModel(invalid, m.game.get3dModel("gun"))
+gun.offset = BGE.Math.VectorOps.create(20, -20, -80)
+gun.rotation = BGE.Math.VectorOps.create(0, BGE.Math.PI, 0)
+gun.isShaded = true ' lit bakes only
+m.baked = new BGE.BakedViewModel(m.game, gun, m.camera, {lit: true, tint: true})
+m.baked.lightZone = m.zoneAt(m.camera.position) ' before start(), or the first zone bakes again
+m.baked.start()
+
+' each frame, in the entity's onUpdate()
+m.baked.lightZone = m.zoneAt(m.camera.position) ' -1 when not known
+m.baked.update(dt, walkPace) ' walkPace 0-1: fresh bakes fade in quicker at a walk
+m.baked.moveFromRest(0, bobY, recoilZ)
+
+' and in onDestroy() and onChangeScene()
+m.baked.destroy()
+```
+
+The picture can move (`moveFromRest()`) but not tip or turn; a recoil that tips the barrel shows
+as a small rise instead. Things drawn beside it in full light, like arms, can take
+`getLightColor()` to match it.
+
+With `lit`, each bake is lit by the scene's lights moved into the eye's space, as they fall on the
+eye then. It bakes again when `lightZone` changes (a zone being whatever areas share a light: a
+room, or rooms joined by stairs and doorways; `zoneSettleSeconds` stops it baking twice while you
+linger in a doorway), and the new bake cross-fades in over the old, never more than two at once.
+With `relight` it also bakes again once the view turns or the eye moves far enough, per quality
+level (`relightPolicies`; by default only at Medium and up). With `tint` the picture's colour
+follows the light at the eye every frame between bakes, eased: a lit bake is drawn
+`tintHeadroom` brighter for the tint to darken, and below `flatBelow` (Medium) it's drawn flat in
+full white and lit by the tint alone, so it never bakes again on a zone change. Pass the entity's
+`onQualityChanged()` on to `baked.onQualityChanged()` so it rebakes when that switches.
+`tintLift` (0-1) lifts the tint toward full at once, for a muzzle flash; `ignoreLight()` leaves
+the held item's own light out of bakes.
+
+> **Cost.** A lit bake keeps its canvas and renderer for the next (a few MB of texture memory),
+> which brings a bake from ~90 ms to ~42 ms on a Roku Ultra. A bake is still a hitch: keep relight
+> policies loose. The canvas is as tall as the game's but only as wide as the model's bounds need
+> (`boundsMin`/`boundsMax`, default its vertex bounds).
+
+> **Out of texture memory.** `start()` and `rebake()` return false when a bitmap can't be made;
+> the bake already shown stays.
 
 ## Freestanding walls (`DrawableWall`)
 

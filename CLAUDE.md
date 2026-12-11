@@ -20,7 +20,7 @@ Topic rules live in `.claude/rules/` and load when you touch matching files. Bef
 
 - No single-line `if` (bslint `inline-if-style: never`).
 - **Always `import` files whose symbols you use** — SceneGraph component scopes aren't ambient (`cannot-find-name`).
-- **Real types**, not `as object`/`as dynamic`: classes, `interface X extends roAssociativeArray`, native types, typed casts. Options bags are interfaces with `optional` fields (iterate `.Keys()`). `sub(...)` callback types need `as void`. No `invalid` in unions — use `as dynamic`. Cast computed integers to enums.
+- **Real types**, not `as object`/`as dynamic`: classes, `interface X extends roAssociativeArray`, native types, typed casts. Options bags are interfaces with `optional` fields (iterate `.Keys()` with `m[key] = options[key]`, or read `options.someField`: a device's `Keys()` lowercases names, so never compare a key to a camelCase string). `sub(...)` callback types need `as void`. No `invalid` in unions — use `as dynamic`. Cast computed integers to enums.
 - **`continue for` after an inner loop in the same loop body crashed on device** ("non-numeric array index"; headless tests pass). Use an `if` block instead.
 - **`??` compiles to an inline anonymous function** (created and called per use: tens of µs on an Express). Never in per-frame/per-object code; read into a local and `if invalid = x` instead.
 - **`=` between two objects crashes at runtime** (Type Mismatch; bsc misses it, casts don't help). Compare an id/scalar.

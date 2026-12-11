@@ -23,11 +23,19 @@ namespace BGE
     ' The Horizontal alignment for the text
     alignment as BGE.UI.HorizAlignment = BGE.UI.HorizAlignment.left
 
-    ' The color the text is drawn in
+    ' The color the text is drawn in (RGBA). Its alpha fades the text as it's blitted (see getImageRGBA()).
     textColor as integer = BGE.Colors.White
+
+    ' Pixels right and down to draw a drop shadow behind the text, so it reads on any background. 0 draws none.
+    shadowOffset as integer = 0
+
+    ' The drop shadow's color (RGBA). Its alpha is ignored: the shadow fades with the text, by textColor's alpha.
+    shadowColor as integer = BGE.Colors.Black
 
     protected lastTextValue as string = ""
     protected lastTextColor as integer = BGE.Colors.White
+    protected lastShadowOffset as integer = 0
+    protected lastShadowColor as integer = BGE.Colors.Black
     protected tempCanvas as roBitmap = invalid
     protected tempRegion as roRegion = invalid
     protected lastAlignment as BGE.UI.HorizAlignment = BGE.UI.HorizAlignment.left
@@ -59,7 +67,7 @@ namespace BGE
     ' Replaces this drawable's font and forces the cached text image to be
     ' re-rendered on the next getTextImage() call - a plain assignment to
     ' `font` wouldn't be picked up otherwise, since the cache in
-    ' getTextImage() only dirty-checks text/textColor.
+    ' getTextImage() doesn't dirty-check the font.
     '
     ' @param {roFont} font
     ' @return {void}
@@ -68,21 +76,46 @@ namespace BGE
       m.shouldRedraw = true
     end sub
 
+    ' Draws the text in this color and drop shadow from now on.
+    '
+    ' @param {integer} offset pixels right and down; 0 draws no shadow
+    ' @param {integer} [rgba=BGE.Colors.Black] its alpha is ignored; the shadow fades with the text
+    sub setShadow(offset as integer, rgba = BGE.Colors.Black as integer)
+      m.shadowOffset = offset
+      m.shadowColor = rgba
+    end sub
+
+    ' The text (and its drop shadow) drawn into a reused bitmap, redrawn only when the text, font,
+    ' alignment, shadow's RGB or textColor's RGB changes. The text is drawn opaque: blit it with
+    ' getImageRGBA() to fade it by textColor's alpha.
+    '
+    ' @return {roRegion}
     function getTextImage() as roRegion
-      if m.text = m.lastTextValue and m.textColor = m.lastTextColor and m.alignment = m.imageAlignment and invalid <> m.tempRegion and not m.shouldRedraw
+      ' alpha fades in the blit, so changing only alpha doesn't redraw
+      opaqueColor = m.textColor or &hFF
+      ' the shadow is drawn opaque too: see-through text drawn onto a clear bitmap fades twice
+      opaqueShadow = m.shadowColor or &hFF
+      if m.text = m.lastTextValue and opaqueColor = m.lastTextColor and m.alignment = m.imageAlignment and m.shadowOffset = m.lastShadowOffset and opaqueShadow = m.lastShadowColor and invalid <> m.tempRegion and not m.shouldRedraw
         return m.tempRegion
       end if
       m.imageAlignment = m.alignment
       m.lastTextValue = m.text
-      m.lastTextColor = m.textColor
-      m.width = 0
+      m.lastTextColor = opaqueColor
+      m.lastShadowOffset = m.shadowOffset
+      m.lastShadowColor = opaqueShadow
+      shadow = 0
+      if m.shadowOffset > 0
+        shadow = m.shadowOffset
+      end if
+      textWidth = 0
       for each textLine in m.text.split(Chr(10))
         lineWidth = m.font.GetOneLineWidth(textLine, TEXT_MAX_LINE_SIZE)
-        if lineWidth > m.width
-          m.width = lineWidth
+        if lineWidth > textWidth
+          textWidth = lineWidth
         end if
       end for
-      m.height = m.font.GetOneLineHeight() * BGE.getNumberOfLinesInAString(m.text)
+      m.width = textWidth + shadow
+      m.height = m.font.GetOneLineHeight() * BGE.getNumberOfLinesInAString(m.text) + shadow
 
       ' Reuses the bitmap while the text still fits in it.
       if m.tempCanvas = invalid or m.width + 1 > m.tempCanvas.GetWidth() or m.height + 1 > m.tempCanvas.GetHeight()
@@ -97,26 +130,52 @@ namespace BGE
         return invalid
       end if
       m.tempRegion.clear(0)
-      horizOffset = 0
-      if m.alignment = "left"
-      else if m.alignment = "center"
-        horizOffset = m.width / 2
-      else if m.alignment = "right"
-        horizOffset = m.width
+      if shadow > 0
+        m.drawTextLines(m.tempRegion, textWidth, shadow, opaqueShadow)
       end if
-      'm.owner.game.canvas.renderer.drawRectangleOutlineTo(m.tempRegion, 0, 0, m.width, m.height, BGE.Colors.RED)
-      game = m.getGame()
-      if invalid <> game
-        game.canvas.renderer.DrawTextTo(m.tempRegion, m.text, horizOffset, 0, m.textColor, m.font, m.alignment)
-      else
-        ' The region is exactly the text's width, so every alignment lands at x = 0.
-        m.tempRegion.DrawText(m.text, 0, 0, m.textColor, m.font)
-      end if
+      m.drawTextLines(m.tempRegion, textWidth, 0, opaqueColor)
       ' drawn from with its draws still queued, a device never frees it (#806)
       m.tempCanvas.Finish()
       m.shouldRedraw = false
       return m.tempRegion
     end function
+
+    ' The color to blit getTextImage() with: white, faded by textColor's alpha, times `tint`.
+    '
+    ' @param {integer} [tint=-1] RGBA to tint by; -1 is untinted
+    ' @return {integer} RGBA, -1 when neither tints nor fades
+    function getImageRGBA(tint = -1 as integer) as integer
+      alpha = m.textColor and &hFF
+      if alpha = &hFF
+        return tint
+      end if
+      if tint = -1
+        return &hFFFFFF00 + alpha
+      end if
+      return (tint and &hFFFFFF00) + Int((tint and &hFF) * alpha / 255)
+    end function
+
+    ' In the world, the text fades by textColor's alpha as well as the drawable's own.
+    override function getFillColorRGBA(ignoreColor = false as boolean) as integer
+      return m.getImageRGBA(super.getFillColorRGBA(ignoreColor))
+    end function
+
+    ' The text's lines, `offset` pixels right and down, aligned within `textWidth`.
+    private sub drawTextLines(region as roRegion, textWidth as integer, offset as integer, rgba as integer)
+      horizOffset = 0
+      if m.alignment = "center"
+        horizOffset = textWidth / 2
+      else if m.alignment = "right"
+        horizOffset = textWidth
+      end if
+      game = m.getGame()
+      if invalid <> game
+        game.canvas.renderer.DrawTextTo(region, m.text, horizOffset + offset, offset, rgba, m.font, m.alignment)
+      else
+        ' Without a game the whole string draws from the left edge: alignment and multi-line text need a game.
+        region.DrawText(m.text, offset, offset, rgba, m.font)
+      end if
+    end sub
 
 
     ' alignment is a plain public field, so a direct assignment can't be intercepted - this
