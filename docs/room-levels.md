@@ -120,6 +120,93 @@ load the names already in `options.textures`: it uses your regions for them and 
 | A room's name, id, properties | `getRoomName(r)`, `getRoomId(r)`, `getRoomProperties(r)` |
 | The level's own data | `level.properties`, `level.unitsPerMetre`, `level.textures` |
 | Objects | `getObjects(type)`, `getSpawnPoints()`, `getLights()`, `getExitAreas()` |
+| The nearest wall, floor or ceiling along a ray | `raycast(origin, direction, maxDistance, options)` |
+| Whether one point can see another | `hasLineOfSight(from, target, options)` |
+| Rooms within N openings | `findRoomsNear(room, hops, options)`: a boolean per room |
+| The strongest light in each room | `BGE.roomLightZones(level, lights, height)`: a light index per room, or -1 |
+
+### Rays
+
+`raycast()` walks the ray room to room: through an opening only where the opening's height
+holds the line, up and out of a sky room. It gives a `BGE.RoomRaycastHit` or `invalid`:
+
+```brighterscript
+hit = level.raycast(eye, aim, 2000, {room: m.room})
+if invalid <> hit
+  ' hit.point, hit.distance, hit.normal, hit.room
+  ' hit.surface: BGE.RoomSurfaceKind.wall, .floor or .ceiling
+  ' hit.segment: the wall segment (level.segments), -1 for floors and ceilings
+end if
+```
+
+The direction needn't be unit length. A ray starting outside every room hits at once
+(distance 0). Above a sky room's walls a ray stops at the room's edge (`hit.segment` -1), and
+a ray going up out of a sky room passes through any room over it, so bridges aren't hit
+(unless it leaves through an opening taller than the sky room's walls, into the room beyond).
+`BGE.RoomQueryOptions` takes:
+
+| Option | Meaning |
+| --- | --- |
+| `room` | the room the ray starts in, if you know it, saving a lookup (-1 or left out: looked up) |
+| `passRooms` | rooms the ray leaves the level through, with no hit (open space); a ray starting in one has no hit either |
+| `blockedRooms` | rooms never entered: their openings are walls |
+
+`passRooms` and `blockedRooms` hold one boolean per room, indexed by room. Build them once,
+for example from room properties:
+
+```brighterscript
+m.space = []
+for r = 0 to level.rooms.count() - 1
+  m.space.push(level.getRoomProperties(r).space = true)
+end for
+m.shotOptions = {passRooms: m.space}
+```
+
+Queries made every frame should pass an options AA kept from frame to frame, and set its
+`room` before each call.
+
+### Sight and nearby rooms
+
+`hasLineOfSight()` is the same walk without building a hit, so it's cheap enough for every
+enemy, a few times a second (left out, the options default to a new AA per call: pass a
+reused one, as above, to allocate nothing). A target right against a wall still counts as seen.
+
+`findRoomsNear(room, hops, options)` gives a boolean per room: the room itself, and the rooms
+reached through at most `hops` openings. Set `minOpening` to skip openings too low to pass
+(a hatch a drone can't fly through), and `blockedRooms` to stop at rooms. Its result works as
+another query's `passRooms` or `blockedRooms`:
+
+```brighterscript
+m.wakeRooms = level.findRoomsNear(m.room, 2, {blockedRooms: m.space})
+m.moveRooms = level.findRoomsNear(m.room, 1, {minOpening: 2 * m.radius, blockedRooms: m.space})
+```
+
+### Light zones
+
+`BGE.roomLightZones(level, lights, height)` gives, per room, the point light strongest at the
+room's middle, `height` over its floor (an index into `lights`), or -1. Rooms sharing a light
+are lit alike, so a game can bake one shading per light and pick it by room, as firstPerson
+does for its gun. A light with range 0 never fades, so it counts at full strength in every room.
+
+### Keeping a camera in the level
+
+`BGE.RoomsCameraBoom` keeps an orbit or chase camera from passing through the level's walls,
+floors and ceilings. It raycasts the level, so rooms need no colliders:
+
+```brighterscript
+m.orbit = new BGE.OrbitCamera(camera, m.player, {
+  boom: new BGE.RoomsCameraBoom(m.game, level, {
+    probeRadius: 10,
+    minDistance: 25,
+    queryOptions: {blockedRooms: m.closedRooms}
+  })
+})
+```
+
+It takes `BGE.CameraBoom`'s fields, and `queryOptions` (`passRooms`, `blockedRooms`). See
+[Third-Person Cameras](/third-person-cameras).
+
+### Spawns, exits and lights
 
 Spawns and exits plug into the engine's scene flow as they do elsewhere:
 

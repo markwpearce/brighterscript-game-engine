@@ -8,7 +8,7 @@ PR merges, and saved beside this file as `2026-12-10-room-level-toolkit-plan-<n>
 | # | Plan | Issue | Status |
 | --- | --- | --- | --- |
 | 1 | Format and loader | #976 | written: `...-plan-1-loader.md` |
-| 2 | Queries and `RoomsCameraBoom` | #973 | outline below |
+| 2 | Queries and `RoomsCameraBoom` | #973 | written: `...-plan-2-queries.md` |
 | 3 | Movement and `MovementWorld` | #974 | outline below |
 | 4 | Build tool back end, JS helpers, packaging | #977 | outline below |
 | 5 | Tiled and Doom-format importers | #977 | outline below |
@@ -72,3 +72,11 @@ PR merges, and saved beside this file as `2026-12-10-room-level-toolkit-plan-<n>
   `*.rooms.json`; `tools/build-levels.js` removed.
 - A test that the rebuilt levels' room geometry matches the current files.
 - Express A/B (`level=3 tour=1 perf=1`) and an Ultra play check; `npm run test:device` once.
+- Diff `roomLightZones` before and after: the engine uses outline centres (firstPerson averaged
+  segment starts) and counts range-0 lights everywhere (firstPerson: no zone).
+- Sight tolerance is `joinTolerance` (0.5) where firstPerson used 1 world unit; check drones
+  still see the player at walls.
+- `traceShot` / `roomsNear` callers pass `{room: m.room}` (-1 looks up) and
+  `{passRooms: space}` / `{blockedRooms: space}`.
+- traceShot's corner-clip leak is fixed in the engine: shots and sight at doorway jambs may now
+  be blocked where they passed before.
