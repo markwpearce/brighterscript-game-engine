@@ -177,6 +177,26 @@ m.wakeRooms = level.findRoomsNear(m.room, 2, {blockedRooms: m.space})
 m.moveRooms = level.findRoomsNear(m.room, 1, {minOpening: 2 * m.radius, blockedRooms: m.space})
 ```
 
+### Keeping a camera in the level
+
+`BGE.RoomsCameraBoom` keeps an orbit or chase camera from passing through the level's walls,
+floors and ceilings. It raycasts the level, so rooms need no colliders:
+
+```brighterscript
+m.orbit = new BGE.OrbitCamera(camera, m.player, {
+  boom: new BGE.RoomsCameraBoom(m.game, level, {
+    probeRadius: 10,
+    minDistance: 25,
+    queryOptions: {blockedRooms: m.closedRooms}
+  })
+})
+```
+
+It takes `BGE.CameraBoom`'s fields, and `queryOptions` (`passRooms`, `blockedRooms`). See
+[Third-Person Cameras](/third-person-cameras).
+
+### Spawns, exits and lights
+
 Spawns and exits plug into the engine's scene flow as they do elsewhere:
 
 ```brighterscript
