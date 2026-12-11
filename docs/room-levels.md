@@ -89,7 +89,8 @@ doesn't check that the texture image files exist. `build` checks what it writes.
 ### Level scripts
 
 A level script exports a function that gets the helpers and returns the level's textures and
-settings. Sizes are metres; rectangles are `[x0, z0, x1, z1]` in any corner order, x east and
+settings (synchronously). Use `module.exports` in a `.js` or `.cjs` file, or `export default` in
+a `.mjs` file (or a `.js` file in a `"type": "module"` package). Sizes are metres; rectangles are `[x0, z0, x1, z1]` in any corner order, x east and
 z south (heading 0 faces north, -z).
 
 ```js
@@ -126,6 +127,8 @@ module.exports = ({ room, area, stairs, poly, deco, sides, object, properties })
 | `sides(map)` | Edge options for whole sides: `{n: {openingBottom, openingTop, solid}, ...}` |
 | `object(type, fields)` | A level object: `name`, `x`, `y`, `z`, `heading`, `room`, `properties` |
 | `properties(fields)` | The level's own data |
+
+An object's `room` names one room: for a split polygon, that's its first piece only.
 
 Rooms get ids in the order they're made. `area`, `stairs` and split polygons record what they
 made in `editor.groups`, so an editor can treat them as one thing.
