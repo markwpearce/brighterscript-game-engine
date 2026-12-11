@@ -121,6 +121,8 @@ load the names already in `options.textures`: it uses your regions for them and 
 | The level's own data | `level.properties`, `level.unitsPerMetre`, `level.textures` |
 | Objects | `getObjects(type)`, `getSpawnPoints()`, `getLights()`, `getExitAreas()` |
 | The nearest wall, floor or ceiling along a ray | `raycast(origin, direction, maxDistance, options)` |
+| Whether one point can see another | `hasLineOfSight(from, target, options)` |
+| Rooms within N openings | `findRoomsNear(room, hops, options)`: a boolean per room |
 
 ### Rays
 
@@ -158,6 +160,21 @@ m.shotOptions = {passRooms: m.space}
 
 Queries made every frame should pass an options AA kept from frame to frame, and set its
 `room` before each call.
+
+### Sight and nearby rooms
+
+`hasLineOfSight()` is the same walk without building a hit, so it's cheap enough for every
+enemy, a few times a second. A target right against a wall still counts as seen.
+
+`findRoomsNear(room, hops, options)` gives a boolean per room: the room itself, and the rooms
+reached through at most `hops` openings. Set `minOpening` to skip openings too low to pass
+(a hatch a drone can't fly through), and `blockedRooms` to stop at rooms. Its result works as
+another query's `passRooms` or `blockedRooms`:
+
+```brighterscript
+m.wakeRooms = level.findRoomsNear(m.room, 2, {blockedRooms: m.space})
+m.moveRooms = level.findRoomsNear(m.room, 1, {minOpening: 2 * m.radius, blockedRooms: m.space})
+```
 
 Spawns and exits plug into the engine's scene flow as they do elsewhere:
 
