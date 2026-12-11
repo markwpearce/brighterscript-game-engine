@@ -456,13 +456,35 @@ m.label.setAnchor(0.5, 1)
 m.addDrawable("label", m.label)
 ```
 
-The text is drawn into its own bitmap, which is only redrawn when `text`, `textColor` or
-`alignment` changes. Assign `text` directly to change it. To change the font, call `setFont()`:
+The text is drawn into its own bitmap, which is only redrawn when `text`, `textColor`'s RGB,
+the shadow or `alignment` changes. Assign `text` directly to change it. To change the font, call `setFont()`:
 a plain assignment to `font` isn't noticed. `textColor` is packed **RGBA** (white by default),
 and the result is tinted by `color` like any drawable, so leaving `textColor` white and setting
 `color` works well. `alignment` (`BGE.UI.HorizAlignment`) aligns the lines of a multi-line
 string (split on `Chr(10)`). Text draws through `SceneObjectText`, a billboard, so it takes the
 usual draw modes and `setAnchor()`.
+
+To keep text readable over pale or busy backgrounds, give it a drop shadow. It is drawn into the
+same bitmap, so it costs nothing extra per frame:
+
+```brighterscript
+m.label.setShadow(2) ' 2 pixels right and down, in BGE.Colors.Black
+m.label.setShadow(3, &h402010FF) ' or any color
+```
+
+The shadow is drawn opaque (its color's alpha is ignored), like the text.
+
+The image grows by the offset, so `getSize()` includes the shadow. `textColor`'s alpha fades the
+text and its shadow together as the image is drawn, rather than when it's drawn into the bitmap
+(see-through text drawn onto a clear bitmap fades twice), so fading text by its alpha doesn't
+redraw it. To draw the image yourself, as UI widgets do, take it from `getTextImage()` and blit
+it with `getImageRGBA()`:
+
+```brighterscript
+renderer.drawObject(x, y, m.text.getTextImage(), m.text.getImageRGBA())
+```
+
+`BGE.UI.Label` has the same `setShadow()`.
 
 ## SceneObjectDrawMode
 
@@ -1500,7 +1522,7 @@ level.addToRenderer(renderer)
 **Rooms from JSON.** `BGE.roomsFromData()` builds the rooms from parsed data, so a level can
 live in a file. Positions, heights and tile sizes are metres, multiplied by `unitsPerMetre`
 (default 1); `defaults` fills what a room leaves out; `edges` entries name their edge by `index`.
-Other top-level keys are ignored, so the file can hold the game's own data (spawns, lights).
+Other top-level keys are ignored, so the file can hold the game's own data (spawns, lights). To load a whole level file (rooms, textures, objects and your own data) in one call, see [Room Levels](/room-levels).
 
 ```json
 {
