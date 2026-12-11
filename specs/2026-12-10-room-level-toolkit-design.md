@@ -173,7 +173,7 @@ New on `RoomLevel` (names follow `CharGrid`, `NavGrid` and `game.raycast`):
   -1). The direction needn't be normalised, as `game.raycast`.
 - The ray walks room to room: in each convex room it finds where the line leaves, and goes on
   only through an opening whose height range holds the line there. It passes up out of a sky
-  room. Origin outside every room: no hit at distance 0, as firstPerson's `traceShot`.
+  room. Origin outside every room: a hit at distance 0 (room -1), as firstPerson's `traceShot`.
 - `BGE.RoomQueryOptions`: `room` (the starting room, saving a lookup), `minOpening` (shortest
   opening `findRoomsNear` follows), `passRooms` (rooms a ray leaves the level through: no hit;
   firstPerson's space rooms), `blockedRooms` (rooms never entered).

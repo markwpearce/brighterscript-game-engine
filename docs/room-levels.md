@@ -140,11 +140,13 @@ end if
 ```
 
 The direction needn't be unit length. A ray starting outside every room hits at once
-(distance 0). `BGE.RoomQueryOptions` takes:
+(distance 0). Above a sky room's walls a ray stops at the room's edge (`hit.segment` -1), and
+a ray going up out of a sky room passes through any room over it, so bridges aren't hit.
+`BGE.RoomQueryOptions` takes:
 
 | Option | Meaning |
 | --- | --- |
-| `room` | the room the ray starts in, if you know it, saving a lookup |
+| `room` | the room the ray starts in, if you know it, saving a lookup (-1 or left out: looked up) |
 | `passRooms` | rooms the ray leaves the level through, with no hit (open space) |
 | `blockedRooms` | rooms never entered: their openings are walls |
 
