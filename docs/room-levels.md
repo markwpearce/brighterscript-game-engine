@@ -123,6 +123,7 @@ load the names already in `options.textures`: it uses your regions for them and 
 | The nearest wall, floor or ceiling along a ray | `raycast(origin, direction, maxDistance, options)` |
 | Whether one point can see another | `hasLineOfSight(from, target, options)` |
 | Rooms within N openings | `findRoomsNear(room, hops, options)`: a boolean per room |
+| The strongest light in each room | `BGE.roomLightZones(level, lights, height)`: a light index per room, or -1 |
 
 ### Rays
 
@@ -192,3 +193,10 @@ for each light in level.getLights()
   m.addLight(light)
 end for
 ```
+
+### Light zones
+
+`BGE.roomLightZones(level, lights, height)` gives, per room, the point light strongest at the
+room's middle, `height` over its floor (an index into `lights`), or -1. Rooms sharing a light
+are lit alike, so a game can bake one shading per light and pick it by room, as firstPerson
+does for its gun.
