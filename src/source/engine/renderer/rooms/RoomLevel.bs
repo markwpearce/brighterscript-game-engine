@@ -412,8 +412,9 @@ namespace BGE
 
     ' The nearest wall, floor or ceiling along a ray. The ray walks room to room: in each
     ' convex room it finds where the line leaves, and goes on only through an opening whose
-    ' height range holds the line there. It passes up out of a sky room. An origin outside
-    ' every room hits at once (distance 0, room -1).
+    ' height range holds the line there. It passes up out of a sky room (through any room over
+    ' it: bridges aren't hit); above a sky room's walls it stops at the room's edge. An origin
+    ' outside every room hits at once (distance 0, room -1).
     '
     ' @param {BGE.Math.Vector} origin
     ' @param {BGE.Math.Vector} direction - needn't be normalised
@@ -480,7 +481,7 @@ namespace BGE
       for r = 0 to m.rooms.count() - 1
         near.push(false)
       end for
-      if room < 0
+      if room < 0 or room >= near.count()
         return near
       end if
       minOpening = options.minOpening
@@ -515,10 +516,12 @@ namespace BGE
       return near
     end function
 
-    ' options.room, or the room holding the point.
+    ' options.room, or (when it's left out or -1) the room holding the point.
     private function queryRoom(x as float, y as float, z as float, options as BGE.RoomQueryOptions) as integer
       room = options.room
       if invalid = room
+        return m.findRoom(x, y, z)
+      else if room < 0
         return m.findRoom(x, y, z)
       end if
       return room
@@ -540,8 +543,10 @@ namespace BGE
       end if
       tolerance = m.joinTolerance
       segments = m.segments
-      ' a straight line leaves each convex room once
-      for hop = 0 to m.rooms.count()
+      ' a straight line leaves each convex room once; the bound is a safety net, and running
+      ' out of hops counts as a wall
+      hopLimit = m.rooms.count()
+      for hop = 0 to hopLimit
         if invalid <> passRooms
           if passRooms[room]
             m.traceHit = false
@@ -584,7 +589,12 @@ namespace BGE
           m.traceNormalX = 0.0
           m.traceNormalY = 1.0
           m.traceNormalZ = 0.0
-          return (floor - oy) / dy
+          ' a start just below the floor (findRoom()'s tolerance) is a hit at once
+          d = (floor - oy) / dy
+          if d < 0
+            d = 0.0
+          end if
+          return d
         end if
         if dy > 0 and y > ceiling
           if m.roomSky[room]
@@ -595,31 +605,41 @@ namespace BGE
           m.traceNormalX = 0.0
           m.traceNormalY = -1.0
           m.traceNormalZ = 0.0
-          return (ceiling - oy) / dy
+          d = (ceiling - oy) / dy
+          if d < 0
+            d = 0.0
+          end if
+          return d
         end if
         if exitT >= maxDistance
           m.traceHit = false
           return maxDistance
         end if
-        ' through an opening on that edge whose height holds the line, else it's a wall
+        ' through an opening on that edge whose height holds the line, else it's a wall. Only
+        ' openings it heads out through: near a corner the one it came in by also crosses
+        ' within tolerance
         nextRoom = -1
         opening = -1
         for s = first to last
           target = m.segmentPortal[s]
-          if target >= 0 and target <> room
-            if y >= m.segmentOpenBottom[s] and y <= m.segmentOpenTop[s]
+          if target >= 0
+            if target <> room
               seg = segments[s]
-              qx = seg.bx - seg.ax
-              qz = seg.bz - seg.az
-              denom = dx * qz - dz * qx
-              if denom <> 0
-                wx = seg.ax - ox
-                wz = seg.az - oz
-                u = (wx * dz - wz * dx) / denom
-                t = (wx * qz - wz * qx) / denom
-                if u >= -0.001 and u <= 1.001 and abs(t - exitT) < tolerance
-                  nextRoom = target
-                  opening = s
+              if dx * seg.normalX + dz * seg.normalZ < 0
+                if y >= m.segmentOpenBottom[s] and y <= m.segmentOpenTop[s]
+                  qx = seg.bx - seg.ax
+                  qz = seg.bz - seg.az
+                  denom = dx * qz - dz * qx
+                  if denom <> 0
+                    wx = seg.ax - ox
+                    wz = seg.az - oz
+                    u = (wx * dz - wz * dx) / denom
+                    t = (wx * qz - wz * qx) / denom
+                    if u >= -0.001 and u <= 1.001 and abs(t - exitT) < tolerance
+                      nextRoom = target
+                      opening = s
+                    end if
+                  end if
                 end if
               end if
             end if
@@ -629,7 +649,7 @@ namespace BGE
         if nextRoom >= 0 and invalid <> blockedRooms
           blocked = blockedRooms[nextRoom]
         end if
-        if nextRoom < 0 or blocked
+        if nextRoom < 0 or blocked or hop = hopLimit
           exitSeg = segments[exitSegment]
           m.traceNormalX = exitSeg.normalX
           m.traceNormalY = 0.0
@@ -637,19 +657,23 @@ namespace BGE
           if blocked
             m.traceSegment = opening
           else
-            m.traceSegment = m.wallSegmentAt(first, last, exitSegment, ox, oz, dx, dz, y, exitT)
+            m.traceSegment = m.wallSegmentAt(first, last, ox, oz, dx, dz, y, exitT)
+          end if
+          ' a wrong options.room can put the exit behind the origin
+          if exitT < 0
+            exitT = 0.0
           end if
           return exitT
         end if
         room = nextRoom
       end for
-      m.traceHit = false
+      ' not reached: the last hop is a wall
       return maxDistance
     end function
 
     ' Of room segments first..last, the wall the line crosses at exitT whose height holds y,
-    ' else fallback (the segment the line left through).
-    private function wallSegmentAt(first as integer, last as integer, fallback as integer, ox as float, oz as float, dx as float, dz as float, y as float, exitT as float) as integer
+    ' else -1 (the open air above a sky room's walls).
+    private function wallSegmentAt(first as integer, last as integer, ox as float, oz as float, dx as float, dz as float, y as float, exitT as float) as integer
       tolerance = m.joinTolerance
       for s = first to last
         if m.segmentPortal[s] < 0
@@ -670,7 +694,7 @@ namespace BGE
           end if
         end if
       end for
-      return fallback
+      return -1
     end function
 
     ' Fills roomHintTop: a room's ceiling, or for a sky room the lowest floor above its own of
