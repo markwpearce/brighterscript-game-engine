@@ -131,6 +131,8 @@ test('poly() edges name the same wall whichever way the points wind', () => {
   }
   // the review's probe: edge 0 of these counter-clockwise points is the west wall
   assert.deepEqual(solidWall([[0, 0], [0, -4], [4, -4], [4, 0]], 0), ['0,-4', '0,0']);
+  // a repeated closing point isn't a vertex, so it doesn't shift the indices
+  assert.deepEqual(solidWall([[0, 0], [0, -4], [4, -4], [4, 0], [0, 0]], 0), ['0,-4', '0,0']);
 });
 
 test('poly() with holes splits round them and records them', () => {
