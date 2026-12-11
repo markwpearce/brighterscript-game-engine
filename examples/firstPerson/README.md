@@ -141,7 +141,7 @@ A level's `pickups` (in `tools/levels/<id>.js`: `{type, x, z, floor?}`) are heal
 health), ammo crates (+30 rounds to the reserve, which holds up to 150), keycards (red, blue or
 yellow) and regen stations. Walk over a pickup to take it, with a sound, a flash of its colour
 and a notice under the crosshair; a health pack or ammo crate stays put while you're full
-(`src/source/Entities/Pickup.bs`). Each is a still billboard, so the renderer can leave it
+(`src/source/Entities/Pickup.bs`). Each is a still upright billboard (`axisAligned`: it turns to you about the vertical only), so the renderer can leave it
 parked: a 128 px image rendered in Blender, like the shots' plasma and tracer glows
 (`Blender -b --factory-startup --python tools/render-pickups.py`, writing
 `src/images/pickup_*.png` and `shot_*.png`). A regen station
