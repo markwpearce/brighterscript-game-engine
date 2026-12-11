@@ -469,8 +469,10 @@ same bitmap, so it costs nothing extra per frame:
 
 ```brighterscript
 m.label.setShadow(2) ' 2 pixels right and down, in BGE.Colors.Black
-m.label.setShadow(3, &h00000080) ' or any RGBA
+m.label.setShadow(3, &h402010FF) ' or any color
 ```
+
+The shadow is drawn opaque (its color's alpha is ignored), like the text.
 
 The image grows by the offset, so `getSize()` includes the shadow. `textColor`'s alpha fades the
 text and its shadow together as the image is drawn, rather than when it's drawn into the bitmap
