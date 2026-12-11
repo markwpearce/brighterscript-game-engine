@@ -199,4 +199,4 @@ end for
 `BGE.roomLightZones(level, lights, height)` gives, per room, the point light strongest at the
 room's middle, `height` over its floor (an index into `lights`), or -1. Rooms sharing a light
 are lit alike, so a game can bake one shading per light and pick it by room, as firstPerson
-does for its gun.
+does for its gun. A light with range 0 never fades, so it counts at full strength in every room.
