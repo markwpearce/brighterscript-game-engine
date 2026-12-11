@@ -6,7 +6,6 @@
 import "../Level/ShipLevel.bs"
 import "GunEffects.bs"
 import "GunFeel.bs"
-import "GunLighting.bs"
 import "ShotTarget.bs"
 
 
@@ -26,7 +25,8 @@ interface GunArgs extends roAssociativeArray
   ' "sprite" look, lit only: tint the bake each frame by the light now against the light it was
   ' baked in
   tint as boolean
-  ' "sprite" look, lit only: bake it again within a room after a turn or move (gunRelightPolicy())
+  ' "sprite" look, lit only: bake it again within a room after a turn or move (the baked view's
+  ' relight policies)
   relight as boolean
   ' the arms holding it: a pose in images/arms.json (tools/render-arms.py), or "" for none
   arms as string
@@ -60,24 +60,15 @@ interface GunSight extends roAssociativeArray
   room as integer
 end interface
 
-' A bake's canvas and renderer, and the image it replaced, kept a few frames (see bake()).
-interface GunBakeHold extends roAssociativeArray
-  frames as integer
-  source as roBitmap
-  renderer as BGE.Renderer
-  replaced as BGE.Drawable
-end interface
-
 ' The held gun, in the view layer, bottom right: it bobs while walking, kicks on each shot with a
 ' 60 ms muzzle flash, and dips while reloading. The gun model, drawn every frame it moves, cost
 ' ~17 ms a frame on a Roku Ultra, so by default it's baked into an image (from the same pose)
-' and that's what moves. At Medium quality and up the bake is lit by the ship's lights as they
-' fall on the eye, and done again as soon as the eye enters another light zone, fading in over
-' the last bake, so the gun takes each area's light. At Basic and Low it's baked flat, once
-' (gunBakesFlat()). Either way it's tinted each frame by the light at the eye (updateTint()),
-' so it follows turning and walking with no bake. Optionally
-' (relight), at Medium and up it's also baked again within a room once the view has turned or
-' moved a way (gunRelightPolicy()). Fire ("fire", held for automatic) 5
+' and that's what moves (BGE.BakedViewModel). At Medium quality and up the bake is lit by the
+' ship's lights as they fall on the eye, and done again as soon as the eye enters another light
+' zone, fading in over the last bake, so the gun takes each area's light. At Basic and Low it's
+' baked flat, once. Either way it's tinted each frame by the light at the eye, so it follows
+' turning and walking with no bake. Optionally (relight), at Medium and up it's also baked again
+' within a room once the view has turned or moved a way. Fire ("fire", held for automatic) 5
 ' rounds a second from a 30-round magazine; "reload", or firing empty, reloads in 1.3 s.
 '
 ' Shots are hitscan from the eye along the view: the nearest registered ShotTarget whose sphere
@@ -120,56 +111,16 @@ class Gun extends BGE.GameEntity
   private assist as BGE.AimAssist = invalid
   private aimCandidates = [] as ShotTarget[]
   private sight as GunSight = invalid
+  ' "model" look: the model, drawn live, and its offset at rest
   private model as BGE.DrawableModel = invalid
-  ' what moves: the model or the sprite, and its offset at rest
-  private held as BGE.Drawable = invalid
   private heldX = 0.0
   private heldY = 0.0
   private heldZ = 0.0
-  ' what bake() draws, and whether it's lit
-  private bakeModel as BGE.DrawableModel = invalid
-  private bakeScale = 1.0
+  ' "sprite" look: the model baked into an image, and whether that's lit
+  private baked as BGE.BakedViewModel = invalid
   private lit = false
-  private logBakes = false
-  private bakeCount = 0
-  ' lit: per room, its light zone (ShipLevel.roomLightZones()); the zone the image was baked in,
-  ' and seconds since
+  ' lit: per room, its light zone (ShipLevel.roomLightZones())
   private roomZones = [] as integer[]
-  private bakedZone = -1
-  ' lit: whether the image was baked flat (gunBakesFlat())
-  private bakedFlat = false
-  private sinceBake = 0.0
-  ' lit: the view and eye at the last bake
-  private bakedFacingX = 0.0
-  private bakedFacingY = 0.0
-  private bakedFacingZ = -1.0
-  private bakedEyeX = 0.0
-  private bakedEyeY = 0.0
-  private bakedEyeZ = 0.0
-  ' lit: gunRelightPolicy() for relightLevel, and its turn as a cosine
-  private relightOn = false
-  private relightLevel = -1
-  private relight as GunRelight = invalid
-  private relightCos = 1.0
-  private bakeHolds = [] as GunBakeHold[]
-  ' lit: the bake a fresh one (held) is fading in over, and how far through the fade (0-1)
-  private fading as BGE.Drawable = invalid
-  private fadeProgress = 0.0
-  ' tint: the ship's lights prepared at the last bake, the light the bake used (per channel,
-  ' gunBakedLight()), and the tint shown, eased (0-1 per channel)
-  private tint = false
-  private tintLights = [] as BGE.Lighting.PreparedLight[]
-  private tintBakedR = 1.0
-  private tintBakedG = 1.0
-  private tintBakedB = 1.0
-  private tintR = 1.0
-  private tintG = 1.0
-  private tintB = 1.0
-  private tintUp as BGE.Math.Vector = invalid
-  private tintBack as BGE.Math.Vector = invalid
-  ' lit: the bake's canvas and renderer, kept for the next
-  private bakeTarget as roBitmap = invalid
-  private bakeRenderer as BGE.Renderer = invalid
   ' the flash frames (one shown a shot, at random), the one showing, and its spot at rest
   private flashes = [] as BGE.Image[]
   private muzzleFlash as BGE.Image = invalid
@@ -182,8 +133,6 @@ class Gun extends BGE.GameEntity
   private arms as BGE.Image = invalid
   private armsX = 0.0
   private armsY = 0.0
-  ' lit but untinted: the arms' colour, the light at the eye at the last bake
-  private untintedArmsColor = &hFFFFFF
   private cooldown = 0.0
   private flashSeconds = 0.0
   ' this reload's sound has played
@@ -223,7 +172,6 @@ class Gun extends BGE.GameEntity
     m.range *= u
     m.spray = new GunSpray()
     m.room = setup.room
-    m.logBakes = setup.logBakes
     m.lastEyeX = m.camera.position.x
     m.lastEyeZ = m.camera.position.z
     if setup.aimAssist
@@ -263,35 +211,39 @@ class Gun extends BGE.GameEntity
     model.rotation = BGE.Math.VectorOps.create(0, m.restYaw, 0)
     if look = "model"
       m.model = model
-      m.held = model
       m.heldX = m.restX
       m.heldY = m.restY
       m.heldZ = m.restZ
+      m.game.getViewLayer().add(model)
     else
-      m.bakeModel = model
-      m.bakeScale = scale
       m.lit = setup.lit
-      m.tint = setup.lit and setup.tint
-      m.relightOn = setup.relight
-      m.tintUp = BGE.Math.VectorOps.create(0, 1, 0)
-      m.tintBack = BGE.Math.VectorOps.create(0, 0, 1)
       if m.lit
         m.roomZones = m.ship.roomLightZones(1.6 * u)
       end if
-      m.held = m.bake()
-      if m.tint
-        ' settled at once rather than easing in from untinted
-        m.updateTint(1)
+      ' the model's bounds (model units), a little generous, for the bake's crop
+      options = {
+        lit: setup.lit,
+        tint: setup.tint,
+        relight: setup.relight,
+        unitsPerMetre: u,
+        boundsMin: BGE.Math.VectorOps.create(-1.1, -0.85, -4.4),
+        boundsMax: BGE.Math.VectorOps.create(1.1, 0.75, 2.8),
+        name: "gunBake",
+        logBakes: setup.logBakes
+      } as BGE.BakedViewModelOptions
+      baked = new BGE.BakedViewModel(m.game, model, m.camera, options)
+      m.baked = baked
+      m.baked.lightZone = m.zoneNow()
+      if not m.baked.start()
+        print "[Gun] couldn't bake the gun (out of texture memory)"
+        m.baked = invalid
       end if
     end if
-    m.game.getViewLayer().add(m.held)
     ' not on the live model: it tips on recoil and reloading, which a flat image can't follow
     if setup.arms <> "" and look <> "model"
       m.addArms(setup.arms)
-      if m.tint
-        m.updateTint(1)
-      else if m.lit and invalid <> m.arms
-        m.arms.color = m.untintedArmsColor
+      if m.lit and invalid <> m.arms and invalid <> m.baked
+        m.arms.color = m.baked.getLightColor()
       end if
     end if
 
@@ -333,6 +285,10 @@ class Gun extends BGE.GameEntity
       m.flashLight = new BGE.PointLight(BGE.Math.VectorOps.create(), 6 * u, &hFFB060, 1.2)
       m.flashLight.enabled = false
       m.addLight(m.flashLight)
+      ' it lights the room, not the gun (the flash lifts the tint instead)
+      if invalid <> m.baked
+        m.baked.ignoreLight(m.flashLight)
+      end if
     end if
   end sub
 
@@ -365,24 +321,15 @@ class Gun extends BGE.GameEntity
     m.aimCandidates = [] as ShotTarget[]
   end sub
 
-  ' Takes the model out of the kept bake renderer (the model and its scene object hold each
-  ' other, so would never be freed) and drops the bake's bitmaps. Safe once nothing draws from
-  ' them again: their last queued draws ran at the last bake, frames ago, and the image the
-  ' view layer drew goes with them.
+  ' Lets go of the bake (BGE.BakedViewModel.destroy()) and takes the gun's drawables out of the
+  ' view layer.
   private sub releaseBake()
-    if invalid <> m.bakeRenderer
-      m.bakeModel.removeFromRenderer(m.bakeRenderer)
-      m.bakeRenderer = invalid
-    end if
-    m.bakeTarget = invalid
-    m.bakeHolds = [] as GunBakeHold[]
-    if invalid <> m.fading
-      m.game.getViewLayer().remove(m.fading)
-      m.fading = invalid
+    if invalid <> m.baked
+      m.baked.destroy()
     end if
     ' a scene change has already cleared the view layer; a direct destroyEntity() hasn't
-    if invalid <> m.held
-      m.game.getViewLayer().remove(m.held)
+    if invalid <> m.model
+      m.game.getViewLayer().remove(m.model)
     end if
     for each flash in m.flashes
       m.game.getViewLayer().remove(flash)
@@ -392,18 +339,15 @@ class Gun extends BGE.GameEntity
       m.game.getViewLayer().remove(m.arms)
     end if
     m.arms = invalid
-    m.held = invalid
+    m.baked = invalid
     m.model = invalid
-    m.bakeModel = invalid
     m.muzzleFlash = invalid
   end sub
 
   ' A lit, tinted bake swaps between flat (Basic, Low) and lit by the ship's lights (Medium up).
   override sub onQualityChanged(level as BGE.RenderQualityLevel)
-    if m.lit and invalid <> m.held
-      if gunBakesFlat(m.tint, level) <> m.bakedFlat
-        m.rebake()
-      end if
+    if invalid <> m.baked
+      m.baked.onQualityChanged(level)
     end if
   end sub
 
@@ -482,40 +426,25 @@ class Gun extends BGE.GameEntity
     ' before the player applies the camera this frame (entities update newest first)
     m.viewKick.update(dt)
     m.spray.update(dt)
-    if m.bakeHolds.count() > 0
-      for i = m.bakeHolds.count() - 1 to 0 step -1
-        hold = m.bakeHolds[i]
-        hold.frames--
-        if hold.frames <= 0
-          m.bakeHolds.delete(i)
-        end if
-      end for
-    end if
-    if invalid <> m.fading
-      ' bobAmount: the walking pace, eased, 0-1 (pose())
-      m.fadeProgress += dt / gunFadeSeconds(m.bobAmount)
-      if m.fadeProgress >= 1
-        m.endFade()
+    baked = m.baked
+    if invalid <> baked
+      ' zones, not rooms: stair steps and doorways share their neighbours' light
+      baked.lightZone = m.zoneNow()
+      ' the flash lights the gun: halfway to full, at once
+      if m.flashSeconds > 0
+        baked.tintLift = 0.5
       else
-        m.held.alpha = 255 * m.fadeProgress
+        baked.tintLift = 0
       end if
-    end if
-    ' only into another light zone: stair steps and doorways share their neighbours' light
-    if m.lit and m.room >= 0
-      m.sinceBake += dt
-      ' at once, but not again within 0.3 s: lingering in a doorway between zones. A flat bake
-      ' (Basic and Low) has no zone's light to change.
-      if m.roomZones[m.room] <> m.bakedZone
-        if m.sinceBake >= 0.3 and not m.bakedFlat
-          m.rebake()
+      ' bobAmount: the walking pace, eased, 0-1 (pose())
+      baked.update(dt, m.bobAmount)
+      if m.lit and invalid <> m.arms
+        ' the arms are rendered in full light: theirs is the light on the gun now
+        color = baked.getLightColor()
+        if color <> m.arms.color
+          m.arms.color = color
         end if
-      else if m.relightOn
-        m.relightIfTurned()
       end if
-    end if
-    ' no room needed: the light at the eye still changes out of every room (fly=1)
-    if m.tint
-      m.updateTint(dt)
     end if
     if not m.canFire
       m.pose(dt)
@@ -658,7 +587,7 @@ class Gun extends BGE.GameEntity
     moved = sqr((eye.x - m.lastEyeX) * (eye.x - m.lastEyeX) + (eye.z - m.lastEyeZ) * (eye.z - m.lastEyeZ))
     m.lastEyeX = eye.x
     m.lastEyeZ = eye.z
-    if invalid = m.held
+    if invalid = m.model and invalid = m.baked
       return
     end if
     ' bob towards full at 4 m/s (about walking speed), easing both ways
@@ -706,10 +635,14 @@ class Gun extends BGE.GameEntity
     else
       dy += m.kick * 0.02 * u
     end if
-    offset = m.held.offset
-    offset.x = m.heldX + dx
-    offset.y = m.heldY + dy
-    offset.z = m.heldZ + dz
+    if invalid <> m.model
+      offset = m.model.offset
+      offset.x = m.heldX + dx
+      offset.y = m.heldY + dy
+      offset.z = m.heldZ + dz
+    else
+      m.baked.moveFromRest(dx, dy, dz)
+    end if
     if invalid <> m.arms
       offset = m.arms.offset
       offset.x = m.armsX + dx
@@ -737,61 +670,13 @@ class Gun extends BGE.GameEntity
     end if
   end sub
 
-  ' tint: the light on the gun now, per channel, from the ship's lights at the eye: the mean of
-  ' a face looking back at the eye and one looking up, like most of the gun's visible faces.
-  private function tintLightNow() as BGE.Math.Vector
-    eye = m.camera.position
-    facing = m.camera.orientation
-    back = m.tintBack
-    back.x = -facing.x
-    back.y = -facing.y
-    back.z = -facing.z
-    toward = BGE.Lighting.computeLightAmount(m.tintLights, eye, back)
-    up = BGE.Lighting.computeLightAmount(m.tintLights, eye, m.tintUp)
-    return BGE.Math.VectorOps.create((toward.x + up.x) / 2, (toward.y + up.y) / 2, (toward.z + up.z) / 2)
+  ' lit: the light zone of the eye's room, or -1 out of every room (fly=1)
+  private function zoneNow() as integer
+    if m.lit and m.room >= 0
+      return m.roomZones[m.room]
+    end if
+    return -1
   end function
-
-  ' tint: eases the bake's tint toward the light now over the light it was baked in. A tint
-  ' can only darken, so a lit bake is made TINT_HEADROOM brighter and a flat one full bright
-  ' (lightsFromEye()).
-  private sub updateTint(dt as float)
-    if invalid = m.held
-      return
-    end if
-    now = m.tintLightNow()
-    r = gunTintChannel(now.x, m.tintBakedR)
-    g = gunTintChannel(now.y, m.tintBakedG)
-    b = gunTintChannel(now.z, m.tintBakedB)
-    if m.flashSeconds > 0
-      ' the flash lights the gun: halfway to full, at once (not eased)
-      r += (1 - r) * 0.5
-      g += (1 - g) * 0.5
-      b += (1 - b) * 0.5
-      m.tintR = r
-      m.tintG = g
-      m.tintB = b
-    end if
-    ease = BGE.Math.Min(dt * 8, 1)
-    m.tintR += (r - m.tintR) * ease
-    m.tintG += (g - m.tintG) * ease
-    m.tintB += (b - m.tintB) * ease
-    ' whole steps only, so a settled tint stops changing (and the sprite's draw replays)
-    color = (Int(m.tintR * 255 + 0.5) << 16) + (Int(m.tintG * 255 + 0.5) << 8) + Int(m.tintB * 255 + 0.5)
-    if color <> m.held.color
-      m.held.color = color
-    end if
-    if invalid <> m.arms
-      ' the arms are rendered in full light: theirs is the light now, eased as the gun's (its
-      ' tint times the light its bake was drawn in)
-      r = BGE.Math.Min(m.tintR * m.tintBakedR, 1)
-      g = BGE.Math.Min(m.tintG * m.tintBakedG, 1)
-      b = BGE.Math.Min(m.tintB * m.tintBakedB, 1)
-      color = (Int(r * 255 + 0.5) << 16) + (Int(g * 255 + 0.5) << 8) + Int(b * 255 + 0.5)
-      if color <> m.arms.color
-        m.arms.color = color
-      end if
-    end if
-  end sub
 
   ' Loads the arms for a pose (images/arms_<pose>.webp, cut from a render at the eye's 90
   ' degrees, its box on a 1280x720 canvas in images/arms.json) and places them over the gun at rest.
@@ -830,287 +715,6 @@ class Gun extends BGE.GameEntity
     m.arms.offset = BGE.Math.VectorOps.create(m.armsX, m.armsY, m.restZ)
     m.game.getViewLayer().add(m.arms)
   end sub
-
-  ' At Medium and up, bakes again once the view has turned or the eye moved enough since the
-  ' last bake (gunRelightPolicy()).
-  private sub relightIfTurned()
-    level = m.game.renderQuality.getLevel()
-    if level <> m.relightLevel
-      m.relightLevel = level
-      m.relight = gunRelightPolicy(level)
-      if invalid <> m.relight
-        m.relightCos = cos(BGE.Math.DegreesToRadians(m.relight.turnDegrees))
-      end if
-    end if
-    policy = m.relight
-    if invalid = policy
-      return
-    end if
-    if m.sinceBake < policy.minSeconds
-      return
-    end if
-    facing = m.camera.orientation
-    eye = m.camera.position
-    ' both unit vectors: the dot is the turn's cosine
-    turnCos = facing.x * m.bakedFacingX + facing.y * m.bakedFacingY + facing.z * m.bakedFacingZ
-    dx = eye.x - m.bakedEyeX
-    dy = eye.y - m.bakedEyeY
-    dz = eye.z - m.bakedEyeZ
-    move = policy.moveMetres * m.unit
-    if turnCos <= m.relightCos or dx * dx + dy * dy + dz * dz >= move * move
-      m.rebake()
-    end if
-  end sub
-
-  ' Fades a fresh bake in over the one on the view layer, quicker the faster the eye walks.
-  private sub rebake()
-    ' one still fading in is shown whole first: only two bakes at a time
-    m.endFade()
-    layer = m.game.getViewLayer()
-    old = m.held
-    oldR = m.tintBakedR
-    oldG = m.tintBakedG
-    oldB = m.tintBakedB
-    baked = m.bake()
-    if invalid = baked
-      ' out of texture memory: keep the bake it has
-      return
-    end if
-    m.held = baked
-    ' shared, so pose() moves both; at the same depth the layer draws the later-added one on top
-    m.held.offset = old.offset
-    m.held.alpha = 0
-    layer.add(m.held)
-    m.fading = old
-    m.fadeProgress = 0
-    if m.tint
-      ' the tint is against the bake's light: rescale it to the new bake's so the gun keeps its
-      ' brightness through the swap, then eases on from there
-      m.tintR = gunRetint(m.tintR, oldR, m.tintBakedR)
-      m.tintG = gunRetint(m.tintG, oldG, m.tintBakedG)
-      m.tintB = gunRetint(m.tintB, oldB, m.tintBakedB)
-      m.held.color = (Int(m.tintR * 255 + 0.5) << 16) + (Int(m.tintG * 255 + 0.5) << 8) + Int(m.tintB * 255 + 0.5)
-    end if
-  end sub
-
-  ' Ends a fade: drops the old bake and shows the fresh one whole.
-  private sub endFade()
-    if invalid = m.fading
-      return
-    end if
-    m.game.getViewLayer().remove(m.fading)
-    ' its picture may still have draws queued
-    m.bakeHolds.push({frames: 30, source: invalid, renderer: invalid, replaced: m.fading} as GunBakeHold)
-    m.fading = invalid
-    m.held.alpha = 255
-  end sub
-
-  ' The scene's lights without the gun's own flash light, which lights the room, not the gun
-  ' (the flash lifts its tint instead): a bake during a flash would keep it.
-  private function sceneLights() as BGE.Light[]
-    lights = [] as BGE.Light[]
-    for each light in m.game.canvas.renderer.lights
-      if invalid = m.flashLight
-        lights.push(light)
-      else if light.id <> m.flashLight.id
-        lights.push(light)
-      end if
-    end for
-    return lights
-  end function
-
-  ' The ship's lights, moved into the eye's space (+x right, +y up, -z ahead) as they are now;
-  ' for a flat bake (bakedFlat), one full white ambient light instead.
-  private function lightsFromEye() as BGE.Light[]
-    lights = [] as BGE.Light[]
-    m.tintLights = BGE.Lighting.prepareLights(m.sceneLights())
-    baked = m.tintLightNow()
-    if m.tint
-      m.tintBakedR = gunBakedLight(baked.x, m.bakedFlat)
-      m.tintBakedG = gunBakedLight(baked.y, m.bakedFlat)
-      m.tintBakedB = gunBakedLight(baked.z, m.bakedFlat)
-    else
-      ' untinted, the bake shows the light here as it is: the arms (rendered in full light) take it too
-      m.untintedArmsColor = (Int(BGE.Math.Min(baked.x, 1) * 255 + 0.5) << 16) + (Int(BGE.Math.Min(baked.y, 1) * 255 + 0.5) << 8) + Int(BGE.Math.Min(baked.z, 1) * 255 + 0.5)
-      if invalid <> m.arms
-        m.arms.color = m.untintedArmsColor
-      end if
-    end if
-    if m.bakedFlat
-      lights.push(new BGE.AmbientLight(&hFFFFFF, 1.0))
-      return lights
-    end if
-    m.camera.computeWorldToCameraMatrix()
-    toEye = m.camera.worldToCamera
-    ' tint: baked brighter, for the tint to darken from
-    boost = 1.0
-    if m.tint
-      boost = TINT_HEADROOM
-    end if
-    for each light in m.sceneLights()
-      if light.enabled
-        if light.type = BGE.LightType.point
-          point = light as BGE.PointLight
-          lights.push(new BGE.PointLight(BGE.Math.Matrix44.multVecMatrix(point.position, toEye), point.range, point.color, point.intensity * boost))
-        else if light.type = BGE.LightType.directional
-          sun = light as BGE.DirectionalLight
-          lights.push(new BGE.DirectionalLight(BGE.Math.Matrix44.multDirMatrix(sun.direction, toEye), sun.color, sun.intensity * boost))
-        else
-          lights.push(new BGE.AmbientLight(light.color, light.intensity * boost))
-        end if
-      end if
-    end for
-    return lights
-  end function
-
-  ' Draws the model once, at rest, onto a canvas-high bitmap (only as wide as the gun needs) the
-  ' way the view layer would (lit by the ship's lights from where the eye is now, if lit), and
-  ' returns it cropped to the model as an image placed in camera space to cover the same pixels
-  ' (heldX/Y/Z): moving it is then one blit. Invalid if the bitmap can't be made (out of texture
-  ' memory).
-  private function bake() as BGE.Image
-    timer = CreateObject("roTimespan")
-    model = m.bakeModel
-    canvas = m.game.canvas.bitmap
-    height = canvas.GetHeight()
-    ' only as wide as the gun needs, about the middle: the same focal length, so a narrower view
-    focal = (canvas.GetWidth() / 2) / tan(BGE.Math.DegreesToRadians(m.camera.fieldOfViewDegrees) / 2)
-    width = m.bakeWidth(focal)
-    target = m.bakeTarget
-    renderer = m.bakeRenderer
-    if invalid = renderer
-      target = CreateObject("roBitmap", {width: width, height: height, alphaEnable: true})
-      if invalid = target
-        return invalid
-      end if
-      camera = new BGE.Camera3d()
-      camera.position = BGE.Math.VectorOps.create(0, 0, 0)
-      camera.orientation = BGE.Math.VectorOps.create(0, 0, -1)
-      camera.fieldOfViewDegrees = 2 * Atn(width / 2 / focal) * 180 / BGE.Math.PI
-      camera.drawDistanceFadeFraction = 0
-      camera.drawDistanceTransitionSeconds = 0
-      renderer = new BGE.Renderer(target, m.game, camera)
-      renderer.fixedDrawDistance = true
-      ' High: on a Roku Ultra it looks as Ultra does at ~60% of the cost
-      renderer.setQualitySettings(BGE.getRenderQualityPreset(BGE.RenderQualityLevel.high))
-      model.addToRenderer(renderer)
-      if m.lit
-        ' baked again in each room: kept (~2.7 MB of texture memory), so later
-        ' bakes skip making them and cutting the model's texture again (on a Roku Ultra ~42 ms
-        ' a bake against ~90)
-        m.bakeTarget = target
-        m.bakeRenderer = renderer
-      end if
-    end if
-    camera = renderer.camera as BGE.Camera3d
-    target.Clear(&h00000000)
-    if m.lit
-      m.bakedFlat = gunBakesFlat(m.tint, m.game.renderQuality.getLevel())
-      if m.room >= 0
-        m.bakedZone = m.roomZones[m.room]
-      end if
-      renderer.lights = m.lightsFromEye()
-      m.sinceBake = 0
-      facing = m.camera.orientation
-      eye = m.camera.position
-      m.bakedFacingX = facing.x
-      m.bakedFacingY = facing.y
-      m.bakedFacingZ = facing.z
-      m.bakedEyeX = eye.x
-      m.bakedEyeY = eye.y
-      m.bakedEyeZ = eye.z
-    end if
-    renderer.setupCameraForFrame()
-    renderer.render()
-    target.Finish()
-
-    ' the screen box of the model's bounds, turned and placed as drawn
-    left = width
-    top = height
-    right = 0.0
-    bottom = 0.0
-    for each corner in m.restCorners()
-      point = camera.worldPointToCanvasPoint(corner)
-      if invalid <> point
-        left = BGE.Math.Min(left, point.x)
-        right = BGE.Math.Max(right, point.x)
-        top = BGE.Math.Min(top, point.y)
-        bottom = BGE.Math.Max(bottom, point.y)
-      end if
-    end for
-    left = BGE.Math.Max(0, Int(left) - 2)
-    top = BGE.Math.Max(0, Int(top) - 2)
-    cropWidth = BGE.Math.Min(width, Int(right) + 3) - left
-    cropHeight = BGE.Math.Min(height, Int(bottom) + 3) - top
-    picture = CreateObject("roBitmap", {width: cropWidth, height: cropHeight, alphaEnable: true})
-    if invalid = picture
-      if invalid = m.bakeRenderer
-        model.removeFromRenderer(renderer)
-      end if
-      return invalid
-    end if
-    picture.Clear(&h00000000)
-    picture.DrawObject(-left, -top, target)
-    picture.Finish()
-    if invalid = m.bakeRenderer
-      model.removeFromRenderer(renderer)
-      ' a device runs queued draws later: dropped now, the copy can come out empty
-      m.bakeHolds.push({frames: 30, source: target, renderer: renderer, replaced: invalid} as GunBakeHold)
-    end if
-
-    ' place it at the model's depth: canvas pixels per world unit there, then the crop's centre
-    depth = m.restZ
-    origin = camera.worldPointToCanvasPoint(BGE.Math.VectorOps.create(0, 0, depth))
-    across = camera.worldPointToCanvasPoint(BGE.Math.VectorOps.create(1, 0, depth))
-    perUnit = across.x - origin.x
-    m.heldX = (left + cropWidth / 2 - origin.x) / perUnit
-    m.heldY = -(top + cropHeight / 2 - origin.y) / perUnit
-    m.heldZ = depth
-    ' each bake its own region id, so nothing cached from the last one is reused
-    m.bakeCount++
-    image = new BGE.Image(invalid, CreateObject("roRegion", picture, 0, 0, cropWidth, cropHeight), {regionId: "gunBake" + m.bakeCount.toStr()})
-    image.setAnchor(0.5, 0.5)
-    image.scale = BGE.Math.createScaleVector(1 / perUnit)
-    image.isShaded = false
-    image.offset = BGE.Math.VectorOps.create(m.heldX, m.heldY, m.heldZ)
-    if m.logBakes
-      print "[Gun] bake "; m.bakeCount; " room "; m.room; ": "; timer.TotalMilliseconds(); " ms"
-    end if
-    return image
-  end function
-
-  ' The corners of the gun model's bounds (model units), turned, scaled and placed as held at
-  ' rest, in camera space. What bake() crops to and bakeWidth() sizes for.
-  private function restCorners() as BGE.Math.Vector[]
-    corners = [] as BGE.Math.Vector[]
-    scale = m.bakeScale
-    cosYaw = cos(m.restYaw)
-    sinYaw = sin(m.restYaw)
-    for each bx in [-1.1, 1.1]
-      for each by in [-0.85, 0.75]
-        for each bz in [-4.4, 2.8]
-          ' built facing +z, rotation.y r takes +z to (-sin r, 0, cos r)
-          px = (bx * cosYaw - bz * sinYaw) * scale + m.restX
-          pz = (bx * sinYaw + bz * cosYaw) * scale + m.restZ
-          corners.push(BGE.Math.VectorOps.create(px, by * scale + m.restY, pz))
-        end for
-      end for
-    end for
-    return corners
-  end function
-
-  ' The width of canvas, centred on the middle, that holds the gun at rest (its model's bounds),
-  ' for a view with this focal length in pixels; even, and at most the canvas's width.
-  private function bakeWidth(focal as float) as integer
-    half = 0.0
-    for each corner in m.restCorners()
-      if corner.z < 0
-        half = BGE.Math.Max(half, Abs(focal * corner.x / -corner.z))
-      end if
-    end for
-    width = 2 * (Int(half) + 8)
-    return BGE.Math.Min(width, m.game.canvas.bitmap.GetWidth())
-  end function
 
 end class
 
