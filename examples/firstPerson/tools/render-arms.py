@@ -2,7 +2,7 @@
 # one image per pose, seen from the game's eye, with the gun held out, so drawn over the gun's
 # bake it hides what the arms hide and shows what the gun hides. Blender 5:
 #
-#   Blender -b FPS_Arms.blend --disable-autoexec --python tools/render-arms.py -- [--pose rifle] [--preview]
+#   Blender -b FPS_Arms.blend --disable-autoexec --python tools/render-arms.py -- [--pose shotgun] [--preview]
 #
 # --save <file.blend> poses the rig for --pose and saves it with the gun and the eye's camera, to
 # adjust by hand in Blender (move the R_IK / L_IK hand controls, the R_Pole / L_Pole elbows, turn
@@ -33,20 +33,76 @@ TEXTURE_SIZE = 256
 # Each gun as Gun.bs holds it at rest, in the eye's space (metres; +x right, +y up, -z ahead):
 # its model, scale, offset and yaw (a model with rotation.y r faces (-sin r, 0, cos r)).
 GUNS = {
-    "gun": {"obj": "src/models/gun.obj", "texture": "src/models/gun.webp", "scale": 0.093,
-            "rest": (0.215, -0.21, -0.85), "yaw": math.pi - 0.06},
+    "pistol": {"obj": "src/models/pistol.obj", "texture": "src/models/pistol.webp", "scale": 0.115,
+               "rest": (0.22, -0.16, -0.85), "yaw": math.pi - 0.2},
+    "shotgun": {"obj": "src/models/shotgun.obj", "texture": "src/models/shotgun.webp", "scale": 0.093,
+                "rest": (0.215, -0.21, -0.85), "yaw": math.pi - 0.06},
+    # turned in toward the crosshair so their sides show: straight on, each reads as a box
+    "rifle": {"obj": "src/models/rifle.obj", "texture": "src/models/rifle.webp", "scale": 0.07,
+              "rest": (0.3, -0.25, -1.05), "yaw": math.pi - 0.4},
+    "machinegun": {"obj": "src/models/machinegun.obj", "texture": "src/models/machinegun.webp", "scale": 0.12,
+                   "rest": (0.25, -0.24, -1.05), "yaw": math.pi - 0.3},
 }
 
 # The rig file's own scale (Blender units per rig unit)
 RIG_SCALE = 32.0
 
 # A pose: the gun it holds; where the shoulders sit (metres, eye space; the rig's are level with
-# the eye) and the arms' size (armScale, against K); and each hand: where its wrist goes, which way its fingers point and its palm faces
+# the eye) and the arms' size (armScale, against K); and each hand: where its wrist goes, which way its fingers point and its "palm"
 # (all in the gun model's own space, so the hands move with the gun), where its elbow points
 # (eye space), and how far each finger curls at each joint (degrees; thumb: x, y, z turns).
+# "palm" is really the side the index and thumb face: this rig's fingers curl across it, so to
+# curl them toward direction P give fingers x P for the right hand and P x fingers for the left.
+# Each pose's name is its gun's (Weapons.bs looks the arms up by it).
 POSES = {
+    "pistol": {
+        "gun": "pistol",
+        "shoulders": (0.02, -0.3, -0.15),
+        "armScale": 1.3,
+        # two-handed: right hand round the grip, index through the trigger slot, thumb up the left side
+        "R": {"wrist": (-0.4, -0.66, -1.38), "fingers": (0, -0.05, 1), "palm": (0, 1, 0.05),
+              "elbow": (0.5, -1.0, 0.3),
+              "curl": {"Index": (40, 45, 10), "Middle": (90, 90, 40), "Ring": (90, 90, 40), "Pinky": (90, 90, 40)},
+              "thumb": (0, 0, -35)},
+        # left hand under it, fingers round the front over the right's, thumb forward along the frame
+        "L": {"wrist": (0.835, -1.057, -1.069), "fingers": (-0.5, 0.1, 1), "palm": (0.04, 1, -0.08),
+              "elbow": (-0.5, -1.0, 0.3),
+              "curl": {"Index": (80, 80, 30), "Middle": (80, 80, 30), "Ring": (80, 80, 30), "Pinky": (80, 80, 30)},
+              "thumb": (0, 0, -45)},
+    },
     "rifle": {
-        "gun": "gun",
+        "gun": "rifle",
+        # lower, so the left upper arm runs off the bottom edge rather than ending in view
+        "shoulders": (-0.1075, -0.6, -0.6),
+        "armScale": 1.7,
+        # on the grip fin under the rear body, index round its front edge, a fist below it
+        "R": {"wrist": (-0.4, -2.05, -3.4), "fingers": (0, 0.5, 1), "palm": (0, 0.894, -0.447),
+              "elbow": (1.2425, -1.245, 0.2),
+              "curl": {"Index": (60, 55, 20), "Middle": (100, 95, 50), "Ring": (100, 95, 50), "Pinky": (100, 95, 50)},
+              "thumb": (0, 0, 60)},
+        # palm up under the barrel, fingers over its top, thumb along its left side
+        "L": {"wrist": (1.4, -0.85, 3.1), "fingers": (-1, 0.1, 0.3), "palm": (0.287, 0, 0.958),
+              "elbow": (-0.5575, -0.945, 0.05),
+              "curl": {"Index": (50, 50, 30), "Middle": (50, 50, 30), "Ring": (50, 50, 30), "Pinky": (50, 50, 30)},
+              "thumb": (-30, 0, 0)},
+    },
+    "machinegun": {
+        "gun": "machinegun",
+        "shoulders": (-0.1075, -0.345, -0.55),
+        "armScale": 1.5,
+        # fist round the small fin under the rear, index side up, thumb over the curled fingers
+        "R": {"wrist": (-0.56, -1.22, -2.14), "fingers": (0.1, 0.15, 1), "palm": (0, 1, -0.15),
+              "elbow": (1.2425, -1.245, 0.2),
+              "curl": {"Index": (55, 45, 15), "Middle": (90, 90, 40), "Ring": (90, 90, 40), "Pinky": (90, 90, 40)},
+              "thumb": (40, -20, 0)},
+        # flat on the outer side of the left prong housing, fingers curled over its top edge
+        "L": {"wrist": (1.95, -0.85, 0.0), "fingers": (-0.1, 1, 0.35), "palm": (0, 0.35, -1),
+              "elbow": (-1.0, -1.2, 0.0),
+              "curl": {"Index": (60, 50, 20), "Middle": (60, 50, 20), "Ring": (60, 50, 20), "Pinky": (60, 50, 20)},
+              "thumb": (-20, -20, 0)},
+    },
+    "shotgun": {
+        "gun": "shotgun",
         "shoulders": (-0.1075, -0.345, -0.43),
         "armScale": 1.5,
         # pistol grip under the rear: hand upright, palm in, the index finger looser on the trigger
@@ -153,7 +209,8 @@ def set_world(arm, name, location, rotation=None):
 
 
 def pose_hand(arm, gun, side, hand):
-    # hand bones: +Y wrist to fingers, -Z out of the palm, +X across the knuckles
+    # hand bones: +Y wrist to fingers; the fingers curl toward +X (right hand) or -X (left), so
+    # "palm" (-Z here) is the index and thumb side (see POSES)
     y = gun_dir_to_blender(gun, hand["fingers"])
     z = -gun_dir_to_blender(gun, hand["palm"])
     z = (z - y * z.dot(y)).normalized()
@@ -314,7 +371,7 @@ def main():
     sc = bpy.context.scene
     saved = sc.get("arms_pose")
     if opts["save"]:
-        name = opts["pose"] or "rifle"
+        name = opts["pose"] or "shotgun"
         freeze_pose(arm)
         gun = pose_rig(name)
         # cut down but full textures, to see the shape while keeping the detail to pose by

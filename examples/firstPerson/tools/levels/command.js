@@ -82,6 +82,20 @@ module.exports = ({ room, area }) => {
       { x: -4, y: 3.5, z: -18, radius: 7, color: 'FF3828', intensity: 1.25 },
       { x: 6, y: 3.5, z: -18, radius: 7, color: 'FF3828', intensity: 1.25 }
     ],
+    pickups: [
+      { type: 'regen', x: -0.2, z: -6.5 },
+      { type: 'key', color: 'yellow', x: -4, z: -2 },
+      { type: 'ammo', x: -1.8, z: -5.2 },
+      { type: 'health', x: 6, z: -2 },
+      { type: 'health', x: -4.5, z: -17.5 },
+      { type: 'ammo', x: 6.5, z: -17.5 },
+      // boxes of one gun's ammo
+      { type: 'ammo', weapon: 'machinegun', x: 1, z: -5 },
+      { type: 'ammo', weapon: 'rifle', x: -4.5, z: -3 },
+      { type: 'ammo', weapon: 'shotgun', x: 5, z: -2.5 }
+    ],
+    // the bridge needs the yellow keycard, from the armory
+    doors: [{ room: 'bridge door', key: 'yellow' }],
     drones: [
       { x: 1, y: 2, z: -5 },
       { x: -4.5, y: 2.2, z: -3 },

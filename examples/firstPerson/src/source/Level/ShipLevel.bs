@@ -3,6 +3,8 @@
 ' learn from it and reuse snippets freely, but don't publish this example, or a
 ' reskin of it, to the Roku Channel Store or any other game store.
 
+import "../Entities/Weapons.bs"
+
 ' Where the player starts: world units, heading in degrees (0 faces -z, 90 faces -x).
 interface ShipPlayerStart
   x as float
@@ -31,6 +33,42 @@ interface ShipPlayerData extends roAssociativeArray
   optional x as float
   optional z as float
   optional heading as float
+end interface
+
+' A pickup's spot in world units (y the floor it sits on), the room it's in, its kind ("health",
+' "ammo", "key", "regen" or "weapon"), for a key its colour ("red", "blue" or "yellow"), and for a
+' gun, or a box of ammo for one, the gun's weaponDefs() name ("" for an ammo crate for any gun).
+interface ShipPickupSpot
+  kind as string
+  x as float
+  y as float
+  z as float
+  room as integer
+  color as string
+  weapon as string
+end interface
+
+' A locked door: the door room that stays shut until the player brings the matching keycard.
+interface ShipDoor
+  room as integer
+  color as string
+end interface
+
+' One of the level's "pickups", as read (metres; checked before use).
+interface ShipPickupData extends roAssociativeArray
+  optional type as string
+  optional weapon as string
+  optional x as float
+  optional y as float
+  optional z as float
+  optional room as string
+  optional color as string
+end interface
+
+' One of the level's "doors", as read (checked before use).
+interface ShipDoorData extends roAssociativeArray
+  optional room as string
+  optional key as string
 end interface
 
 ' One of ship.json's "drones", as read (metres; checked before use).
@@ -68,6 +106,11 @@ end interface
 ' - "drones": [{x, y, z, room?}] (y is height above the ship's base, room a room's name)
 ' - "lights": [{x, y, z, radius, color, intensity}] (color as "RRGGBB")
 ' - "ambient": {color, intensity}
+' - "pickups": [{type, x, y, z, room, color?, weapon?}]: health packs, ammo crates, keycards
+'   (color), regen stations ("regen") and guns ("weapon", weapon a weaponDefs() name); an "ammo"
+'   with a weapon is a box of that gun's ammo, without one a crate for whichever gun needs it; y is
+'   the floor it's on
+' - "doors": [{room, key}]: door rooms locked until the player has that keycard
 ' A room marked "space": true is open space outside the hull (no textures, so the skybox shows
 ' through it); game code shouldn't walk into one.
 '
@@ -79,6 +122,10 @@ class ShipLevel
   level as BGE.DrawableRoomLevel
   playerStart as ShipPlayerStart
   droneSpawns = [] as ShipDroneSpawn[]
+  pickups = [] as ShipPickupSpot[]
+  doors = [] as ShipDoor[]
+  ' per room: a locked door (unlock() opens it). Nothing walks, flies or shoots into one.
+  locked = [] as boolean[]
   lights = [] as BGE.Light[]
   ' per room: open space outside the ship
   isSpace = [] as boolean[]
@@ -151,6 +198,7 @@ class ShipLevel
             name = src.name
           end if
           m.roomNames.push(name)
+          m.locked.push(false)
         end for
         m.readGameData(data, errors)
       end if
@@ -173,6 +221,15 @@ class ShipLevel
     m.level = invalid
     m.lights = [] as BGE.Light[]
     m.ok = false
+  end sub
+
+  ' Opens a locked door room: from now on it's walked, flown and shot through like any other.
+  '
+  ' @param {integer} room
+  sub unlock(room as integer)
+    if room >= 0 and room < m.locked.count()
+      m.locked[room] = false
+    end if
   end sub
 
   ' The index of the room with this name, or -1.
@@ -236,7 +293,8 @@ class ShipLevel
   end function
 
   ' Per room, whether it's `room` or reached from it through at most `hops` openings; space
-  ' rooms never count. Openings lower than minHeight (world units) aren't followed.
+  ' rooms never count, nor do locked doors (at the time of asking). Openings lower than minHeight
+  ' (world units) aren't followed.
   '
   ' @param {integer} room
   ' @param {integer} hops
@@ -260,7 +318,7 @@ class ShipLevel
         for s = first to first + level.roomSegmentCount[r] - 1
           target = level.segmentPortal[s]
           if target >= 0
-            if not near[target] and not m.isSpace[target] and level.segmentOpenTop[s] - level.segmentOpenBottom[s] >= minHeight
+            if not near[target] and not m.isSpace[target] and not m.locked[target] and level.segmentOpenTop[s] - level.segmentOpenBottom[s] >= minHeight
               near[target] = true
               nextFrontier.push(target)
             end if
@@ -275,7 +333,7 @@ class ShipLevel
   ' How far a shot from (ox, oy, oz) along the unit direction (dx, dy, dz) goes before it hits
   ' a wall, floor or ceiling, up to maxDistance (world units). It walks room to room: in each
   ' convex room it finds where the line leaves, and goes on only through an opening whose
-  ' height range holds the line there. A shot into open space (a sky room's top, a space room)
+  ' height range holds the line there; a locked door stops it. A shot into open space (a sky room's top, a space room)
   ' goes the whole way.
   '
   ' @param {integer} room the room the origin is in (-1 to look it up)
@@ -354,7 +412,11 @@ class ShipLevel
           end if
         end if
       end for
+      ' a locked door is a wall
       if nextRoom < 0
+        return exitT
+      end if
+      if m.locked[nextRoom]
         return exitT
       end if
       room = nextRoom
@@ -362,7 +424,7 @@ class ShipLevel
     return maxDistance
   end function
 
-  ' Reads title, objective, exit, tour, player, drones, lights and ambient, adding an error per
+  ' Reads title, objective, exit, tour, player, drones, pickups, doors, lights and ambient, adding an error per
   ' problem.
   private sub readGameData(data as roAssociativeArray, errors as string[])
     u = m.metre
@@ -424,6 +486,8 @@ class ShipLevel
       errors.push("drones must be an array")
     end if
 
+    m.readPickups(data, errors)
+
     if data.doesExist("ambient")
       if m.hasNumbers(data.ambient, ["intensity"]) and m.isColor(data.ambient.color)
         ambient = data.ambient as ShipAmbientData
@@ -450,6 +514,85 @@ class ShipLevel
       errors.push("lights must be an array")
     end if
   end sub
+
+  ' Reads "pickups" and "doors", adding an error per problem.
+  private sub readPickups(data as roAssociativeArray, errors as string[])
+    u = m.metre
+    kinds = {health: true, ammo: true, key: true, regen: true, weapon: true}
+    colors = {red: true, blue: true, yellow: true}
+    ' a gun's name: whether a box of its ammo can be picked up (not the pistol's endless reserve)
+    weapons = {}
+    for each def in weaponDefs()
+      weapons[def.name] = def.reserve >= 0
+    end for
+    if type(data.pickups) = "roArray"
+      index = 0
+      for each src in data.pickups
+        label = "pickup " + index.toStr()
+        index++
+        if not m.hasNumbers(src, ["x", "y", "z"])
+          errors.push(label + ": needs x, y, z numbers")
+        else
+          spot = src as ShipPickupData
+          kind = LCase(m.stringOf(spot.type))
+          color = LCase(m.stringOf(spot.color))
+          weapon = LCase(m.stringOf(spot.weapon))
+          room = m.roomNamed(m.stringOf(spot.room))
+          if not kinds.doesExist(kind)
+            errors.push(label + ": type must be health, ammo, key, regen or weapon")
+          else if kind = "key" and not colors.doesExist(color)
+            errors.push(label + ": a key's color must be red, blue or yellow")
+          else if kind = "weapon" and not weapons.doesExist(weapon)
+            errors.push(label + ": unknown weapon " + FormatJson(spot.weapon))
+          else if kind = "ammo" and weapon <> "" and not weapons.doesExist(weapon)
+            errors.push(label + ": unknown weapon " + FormatJson(spot.weapon))
+          else if kind = "ammo" and weapon <> "" and not weapons[weapon]
+            errors.push(label + ": " + weapon + " ammo can't be picked up (its reserve is endless)")
+          else if weapon <> "" and kind <> "weapon" and kind <> "ammo"
+            errors.push(label + ": only a weapon or ammo names a weapon")
+          else if room < 0
+            errors.push(label + ": unknown room " + FormatJson(spot.room))
+          else
+            m.pickups.push({kind: kind, x: spot.x * u, y: spot.y * u, z: spot.z * u, room: room, color: color, weapon: weapon})
+          end if
+        end if
+      end for
+    else if data.doesExist("pickups")
+      errors.push("pickups must be an array")
+    end if
+    if type(data.doors) = "roArray"
+      index = 0
+      for each src in data.doors
+        label = "door " + index.toStr()
+        index++
+        if type(src) <> "roAssociativeArray"
+          errors.push(label + ": must be {room, key}")
+        else
+          door = src as ShipDoorData
+          room = m.roomNamed(m.stringOf(door.room))
+          color = LCase(m.stringOf(door.key))
+          if room < 0
+            errors.push(label + ": unknown room " + FormatJson(door.room))
+          else if not colors.doesExist(color)
+            errors.push(label + ": key must be red, blue or yellow")
+          else
+            m.doors.push({room: room, color: color})
+            m.locked[room] = true
+          end if
+        end if
+      end for
+    else if data.doesExist("doors")
+      errors.push("doors must be an array")
+    end if
+  end sub
+
+  ' value if it's a string, else ""
+  private function stringOf(value as dynamic) as string
+    if type(value) = "String" or type(value) = "roString"
+      return value
+    end if
+    return ""
+  end function
 
   ' Whether value is an object with a number in each field.
   private function hasNumbers(value as dynamic, fields as string[]) as boolean

@@ -5,25 +5,37 @@
 
 import "pkg:/source/engine/drawables/DrawableText.bs"
 import "pkg:/source/engine/ui/Meter.bs"
+import "Entities/PickupArt.bs"
 
 ' What the HUD shows this frame.
 interface HudState extends roAssociativeArray
   health as float
   maxHealth as float
+  ' the gun in hand: its name, rounds in the magazine and besides it (-1: endless)
+  weaponLabel as string
   ammo as integer
   magazineSize as integer
+  reserve as integer
+  ' per gun slot (weaponDefs() order): carried; and the one in hand
+  slotsOwned as boolean[]
+  slot as integer
   reloading as boolean
   dronesLeft as integer
   ' a shot just hit something: the crosshair turns red
   hitMarker as boolean
   ' the shot finished a drone: bigger marker
   killMarker as boolean
+  ' a regen station is healing the player
+  regen as boolean
+  ' keycards held, by colour ("red", "blue", "yellow")
+  keys as string[]
 end interface
 
 ' A minimal sci-fi HUD on the UI canvas, everything inside the title-safe area (10% in from each
 ' edge): a small crosshair in the middle (with diagonal hit and kill ticks), the drones left top
-' left, health (number and a Meter bar) bottom left, ammo bottom right. Drawn from the scene's
-' draw hook.
+' left, keycards held top right, health (number and a Meter bar) bottom left, the gun in hand
+' and its ammo (magazine and reserve) bottom right, with a mark per gun slot. Drawn from the
+' scene's draw hook.
 class Hud
 
   ' RGBA
@@ -31,6 +43,7 @@ class Hud
   dimColor = &h9CE8FFB0
   warnColor = &hFF6040F0
   hitColor = &hFF4030FF
+  regenColor = &h60F090F0
   shadowColor = &h000000A0
 
   private game as BGE.Game
@@ -45,7 +58,8 @@ class Hud
   private healthCount as HudLabel
   private ammoLabel as HudLabel
   private ammoCount as HudLabel
-  private magazineLabel as HudLabel
+  private reserveLabel as HudLabel
+  private keysLabel as HudLabel
 
   sub new(game as BGE.Game)
     m.game = game
@@ -63,7 +77,8 @@ class Hud
     m.healthCount = new HudLabel(big, shadow)
     m.ammoLabel = new HudLabel(small, shadow)
     m.ammoCount = new HudLabel(big, shadow)
-    m.magazineLabel = new HudLabel(small, shadow)
+    m.reserveLabel = new HudLabel(small, shadow)
+    m.keysLabel = new HudLabel(small, shadow)
     m.healthMeter = new BGE.UI.Meter(game)
     m.healthMeter.fillColor = m.color
     m.healthMeter.lagEnabled = true
@@ -147,23 +162,80 @@ class Hud
     m.healthMeter.drawAt(ui, left, barTop, barWidth, barHeight)
     numberTop = barTop - Int(4 * scale) - bigHeight
     m.healthCount.draw(ui, Int(state.health).toStr(), left, numberTop, healthColor, m.shadowColor, false)
-    m.healthLabel.draw(ui, "HEALTH", left, numberTop - smallHeight, m.dimColor, m.shadowColor, false)
+    if state.regen
+      m.healthLabel.draw(ui, "REGEN", left, numberTop - smallHeight, m.regenColor, m.shadowColor, false)
+    else
+      m.healthLabel.draw(ui, "HEALTH", left, numberTop - smallHeight, m.dimColor, m.shadowColor, false)
+    end if
 
-    ' ammo, bottom right: rounds big, magazine small after it
+    ' keycards, top right: a card in each colour held
+    if state.keys.count() > 0
+      m.keysLabel.draw(ui, "KEYS", right, top, m.dimColor, m.shadowColor, true)
+      cardWidth = Int(26 * scale)
+      cardHeight = Int(16 * scale)
+      gapX = Int(6 * scale)
+      cardTop = top + smallHeight + Int(4 * scale)
+      x = right - cardWidth
+      for i = state.keys.count() - 1 to 0 step -1
+        ui.drawRectangle(x + m.shadowOffset, cardTop + m.shadowOffset, cardWidth, cardHeight, m.shadowColor)
+        ui.drawRectangle(x, cardTop, cardWidth, cardHeight, (keyColorRgb(state.keys[i]) << 8) + &hF0)
+        ui.drawRectangle(x, cardTop + Int(cardHeight / 3), cardWidth, Int(cardHeight / 5) + 1, &hFFFFFFC0)
+        x -= cardWidth + gapX
+      end for
+    end if
+
+    ' ammo, bottom right: rounds big, the reserve small after it (none for the pistol's endless
+    ' one), the gun's name over them, and over that a mark per gun slot
     ammoTop = bottom - bigHeight
     ammoColor = m.color
     if state.ammo <= m.lowAmmo(state.magazineSize)
       ammoColor = m.warnColor
     end if
-    m.magazineLabel.draw(ui, "/" + state.magazineSize.toStr(), right, bottom - smallHeight - Int(6 * scale), m.dimColor, m.shadowColor, true)
-    m.ammoCount.draw(ui, state.ammo.toStr(), right - m.magazineLabel.textWidth - Int(4 * scale), ammoTop, ammoColor, m.shadowColor, true)
-    label = "AMMO"
+    reserveText = ""
+    if state.reserve >= 0
+      reserveText = "/" + state.reserve.toStr()
+    end if
+    countRight = right
+    if reserveText <> ""
+      reserveColor = m.dimColor
+      if state.reserve = 0
+        reserveColor = m.warnColor
+      end if
+      m.reserveLabel.draw(ui, reserveText, right, bottom - smallHeight - Int(6 * scale), reserveColor, m.shadowColor, true)
+      countRight = right - m.reserveLabel.textWidth - Int(4 * scale)
+    end if
+    m.ammoCount.draw(ui, state.ammo.toStr(), countRight, ammoTop, ammoColor, m.shadowColor, true)
+    label = state.weaponLabel
     labelColor = m.dimColor
     if state.reloading
       label = "RELOADING"
       labelColor = m.warnColor
     end if
-    m.ammoLabel.draw(ui, label, right, ammoTop - smallHeight, labelColor, m.shadowColor, true)
+    labelTop = ammoTop - smallHeight
+    m.ammoLabel.draw(ui, label, right, labelTop, labelColor, m.shadowColor, true)
+    m.drawSlots(ui, state, right, labelTop - Int(10 * scale), scale)
+  end sub
+
+  ' A mark per gun slot, right-aligned to `right` with its bottom at `bottom`: the gun in hand
+  ' tall and bright, the others carried dim, the rest an outline.
+  private sub drawSlots(ui as BGE.Renderer, state as HudState, right as float, bottom as float, scale as float)
+    count = state.slotsOwned.count()
+    markWidth = Int(14 * scale)
+    gap = Int(5 * scale)
+    low = Int(5 * scale)
+    high = Int(9 * scale)
+    thin = BGE.Math.Max(1, Int(scale))
+    x = Int(right) - count * markWidth - (count - 1) * gap
+    for i = 0 to count - 1
+      if i = state.slot
+        ui.drawRectangle(x, bottom - high, markWidth, high, m.color)
+      else if state.slotsOwned[i]
+        ui.drawRectangle(x, bottom - low, markWidth, low, m.dimColor)
+      else
+        ui.drawRectangle(x, bottom - thin, markWidth, thin, m.dimColor)
+      end if
+      x += markWidth + gap
+    end for
   end sub
 
   private function lowAmmo(magazineSize as integer) as integer

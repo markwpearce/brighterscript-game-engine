@@ -85,6 +85,18 @@ module.exports = ({ room, area, stairs }) => {
       { x: 6.5, y: 5.4, z: -16.6, radius: 7, color: '8CA8E0', intensity: 1.0 },
       { x: 11.3, y: 5.4, z: -16.6, radius: 6, color: '60FFB0', intensity: 1.3 }
     ],
+    pickups: [
+      { type: 'ammo', x: -3, z: -6.5 },
+      { type: 'key', color: 'red', x: -9.6, z: -3.6 },
+      { type: 'health', x: 9.8, z: -5.6 },
+      { type: 'regen', x: 6.5, z: -17.2, floor: 3 },
+      { type: 'ammo', x: 2.4, z: -17.4, floor: 3 },
+      // guns, and boxes of one gun's ammo
+      { type: 'weapon', weapon: 'rifle', x: 0, z: -6 },
+      { type: 'ammo', weapon: 'shotgun', x: 1.2, z: 3.5 }
+    ],
+    // the gantry, and the control room and freight lift past it, need the red keycard
+    doors: [{ room: 'gantry door', key: 'red' }],
     drones: [
       { x: 0, y: 2.2, z: -6 },
       { x: 3, y: 3, z: -9.6 },

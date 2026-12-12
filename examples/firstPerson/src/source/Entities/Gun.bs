@@ -7,6 +7,7 @@ import "../Level/ShipLevel.bs"
 import "GunEffects.bs"
 import "GunFeel.bs"
 import "ShotTarget.bs"
+import "Weapons.bs"
 
 
 ' What MainScene hands the gun when it adds it.
@@ -28,8 +29,10 @@ interface GunArgs extends roAssociativeArray
   ' "sprite" look, lit only: bake it again within a room after a turn or move (the baked view's
   ' relight policies)
   relight as boolean
-  ' the arms holding it: a pose in images/arms.json (tools/render-arms.py), or "" for none
-  arms as string
+  ' draw the arms holding it (each gun's pose in images/arms.json, from tools/render-arms.py)
+  arms as boolean
+  ' what the player carries (weaponLoadoutString()); "" for the pistol alone
+  loadout as string
   ' the eye's room to start with (-1 if not known)
   room as integer
   ' print how long each bake took
@@ -60,32 +63,40 @@ interface GunSight extends roAssociativeArray
   room as integer
 end interface
 
-' The held gun, in the view layer, bottom right: it bobs while walking, kicks on each shot with a
-' 60 ms muzzle flash, and dips while reloading. The gun model, drawn every frame it moves, cost
-' ~17 ms a frame on a Roku Ultra, so by default it's baked into an image (from the same pose)
-' and that's what moves (BGE.BakedViewModel). At Medium quality and up the bake is lit by the
-' ship's lights as they fall on the eye, and done again as soon as the eye enters another light
-' zone, fading in over the last bake, so the gun takes each area's light. At Basic and Low it's
-' baked flat, once. Either way it's tinted each frame by the light at the eye, so it follows
-' turning and walking with no bake. Optionally (relight), at Medium and up it's also baked again
-' within a room once the view has turned or moved a way. Fire ("fire", held for automatic) 5
-' rounds a second from a 30-round magazine; "reload", or firing empty, reloads in 1.3 s.
+' A target a shot's pellets hit, and what they did to it (Gun.fire()).
+interface GunPelletHit extends roAssociativeArray
+  target as ShotTarget
+  damage as integer
+  distance as float
+end interface
+
+' The held gun, in the view layer, bottom right: whichever of the player's guns (Weapons.bs) is
+' in hand. It bobs while walking, kicks on each shot with a 60 ms muzzle flash, dips while
+' reloading, and drops out of view and back up as you switch. The gun model, drawn every frame
+' it moves, cost ~17 ms a frame on a Roku Ultra, so by default it's baked into an image (from
+' the same pose) and that's what moves (BGE.BakedViewModel); a switch bakes the next gun. At
+' Medium quality and up the bake is lit by the ship's lights as they fall on the eye, and done
+' again as soon as the eye enters another light zone, fading in over the last bake, so the gun
+' takes each area's light. At Basic and Low it's baked flat. Either way it's tinted each frame by
+' the light at the eye. Optionally (relight), at Medium and up it's also baked again within a
+' room once the view has turned or moved a way.
 '
-' Shots are hitscan from the eye along the view: the nearest registered ShotTarget whose sphere
-' the ray crosses, unless the ship's walls, floor or ceiling are nearer (ShipLevel.traceShot()).
-' With aim assist, the view slows and follows a drone near the crosshair while you turn (a
-' controller's sticks), and a shot within a few degrees of one bends onto it, pitch included,
-' so the remote, which can't look up or down, can hit drones above or below the eye.
+' Each gun has its own magazine and reserve (the pistol's reserve is endless). "fire" shoots
+' (held repeats for an automatic), "reload" or firing empty reloads from the reserve, and with
+' nothing left it clicks and switches to a gun that has rounds. "nextWeapon" / "prevWeapon"
+' step through the guns carried, "weapon1" to "weapon4" pick one.
+'
+' Shots are hitscan from the eye along the view, one ray per pellet: the nearest registered
+' ShotTarget whose sphere the ray crosses, unless the ship's walls, floor or ceiling are nearer
+' (ShipLevel.traceShot()). With aim assist, the view slows and follows a drone near the crosshair
+' while you turn (a controller's sticks), and a shot within a few degrees of one (each gun's
+' bendAngle) bends onto it, pitch included, so the remote, which can't look up or down, can hit
+' drones above or below the eye.
 class Gun extends BGE.GameEntity
 
-  magazineSize = 30
-  ammo = 30
-  ' seconds between shots, seconds to reload
-  fireInterval = 0.2
-  reloadSeconds = 1.3
-  damage = 1
-  ' metres; scaled in onCreate
-  range = 60.0
+  ' the guns, in weaponDefs() order, and the one in hand
+  slots = [] as WeaponSlot[]
+  current = 0
   ' the room the eye is in, kept by the scene each frame (-1 looks it up per shot)
   room = -1
   ' seconds left of a hit marker, for the HUD's crosshair
@@ -96,6 +107,8 @@ class Gun extends BGE.GameEntity
   reloadTime = -1.0
   ' false holds fire (the game is over); the gun still settles
   canFire = true
+  ' false ignores the switching actions (flying uses their buttons)
+  canSwitch = true
   ' debug: draw the assist's rings round each drone, the target's in red (BGE.AimAssist.debugDraw());
   ' set by the debug cycle (ShipDebug.bs)
   assistDebug = false
@@ -111,11 +124,15 @@ class Gun extends BGE.GameEntity
   private assist as BGE.AimAssist = invalid
   private aimCandidates = [] as ShotTarget[]
   private sight as GunSight = invalid
+  ' how the gun is drawn (GunArgs)
+  private look = "sprite"
+  private shaded = false
+  private tint = true
+  private relight = false
+  private showArms = true
+  private logBakes = false
   ' "model" look: the model, drawn live, and its offset at rest
   private model as BGE.DrawableModel = invalid
-  private heldX = 0.0
-  private heldY = 0.0
-  private heldZ = 0.0
   ' "sprite" look: the model baked into an image, and whether that's lit
   private baked as BGE.BakedViewModel = invalid
   private lit = false
@@ -129,7 +146,7 @@ class Gun extends BGE.GameEntity
   private flashOffsetZ = 0.0
   ' Medium quality and up: a warm light at the muzzle while the flash shows
   private flashLight as BGE.PointLight = invalid
-  ' the arms' image, drawn over the gun, and its offset at rest
+  ' the arms' image, drawn over the gun, its bitmap's name and its offset at rest
   private arms as BGE.Image = invalid
   private armsX = 0.0
   private armsY = 0.0
@@ -137,6 +154,9 @@ class Gun extends BGE.GameEntity
   private flashSeconds = 0.0
   ' this reload's sound has played
   private reloadSounded = false
+  ' switching: seconds gone (-1 when not), and the slot coming up
+  private switchTime = -1.0
+  private switchTo = 0
   ' recoil, 1 just after a shot easing to 0
   private kick = 0.0
   ' walk bob: phase (radians) and how strong (0-1, follows walking speed)
@@ -148,12 +168,14 @@ class Gun extends BGE.GameEntity
   private restX = 0.0
   private restY = 0.0
   private restZ = 0.0
-  private restYaw = 0.0
-  ' the muzzle, relative to the model's offset
-  private muzzleX = 0.0
-  private muzzleY = 0.0
-  private muzzleZ = 0.0
+  private range = 0.0
+  ' the distance along the ray to the target nearestTarget() last returned
+  private lastHitDistance = 0.0
+  ' the flash frames' width in pixels, for sizing them per gun
+  private flashPixels = 1
   private unit = 32.0
+  ' seconds to lower the gun out of view, and as long to raise the next
+  private switchHalf = 0.2
 
   sub new(game as BGE.Game)
     super(game)
@@ -169,11 +191,21 @@ class Gun extends BGE.GameEntity
     m.viewKick = setup.kick
     u = setup.ship.metre
     m.unit = u
-    m.range *= u
-    m.spray = new GunSpray()
     m.room = setup.room
     m.lastEyeX = m.camera.position.x
     m.lastEyeZ = m.camera.position.z
+    m.slots = newWeaponSlots()
+    held = -1
+    if setup.loadout <> ""
+      held = applyWeaponLoadout(m.slots, setup.loadout)
+    end if
+    ' the pistol, always carried: a dry gun falls back on it
+    m.slots[0].owned = true
+    if held < 0
+      ' a fresh start, or a loadout with nothing in hand
+      held = 0
+    end if
+    m.current = held
     if setup.aimAssist
       m.sight = {ship: m.ship, room: m.room} as GunSight
       ' a drone's hit sphere is 0.5 m: friction a little wider, magnetism wider still; the
@@ -192,72 +224,25 @@ class Gun extends BGE.GameEntity
       m.assist = new BGE.AimAssist(assistOptions)
       m.controls.setAimAssist(m.assist)
     end if
-    look = setup.look
-    if look = "none"
-      return
-    end if
-    ' the model is 7.1 long with its muzzles at +z, so it's turned round; about 0.66 m held, 0.85 m out
-    scale = 0.093 * u
-    m.restX = 0.215 * u
-    m.restY = -0.21 * u
-    m.restZ = -0.85 * u
-    ' turned round, then a little in towards the crosshair: built facing +z, a model with
-    ' rotation.y r faces (-sin r, 0, cos r)
-    m.restYaw = BGE.Math.PI - 0.06
-    model = new BGE.DrawableModel(invalid, m.game.get3dModel("gun"))
-    model.scale = BGE.Math.createScaleVector(scale)
-    model.isShaded = setup.shaded or (look = "sprite" and setup.lit)
-    model.offset = BGE.Math.VectorOps.create(m.restX, m.restY, m.restZ)
-    model.rotation = BGE.Math.VectorOps.create(0, m.restYaw, 0)
-    if look = "model"
-      m.model = model
-      m.heldX = m.restX
-      m.heldY = m.restY
-      m.heldZ = m.restZ
-      m.game.getViewLayer().add(model)
-    else
-      m.lit = setup.lit
-      if m.lit
-        m.roomZones = m.ship.roomLightZones(1.6 * u)
-      end if
-      ' the model's bounds (model units), a little generous, for the bake's crop
-      options = {
-        lit: setup.lit,
-        tint: setup.tint,
-        relight: setup.relight,
-        unitsPerMetre: u,
-        boundsMin: BGE.Math.VectorOps.create(-1.1, -0.85, -4.4),
-        boundsMax: BGE.Math.VectorOps.create(1.1, 0.75, 2.8),
-        name: "gunBake",
-        logBakes: setup.logBakes
-      } as BGE.BakedViewModelOptions
-      baked = new BGE.BakedViewModel(m.game, model, m.camera, options)
-      m.baked = baked
-      m.baked.lightZone = m.zoneNow()
-      if not m.baked.start()
-        print "[Gun] couldn't bake the gun (out of texture memory)"
-        m.baked = invalid
-      end if
-    end if
+    m.look = setup.look
+    m.shaded = setup.shaded
+    m.lit = setup.lit and m.look = "sprite"
+    m.tint = setup.tint
+    m.relight = setup.relight
     ' not on the live model: it tips on recoil and reloading, which a flat image can't follow
-    if setup.arms <> "" and look <> "model"
-      m.addArms(setup.arms)
-      if m.lit and invalid <> m.arms and invalid <> m.baked
-        m.arms.color = m.baked.getLightColor()
-      end if
+    m.showArms = setup.arms and m.look <> "model"
+    m.logBakes = setup.logBakes
+    if m.lit
+      m.roomZones = m.ship.roomLightZones(1.6 * u)
     end if
+    if m.look <> "none"
+      m.addFlashes()
+    end if
+    m.takeUp()
+  end sub
 
-    ' just past the muzzles, which end 2.75 along the model's +z
-    m.muzzleX = -3.0 * scale * sin(m.restYaw)
-    m.muzzleY = -0.1 * scale
-    m.muzzleZ = 3.0 * scale * cos(m.restYaw)
-    ' a frame's hot core sits ~0.2 of its size down and right of its centre, at the muzzle end:
-    ' the centre goes that far (and a little more) on toward the crosshair, up and left
-    flashSize = 0.45 * u
-    shift = 0.2 * flashSize + 0.03 * u
-    m.flashOffsetX = m.restX + m.muzzleX - 0.67 * shift
-    m.flashOffsetY = m.restY + m.muzzleY + 0.74 * shift
-    m.flashOffsetZ = m.restZ + m.muzzleZ
+  ' The muzzle flash frames (sized per gun in takeUp()) and their light.
+  private sub addFlashes()
     for i = 1 to 3
       name = "muzzle_" + i.toStr()
       bitmap = m.game.getBitmap(name, false)
@@ -267,29 +252,114 @@ class Gun extends BGE.GameEntity
       end if
       if invalid <> bitmap
         flash = new BGE.Image(invalid, CreateObject("roRegion", bitmap, 0, 0, bitmap.GetWidth(), bitmap.GetHeight()), {regionId: name})
-        flash.scale = BGE.Math.createScaleVector(flashSize / bitmap.GetWidth())
         flash.setAnchor(0.5, 0.5)
         ' in front of the gun: the sprite stands at the gun's middle, nearer than the muzzle
-        flash.sortBias = u
+        flash.sortBias = m.unit
         flash.isShaded = false
         ' half see-through: the pixel art reads as light, not a solid shape
         flash.alpha = 128
         flash.enabled = false
-        flash.offset = BGE.Math.VectorOps.create(m.flashOffsetX, m.flashOffsetY, m.flashOffsetZ)
+        flash.offset = BGE.Math.VectorOps.create()
+        m.flashPixels = bitmap.GetWidth()
         m.game.getViewLayer().add(flash)
         m.flashes.push(flash)
       end if
     end for
     if m.flashes.count() > 0
       ' off until a shot; changing it re-shades the walls in view, so only Medium and up use it
-      m.flashLight = new BGE.PointLight(BGE.Math.VectorOps.create(), 6 * u, &hFFB060, 1.2)
+      m.flashLight = new BGE.PointLight(BGE.Math.VectorOps.create(), 6 * m.unit, &hFFB060, 1.2)
       m.flashLight.enabled = false
       m.addLight(m.flashLight)
-      ' it lights the room, not the gun (the flash lifts the tint instead)
-      if invalid <> m.baked
+    end if
+  end sub
+
+  ' Takes the current slot's gun in hand: its spray, assist bend and range, and (unless the look
+  ' is "none") its model or bake, arms and muzzle flash spot.
+  private sub takeUp()
+    def = m.slots[m.current].def
+    u = m.unit
+    m.range = def.range * u
+    m.spray = new GunSpray(def.sprayBase, def.sprayPerShot, def.sprayMax)
+    if invalid <> m.assist
+      m.assist.bendAngle = def.bendAngle
+    end if
+    scale = def.scale * u
+    m.restX = def.restX * u
+    m.restY = def.restY * u
+    m.restZ = def.restZ * u
+    ' the muzzle through the model's turn (as tools/render-arms.py's gun_to_eye())
+    cosYaw = cos(def.yaw)
+    sinYaw = sin(def.yaw)
+    muzzleX = (def.muzzle[0] * cosYaw - def.muzzle[2] * sinYaw) * scale
+    muzzleY = def.muzzle[1] * scale
+    muzzleZ = (def.muzzle[0] * sinYaw + def.muzzle[2] * cosYaw) * scale
+    ' a frame's hot core sits ~0.2 of its size down and right of its centre, at the muzzle end:
+    ' the centre goes that far (and a little more) on toward the crosshair, up and left
+    flashSize = def.flashSize * u
+    shift = 0.2 * flashSize + 0.03 * u
+    m.flashOffsetX = m.restX + muzzleX - 0.67 * shift
+    m.flashOffsetY = m.restY + muzzleY + 0.74 * shift
+    m.flashOffsetZ = m.restZ + muzzleZ
+    for each flash in m.flashes
+      flash.scale = BGE.Math.createScaleVector(flashSize / m.flashPixels)
+    end for
+    if m.look = "none"
+      return
+    end if
+    model = new BGE.DrawableModel(invalid, m.game.get3dModel(def.model))
+    model.scale = BGE.Math.createScaleVector(scale)
+    model.isShaded = m.shaded or m.lit
+    model.offset = BGE.Math.VectorOps.create(m.restX, m.restY, m.restZ)
+    model.rotation = BGE.Math.VectorOps.create(0, def.yaw, 0)
+    if m.look = "model"
+      m.model = model
+      m.game.getViewLayer().add(model)
+    else
+      options = {
+        lit: m.lit,
+        tint: m.tint,
+        relight: m.relight,
+        unitsPerMetre: u,
+        boundsMin: BGE.Math.VectorOps.create(def.boundsMin[0], def.boundsMin[1], def.boundsMin[2]),
+        boundsMax: BGE.Math.VectorOps.create(def.boundsMax[0], def.boundsMax[1], def.boundsMax[2]),
+        name: "gunBake",
+        logBakes: m.logBakes
+      } as BGE.BakedViewModelOptions
+      m.baked = new BGE.BakedViewModel(m.game, model, m.camera, options)
+      m.baked.lightZone = m.zoneNow()
+      if not m.baked.start()
+        print "[Gun] couldn't bake the "; def.name; " (out of texture memory)"
+        m.baked = invalid
+      else if invalid <> m.flashLight
+        ' it lights the room, not the gun (the flash lifts the tint instead)
         m.baked.ignoreLight(m.flashLight)
       end if
     end if
+    if m.showArms
+      m.addArms(def.arms)
+      if m.lit and invalid <> m.arms and invalid <> m.baked
+        m.arms.color = m.baked.getLightColor()
+      end if
+    end if
+    m.pose(0)
+  end sub
+
+  ' Lets go of the gun in hand's model or bake and its arms (not the flashes, which every gun
+  ' shares).
+  private sub putDown()
+    if invalid <> m.baked
+      m.baked.destroy()
+    end if
+    ' a scene change has already cleared the view layer; a direct destroyEntity() hasn't
+    if invalid <> m.model
+      m.game.getViewLayer().remove(m.model)
+    end if
+    if invalid <> m.arms
+      m.game.getViewLayer().remove(m.arms)
+    end if
+    m.arms = invalid
+    m.baked = invalid
+    m.model = invalid
   end sub
 
   override sub onDrawEnd(gameRenderer as BGE.Renderer, uiRenderer as BGE.Renderer)
@@ -324,23 +394,11 @@ class Gun extends BGE.GameEntity
   ' Lets go of the bake (BGE.BakedViewModel.destroy()) and takes the gun's drawables out of the
   ' view layer.
   private sub releaseBake()
-    if invalid <> m.baked
-      m.baked.destroy()
-    end if
-    ' a scene change has already cleared the view layer; a direct destroyEntity() hasn't
-    if invalid <> m.model
-      m.game.getViewLayer().remove(m.model)
-    end if
+    m.putDown()
     for each flash in m.flashes
       m.game.getViewLayer().remove(flash)
     end for
     m.flashes = [] as BGE.Image[]
-    if invalid <> m.arms
-      m.game.getViewLayer().remove(m.arms)
-    end if
-    m.arms = invalid
-    m.baked = invalid
-    m.model = invalid
     m.muzzleFlash = invalid
   end sub
 
@@ -413,6 +471,88 @@ class Gun extends BGE.GameEntity
     return m.reloadTime >= 0
   end function
 
+  ' @return {WeaponSlot} the gun in hand (or coming up, mid-switch)
+  function getSlot() as WeaponSlot
+    return m.slots[m.current]
+  end function
+
+  ' What the player carries, for the next level (weaponLoadoutString()). A reload under way
+  ' finishes on the way.
+  '
+  ' @return {string}
+  function getLoadout() as string
+    if m.reloadTime >= 0
+      m.finishReload()
+      m.reloadTime = -1
+    end if
+    held = m.current
+    if m.switchTime >= 0
+      ' mid-switch: the gun coming up (a pickup just taken)
+      held = m.switchTo
+    end if
+    return weaponLoadoutString(m.slots, held)
+  end function
+
+  ' A gun pickup: carries gun `name` with a full magazine and its starting reserve and takes it
+  ' in hand, or, already carried, adds a magazine's worth to its reserve.
+  '
+  ' @param {string} name a weaponDefs() name
+  ' @return {boolean} whether it was taken (not when the gun's already carried with a full reserve)
+  function giveWeapon(name as string) as boolean
+    index = weaponSlotIndex(m.slots, name)
+    if index < 0
+      return false
+    end if
+    slot = m.slots[index]
+    if slot.owned
+      return m.giveAmmo(name, slot.def.magazineSize) > 0
+    end if
+    slot.owned = true
+    slot.ammo = slot.def.magazineSize
+    slot.reserve = slot.def.reserve
+    m.startSwitch(index)
+    return true
+  end function
+
+  ' An ammo crate (any gun's): a magazine's worth for the gun in hand or, when that's full or
+  ' endless (the pistol), for the last carried gun with room.
+  '
+  ' @return {string} the notice, e.g. "+6 SHOTGUN SHELLS"; "" when no carried gun has room
+  function addCrateAmmo() as string
+    order = [m.current]
+    for i = m.slots.count() - 1 to 0 step -1
+      if i <> m.current
+        order.push(i)
+      end if
+    end for
+    for each i in order
+      slot = m.slots[i]
+      if slot.owned
+        added = m.giveAmmo(slot.def.name, slot.def.magazineSize)
+        if added > 0
+          return "+" + added.toStr() + " " + slot.def.label + " " + slot.def.ammoLabel
+        end if
+      end if
+    end for
+    return ""
+  end function
+
+  ' An ammo pickup: adds up to `amount` rounds to gun `name`'s reserve (carried or not).
+  '
+  ' @param {string} name a weaponDefs() name
+  ' @param {integer} amount
+  ' @return {integer} the rounds taken (0: full, endless or no such gun)
+  function giveAmmo(name as string, amount as integer) as integer
+    index = weaponSlotIndex(m.slots, name)
+    if index < 0
+      return 0
+    end if
+    slot = m.slots[index]
+    added = weaponAmmoRoom(slot, amount)
+    slot.reserve += added
+    return added
+  end function
+
   override sub onUpdate(dt as float)
     if m.cooldown > 0
       m.cooldown -= dt
@@ -446,11 +586,25 @@ class Gun extends BGE.GameEntity
         end if
       end if
     end if
+    if m.switchTime >= 0
+      m.updateSwitch(dt)
+      m.pose(dt)
+      return
+    end if
     if not m.canFire
       m.pose(dt)
       return
     end if
+    if m.canSwitch
+      wanted = m.wantedSlot()
+      if wanted >= 0
+        m.startSwitch(wanted)
+        m.pose(dt)
+        return
+      end if
+    end if
     controls = m.game.controls
+    slot = m.slots[m.current]
     if m.reloadTime >= 0
       m.reloadTime += dt
       ' after the empty click's sound, which shares the channel
@@ -458,37 +612,163 @@ class Gun extends BGE.GameEntity
         m.reloadSounded = true
         m.effects.reloadStarted()
       end if
-      if m.reloadTime >= m.reloadSeconds
+      if m.reloadTime >= slot.def.reloadSeconds
         m.reloadTime = -1
-        m.ammo = m.magazineSize
+        m.finishReload()
       end if
-    else if controls.isActionPressed("reload") and m.ammo < m.magazineSize
+    else if controls.isActionPressed("reload") and m.canReload(slot)
       m.startReload()
-    else if m.cooldown <= 0 and (controls.isActionHeld("fire") or controls.isActionPressed("fire"))
-      ' pressed too: a tap shorter than a frame is never seen held
-      if m.ammo > 0
-        m.fire()
+    else if m.cooldown <= 0 and m.triggerPulled(slot.def)
+      if slot.ammo > 0
+        m.fire(slot)
       else
         m.effects.emptyClick()
-        m.startReload()
+        if m.canReload(slot)
+          m.startReload()
+        else
+          ' dry: on to a gun with rounds (the pistol always has some)
+          m.startSwitch(m.slotWithAmmo())
+        end if
       end if
     end if
     m.pose(dt)
   end sub
+
+  ' Whether this frame's input fires the gun: held for an automatic, a press for the others
+  ' (pressed too for an automatic: a tap shorter than a frame is never seen held).
+  private function triggerPulled(def as WeaponDef) as boolean
+    controls = m.game.controls
+    if controls.isActionPressed("fire")
+      return true
+    end if
+    return def.automatic and controls.isActionHeld("fire")
+  end function
+
+  ' The slot the switching actions ask for this frame, or -1: number picks a carried gun other
+  ' than the one in hand; next / previous step round the carried ones.
+  private function wantedSlot() as integer
+    controls = m.game.controls
+    for i = 0 to m.slots.count() - 1
+      if controls.isActionPressed("weapon" + (i + 1).toStr())
+        if m.slots[i].owned and i <> m.current
+          return i
+        end if
+        return -1
+      end if
+    end for
+    stepBy = 0
+    if controls.isActionPressed("nextWeapon")
+      stepBy = 1
+    else if controls.isActionPressed("prevWeapon")
+      stepBy = -1
+    end if
+    if stepBy = 0
+      return -1
+    end if
+    count = m.slots.count()
+    index = m.current
+    for i = 1 to count - 1
+      index = (index + stepBy + count) mod count
+      if m.slots[index].owned
+        return index
+      end if
+    end for
+    return -1
+  end function
+
+  ' A carried gun other than the one in hand with rounds in it or its reserve, the strongest
+  ' (last) first; the pistol's reserve is endless.
+  private function slotWithAmmo() as integer
+    for i = m.slots.count() - 1 to 0 step -1
+      slot = m.slots[i]
+      if slot.owned and i <> m.current
+        if slot.ammo > 0 or slot.reserve <> 0
+          return i
+        end if
+      end if
+    end for
+    return 0
+  end function
+
+  ' Starts lowering the gun in hand to bring up slot `index` (nothing if it's in hand already).
+  ' A reload under way is dropped.
+  private sub startSwitch(index as integer)
+    if index = m.current and m.switchTime < 0
+      return
+    end if
+    m.switchTo = index
+    if m.switchTime < 0
+      m.switchTime = 0
+    else if m.switchTime >= m.switchHalf
+      ' already coming up: go back down from here
+      m.switchTime = 2 * m.switchHalf - m.switchTime
+    end if
+    m.reloadTime = -1
+  end sub
+
+  ' Lowers the gun, swaps it at the bottom (a new bake), then raises the next.
+  private sub updateSwitch(dt as float)
+    wasDown = m.switchTime >= m.switchHalf
+    m.switchTime += dt
+    if not wasDown and m.switchTime >= m.switchHalf
+      if m.switchTo <> m.current
+        m.putDown()
+        m.current = m.switchTo
+        m.takeUp()
+      end if
+    end if
+    if m.switchTime >= 2 * m.switchHalf
+      m.switchTime = -1
+      m.cooldown = 0
+    end if
+  end sub
+
+  ' 0 at rest to 1 out of view, mid-switch
+  private function switchDip() as float
+    if m.switchTime < 0
+      return 0
+    end if
+    t = m.switchTime / m.switchHalf
+    if t > 1
+      t = 2 - t
+    end if
+    ' eased: quick off the rest and back on it
+    return t * t * (3 - 2 * t)
+  end function
+
+  ' Whether the slot's magazine has room and there are rounds to fill it.
+  private function canReload(slot as WeaponSlot) as boolean
+    return slot.ammo < slot.def.magazineSize and slot.reserve <> 0
+  end function
 
   private sub startReload()
     m.reloadTime = 0
     m.reloadSounded = false
   end sub
 
-  ' One shot: ammo, recoil, flash, then the hitscan.
-  private sub fire()
-    m.ammo--
-    m.cooldown += m.fireInterval
+  ' Fills the magazine from the reserve (endless: -1).
+  private sub finishReload()
+    slot = m.slots[m.current]
+    need = slot.def.magazineSize - slot.ammo
+    if slot.reserve < 0
+      slot.ammo += need
+      return
+    end if
+    need = gunReloadTake(slot.ammo, slot.def.magazineSize, slot.reserve)
+    slot.ammo += need
+    slot.reserve -= need
+  end sub
+
+  ' One shot: ammo, recoil, flash, then a hitscan per pellet. A target hit by several pellets
+  ' takes their damage at once.
+  private sub fire(slot as WeaponSlot)
+    def = slot.def
+    slot.ammo--
+    m.cooldown += def.fireInterval
     if m.cooldown < 0
       m.cooldown = 0
     end if
-    m.kick = 1
+    m.kick = def.recoil
     m.flashSeconds = 0.06
     if m.flashes.count() > 0
       if invalid <> m.muzzleFlash
@@ -496,7 +776,7 @@ class Gun extends BGE.GameEntity
       end if
       m.muzzleFlash = m.flashes[Rnd(m.flashes.count()) - 1]
     end if
-    m.effects.fired()
+    m.effects.fired(def.fireSound)
 
     eye = m.camera.position
     aim = m.controls.getAimDirection()
@@ -505,10 +785,80 @@ class Gun extends BGE.GameEntity
     end if
     aim = gunSprayDirection(aim, m.spray.radians(), Rnd(0), Rnd(0))
     m.spray.shot()
-    dx = aim.x
-    dy = aim.y
-    dz = aim.z
-    best = m.ship.traceShot(m.room, eye.x, eye.y, eye.z, dx, dy, dz, m.range)
+    muzzle = m.muzzleWorld(eye)
+    ' by target id: what each pellet hit, and the hit points the tracers run to
+    hits = {}
+    kinds = [] as GunHitKind[]
+    points = [] as BGE.Math.Vector[]
+    for pellet = 1 to def.pellets
+      direction = aim
+      if def.pellets > 1
+        direction = gunSprayDirection(aim, def.pelletSpread, Rnd(0), Rnd(0))
+      end if
+      dx = direction.x
+      dy = direction.y
+      dz = direction.z
+      best = m.ship.traceShot(m.room, eye.x, eye.y, eye.z, dx, dy, dz, m.range)
+      hit = m.nearestTarget(eye, dx, dy, dz, best)
+      kind = GunHitKind.wall
+      if invalid <> hit
+        best = m.lastHitDistance
+        kind = GunHitKind.drone
+        key = hit.id
+        entry = hits[key]
+        if invalid = entry
+          hits[key] = {target: hit, damage: def.damage, distance: best} as GunPelletHit
+        else
+          pelletHit = entry as GunPelletHit
+          pelletHit.damage += def.damage
+        end if
+      else if best >= m.range
+        kind = GunHitKind.none
+      end if
+      kinds.push(kind)
+      points.push(BGE.Math.VectorOps.create(eye.x + dx * best, eye.y + dy * best, eye.z + dz * best))
+    end for
+    killed = false
+    for each key in hits
+      pelletHit = hits[key] as GunPelletHit
+      pelletHit.target.onShot(pelletHit.damage, pelletHit.distance)
+      if not pelletHit.target.canBeShot
+        killed = true
+      end if
+    end for
+    if hits.count() > 0
+      m.hitMarkerSeconds = 0.15
+    end if
+    if killed
+      m.killMarkerSeconds = 0.3
+      m.viewKick.kick(1)
+    else
+      m.viewKick.kick(def.shake)
+    end if
+    ' a tracer for the first four pellets (GunEffects keeps four), and the one that killed: a
+    ' kill's marked on the first pellet that hit a drone
+    for i = 0 to kinds.count() - 1
+      kind = kinds[i]
+      marksKill = killed and kind = GunHitKind.drone
+      if marksKill
+        kind = GunHitKind.kill
+        killed = false
+      end if
+      if i < 4 or marksKill
+        m.effects.shot(muzzle, points[i], kind)
+      end if
+    end for
+    if invalid <> m.flashLight
+      if m.game.renderQuality.getLevel() >= BGE.RenderQualityLevel.medium
+        m.flashLight.position = muzzle
+        m.flashLight.enabled = true
+      end if
+    end if
+  end sub
+
+  ' The nearest standing target whose sphere the ray from the eye crosses nearer than `best`
+  ' (world units), or invalid; its distance goes in lastHitDistance. Drops destroyed targets.
+  private function nearestTarget(eye as BGE.Math.Vector, dx as float, dy as float, dz as float, best as float) as ShotTarget
     hit = invalid
     for i = m.targets.count() - 1 to 0 step -1
       target = m.targets[i]
@@ -536,35 +886,9 @@ class Gun extends BGE.GameEntity
         end if
       end if
     end for
-    kind = GunHitKind.wall
-    if best >= m.range
-      kind = GunHitKind.none
-    end if
-    if invalid <> hit
-      m.hitMarkerSeconds = 0.15
-      hitTarget = hit as ShotTarget
-      hitTarget.onShot(m.damage, best)
-      kind = GunHitKind.drone
-      if not hitTarget.canBeShot
-        kind = GunHitKind.kill
-        m.killMarkerSeconds = 0.3
-      end if
-    end if
-    if kind = GunHitKind.kill
-      m.viewKick.kick(1)
-    else
-      m.viewKick.kick(0.35)
-    end if
-    hitPoint = BGE.Math.VectorOps.create(eye.x + dx * best, eye.y + dy * best, eye.z + dz * best)
-    muzzle = m.muzzleWorld(eye)
-    m.effects.shot(muzzle, hitPoint, kind)
-    if invalid <> m.flashLight
-      if m.game.renderQuality.getLevel() >= BGE.RenderQualityLevel.medium
-        m.flashLight.position = muzzle
-        m.flashLight.enabled = true
-      end if
-    end if
-  end sub
+    m.lastHitDistance = best
+    return hit
+  end function
 
   ' The muzzle in the world: the flash's camera space spot (or, with no gun drawn, about where
   ' it would be) through the camera's basis.
@@ -581,7 +905,7 @@ class Gun extends BGE.GameEntity
     return gunCameraToWorld(eye, m.camera.orientation, m.camera.getRightVector(), m.camera.getUpVector(), x, y, z)
   end function
 
-  ' Bob, recoil, reload dip and the flash, on the view layer drawables.
+  ' Bob, recoil, reload and switch dips and the flash, on the view layer drawables.
   private sub pose(dt as float)
     eye = m.camera.position
     moved = sqr((eye.x - m.lastEyeX) * (eye.x - m.lastEyeX) + (eye.z - m.lastEyeZ) * (eye.z - m.lastEyeZ))
@@ -620,27 +944,24 @@ class Gun extends BGE.GameEntity
     end if
     dip = 0.0
     if m.reloadTime >= 0
-      dip = sin(m.reloadTime / m.reloadSeconds * BGE.Math.PI)
+      dip = sin(m.reloadTime / m.slots[m.current].def.reloadSeconds * BGE.Math.PI)
     end if
 
     u = m.unit
     bob = m.bobAmount * 0.012 * u
     ' moves from rest: the sprite can't tip, so it rises a little on recoil instead
     dx = cos(m.bobPhase) * bob
-    dy = -abs(sin(m.bobPhase)) * bob - dip * 0.12 * u
+    dy = -abs(sin(m.bobPhase)) * bob - dip * 0.12 * u - m.switchDip() * 0.45 * u
     dz = m.kick * 0.08 * u
     if invalid <> m.model
       ' recoil tips the barrel up; reloading tips it down
       m.model.rotation.x = m.kick * 0.12 - dip * 0.5
+      offset = m.model.offset
+      offset.x = m.restX + dx
+      offset.y = m.restY + dy
+      offset.z = m.restZ + dz
     else
       dy += m.kick * 0.02 * u
-    end if
-    if invalid <> m.model
-      offset = m.model.offset
-      offset.x = m.heldX + dx
-      offset.y = m.heldY + dy
-      offset.z = m.heldZ + dz
-    else
       m.baked.moveFromRest(dx, dy, dz)
     end if
     if invalid <> m.arms
@@ -679,15 +1000,23 @@ class Gun extends BGE.GameEntity
   end function
 
   ' Loads the arms for a pose (images/arms_<pose>.webp, cut from a render at the eye's 90
-  ' degrees, its box on a 1280x720 canvas in images/arms.json) and places them over the gun at rest.
+  ' degrees, its box on a 1280x720 canvas in images/arms.json) and places them over the gun at
+  ' rest. Every other gun's arms bitmap is freed, this Gun's or a last level's: only the one in
+  ' hand stays loaded.
   private sub addArms(pose as string)
+    name = "arms_" + pose
+    for each def in weaponDefs()
+      other = "arms_" + def.arms
+      if other <> name and invalid <> m.game.getBitmap(other, false)
+        m.game.unloadBitmap(other)
+      end if
+    end for
     boxes = ParseJson(ReadAsciiFile("pkg:/images/arms.json"))
     if invalid = boxes or invalid = boxes[pose]
       print "[Gun] no arms for pose "; pose
       return
     end if
     crop = boxes[pose] as GunArmsCrop
-    name = "arms_" + pose
     bitmap = m.game.getBitmap(name, false)
     if invalid = bitmap
       m.game.loadBitmap(name, "pkg:/images/" + name + ".webp")
