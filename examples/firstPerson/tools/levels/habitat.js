@@ -92,7 +92,11 @@ module.exports = ({ room, area }) => {
       { type: 'health', x: -6, z: -10 },
       { type: 'regen', x: -11.5, z: -12.4 },
       { type: 'key', color: 'blue', x: 11.8, z: -11 },
-      { type: 'ammo', x: 4, z: -17 }
+      { type: 'ammo', x: 4, z: -17 },
+      // boxes of one gun's ammo
+      { type: 'ammo', weapon: 'machinegun', x: 1, z: -4 },
+      { type: 'ammo', weapon: 'shotgun', x: 4.4, z: -18 },
+      { type: 'ammo', weapon: 'rifle', x: 9, z: -9 }
     ],
     // north to the crew deck and the transit lift needs the blue keycard, from the lab
     doors: [{ room: 'north door', key: 'blue' }],

@@ -58,12 +58,13 @@ function measurePeak(file) {
 
 // Builds a Roku sound effect: mono 16-bit 22.05 kHz (by default) WAV, silence trimmed from both ends, peak at -1 dB.
 // @param {string[]} inputs - one file, or several to mix together
-// @param {{start?: number, end?: number, sampleRate?: number}} [options] - sampleRate defaults to 22050
+// @param {{start?: number, end?: number, sampleRate?: number, filter?: string}} [options] - sampleRate defaults to 22050;
+//   filter is an ffmpeg audio filter chain run on the (mixed) input before trimming, e.g. 'asetrate=44100*0.8,aresample=44100'
 // @return {number} the output's size in bytes
-function buildSfx(inputs, out, { start, end, sampleRate = 22050 } = {}) {
+function buildSfx(inputs, out, { start, end, sampleRate = 22050, filter: extra } = {}) {
   fs.mkdirSync(path.dirname(out), { recursive: true });
   const tmp = out + '.tmp.wav';
-  const filter = [mixFilter(inputs.length), TRIM_SILENCE].filter(Boolean).join(',');
+  const filter = [mixFilter(inputs.length), extra, TRIM_SILENCE].filter(Boolean).join(',');
   ffmpeg([...inputArgs(inputs, start, end), '-filter_complex', filter, '-ac', '1', '-ar', String(sampleRate), '-c:a', 'pcm_s16le', tmp]);
   const gain = -1 - measurePeak(tmp);
   ffmpeg(['-i', tmp, '-af', `volume=${gain.toFixed(2)}dB`, '-c:a', 'pcm_s16le', out]);

@@ -42,6 +42,8 @@ const EXAMPLE_DIR = path.resolve(__dirname, '..');
 const LEVELS_SRC = path.join(__dirname, 'levels');
 const LEVELS_OUT = path.join(EXAMPLE_DIR, 'src', 'levels');
 const EPS = 1e-6;
+// the guns' names (weaponDefs() in src/source/Entities/Weapons.bs), for checking pickups
+const WEAPONS = ['pistol', 'shotgun', 'rifle', 'machinegun'];
 
 const round = (v) => Math.round(v * 1000) / 1000;
 const normRect = ([a, b, c, d]) => [Math.min(a, c), Math.min(b, d), Math.max(a, c), Math.max(b, d)];
@@ -362,13 +364,19 @@ function buildLevel(id) {
     return { ...d, room: r.name };
   });
   const colors = ['red', 'blue', 'yellow'];
+  // weapon is a name from src/source/Entities/Weapons.bs: a gun, or with type ammo a box of its ammo
   const pickups = (def.pickups || []).map((p, i) => {
-    if (!['health', 'ammo', 'key', 'regen'].includes(p.type)) throw new Error(`${id}: pickup ${i} has unknown type ${p.type}`);
+    if (!['health', 'ammo', 'key', 'regen', 'weapon'].includes(p.type)) throw new Error(`${id}: pickup ${i} has unknown type ${p.type}`);
     if (p.type === 'key' && !colors.includes(p.color)) throw new Error(`${id}: key ${i} needs color red, blue or yellow`);
+    if ((p.type === 'weapon' || p.weapon) && !WEAPONS.includes(p.weapon)) throw new Error(`${id}: pickup ${i} weapon ${p.weapon} isn't one of ${WEAPONS.join(', ')}`);
+    if (p.weapon && p.type !== 'weapon' && p.type !== 'ammo') throw new Error(`${id}: pickup ${i} is a ${p.type}: only a weapon or ammo names a weapon`);
+    // the pistol's reserve is endless (Weapons.bs): a box of its ammo could never be taken
+    if (p.type === 'ammo' && p.weapon === 'pistol') throw new Error(`${id}: pickup ${i}: pistol ammo can't be picked up`);
     const r = p.room ? rooms.find((q) => q.name === p.room) : roomAt(p.x, (p.floor ?? 0) + 0.5, p.z);
     if (!r) throw new Error(`${id}: pickup ${i} at ${p.x}, ${p.z} is in no room`);
     const out = { type: p.type, x: p.x, y: r.floor, z: p.z, room: r.name };
     if (p.color) out.color = p.color;
+    if (p.weapon) out.weapon = p.weapon;
     return out;
   });
   const doors = (def.doors || []).map((d) => {
