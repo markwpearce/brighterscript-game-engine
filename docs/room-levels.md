@@ -72,6 +72,67 @@ four types; every other type is yours to read with `getObjects()`:
 | `ambient` | a `BGE.AmbientLight` in `getLights()` | `color`, `intensity` (default 0.25) |
 | `exit` | a `BGE.RoomsExitArea` for its `room`, or the room at its position, in `getExitAreas()` | yours, e.g. the scene to go to |
 
+## Building levels
+
+Write level files by hand, build them from a level script, or (later) import them from Tiled
+or a Doom-format map. The `bge-rooms` tool ships with the engine:
+
+```sh
+npx bge-rooms build levels/reactor.js -o src/levels/reactor.rooms.json
+npx bge-rooms check src/levels/reactor.rooms.json
+```
+
+`check` reports what the engine's loader would about the file's structure and texture names,
+with the same messages: run it in your build or CI so a malformed level never reaches a Roku. It
+doesn't check that the texture image files exist. `build` checks what it writes.
+
+### Level scripts
+
+A level script exports a function that gets the helpers and returns the level's textures and
+settings (synchronously). Use `module.exports` in a `.js` or `.cjs` file, or `export default` in
+a `.mjs` file (or a `.js` file in a `"type": "module"` package). Sizes are metres; rectangles are `[x0, z0, x1, z1]` in any corner order, x east and
+z south (heading 0 faces north, -z).
+
+```js
+module.exports = ({ room, area, stairs, poly, deco, sides, object, properties }) => {
+  room('corridor', [0, 0, 2, -8], {
+    floor: 0, ceiling: 3, wall: 'pipes', floorTex: 'plate',
+    deco: [deco('e', -6, -4, { tex: 'panel', h: 3 })],          // a stretch of wall
+    sides: sides({ w: { openingBottom: 1, openingTop: 2 } })    // a window along the west side
+  });
+  area('store', [2, -2, 6, -6], {
+    floor: 0, ceiling: 3, wall: 'pipes',
+    blocks: [{ name: 'crate', rect: [4, -5, 5, -6], top: 1, wall: 'panel' }]
+  });
+  stairs('steps', [0, -8, 2, -10], 'n', 0, 2, { rise: 0.25 });
+  poly('yard', [[6, 0], [12, 0], [12, -6], [9, -3], [6, -6]], { floor: 0, ceiling: 5, sky: true });
+  object('spawn', { name: 'start', x: 1, y: 0, z: -1, heading: 0 });
+  object('exit', { room: 'yard', properties: { scene: 'next' } });
+  properties({ title: 'Reactor' });
+  return {
+    unitsPerMetre: 32,
+    textures: { pipes: 'textures/pipes.png', plate: 'textures/plate.png', panel: 'textures/panel.png' },
+    defaults: { wallTileHeight: 2.5 }
+  };
+};
+```
+
+| Helper | Makes |
+| --- | --- |
+| `room(name, rect, opts)` | One rectangular room. `opts`: `floor`, `ceiling`, `wall`, `floorTex`, `ceilingTex`, `sky`, `tile` (`[w, h]`), `deco`, `sides`, `properties` |
+| `area(name, rect, opts)` | A room with blocks in it, cut into as few rectangles as the blocks allow. A block with `top` is a room of its own (a crate's top is its floor); without, it's solid (a pillar) |
+| `stairs(name, rect, dir, floor0, steps, opts)` | A flight of rooms rising `rise` (default 0.5) each towards `dir` (`'n'`, `'s'`, `'e'`, `'w'`) |
+| `poly(name, points, opts)` | A room from `[x, z]` points (at least 3, enclosing some area). A concave outline, or one with `opts.holes`, is split into convex rooms: `name`, `name 2`, ... It takes no `deco` or `sides`: on a convex poly without holes, give `edges` (edge `index` i runs from point i to point i + 1, as written) |
+| `deco(side, from, to, opts)` | A stretch of a side with its own texture (`tex`, `w`, `h`) and edge options (`openingBottom`, `openingTop`, `solid`) |
+| `sides(map)` | Edge options for whole sides: `{n: {openingBottom, openingTop, solid}, ...}` |
+| `object(type, fields)` | A level object: `name`, `x`, `y`, `z`, `heading`, `room`, `properties` |
+| `properties(fields)` | The level's own data |
+
+An object's `room` names one room: for a split polygon, that's its first piece only.
+
+Rooms get ids in the order they're made. `area`, `stairs` and split polygons record what they
+made in `editor.groups`, so an editor can treat them as one thing.
+
 ## Loading a level
 
 From a file in the channel, all at once:
@@ -120,6 +181,93 @@ load the names already in `options.textures`: it uses your regions for them and 
 | A room's name, id, properties | `getRoomName(r)`, `getRoomId(r)`, `getRoomProperties(r)` |
 | The level's own data | `level.properties`, `level.unitsPerMetre`, `level.textures` |
 | Objects | `getObjects(type)`, `getSpawnPoints()`, `getLights()`, `getExitAreas()` |
+| The nearest wall, floor or ceiling along a ray | `raycast(origin, direction, maxDistance, options)` |
+| Whether one point can see another | `hasLineOfSight(from, target, options)` |
+| Rooms within N openings | `findRoomsNear(room, hops, options)`: a boolean per room |
+| The strongest light in each room | `BGE.roomLightZones(level, lights, height)`: a light index per room, or -1 |
+
+### Rays
+
+`raycast()` walks the ray room to room: through an opening only where the opening's height
+holds the line, up and out of a sky room. It gives a `BGE.RoomRaycastHit` or `invalid`:
+
+```brighterscript
+hit = level.raycast(eye, aim, 2000, {room: m.room})
+if invalid <> hit
+  ' hit.point, hit.distance, hit.normal, hit.room
+  ' hit.surface: BGE.RoomSurfaceKind.wall, .floor or .ceiling
+  ' hit.segment: the wall segment (level.segments), -1 for floors and ceilings
+end if
+```
+
+The direction needn't be unit length. A ray starting outside every room hits at once
+(distance 0). Above a sky room's walls a ray stops at the room's edge (`hit.segment` -1), and
+a ray going up out of a sky room passes through any room over it, so bridges aren't hit
+(unless it leaves through an opening taller than the sky room's walls, into the room beyond).
+`BGE.RoomQueryOptions` takes:
+
+| Option | Meaning |
+| --- | --- |
+| `room` | the room the ray starts in, if you know it, saving a lookup (-1 or left out: looked up) |
+| `passRooms` | rooms the ray leaves the level through, with no hit (open space); a ray starting in one has no hit either |
+| `blockedRooms` | rooms never entered: their openings are walls |
+
+`passRooms` and `blockedRooms` hold one boolean per room, indexed by room. Build them once,
+for example from room properties:
+
+```brighterscript
+m.space = []
+for r = 0 to level.rooms.count() - 1
+  m.space.push(level.getRoomProperties(r).space = true)
+end for
+m.shotOptions = {passRooms: m.space}
+```
+
+Queries made every frame should pass an options AA kept from frame to frame, and set its
+`room` before each call.
+
+### Sight and nearby rooms
+
+`hasLineOfSight()` is the same walk without building a hit, so it's cheap enough for every
+enemy, a few times a second (left out, the options default to a new AA per call: pass a
+reused one, as above, to allocate nothing). A target right against a wall still counts as seen.
+
+`findRoomsNear(room, hops, options)` gives a boolean per room: the room itself, and the rooms
+reached through at most `hops` openings. Set `minOpening` to skip openings too low to pass
+(a hatch a drone can't fly through), and `blockedRooms` to stop at rooms. Its result works as
+another query's `passRooms` or `blockedRooms`:
+
+```brighterscript
+m.wakeRooms = level.findRoomsNear(m.room, 2, {blockedRooms: m.space})
+m.moveRooms = level.findRoomsNear(m.room, 1, {minOpening: 2 * m.radius, blockedRooms: m.space})
+```
+
+### Light zones
+
+`BGE.roomLightZones(level, lights, height)` gives, per room, the point light strongest at the
+room's middle, `height` over its floor (an index into `lights`), or -1. Rooms sharing a light
+are lit alike, so a game can bake one shading per light and pick it by room, as firstPerson
+does for its gun. A light with range 0 never fades, so it counts at full strength in every room.
+
+### Keeping a camera in the level
+
+`BGE.RoomsCameraBoom` keeps an orbit or chase camera from passing through the level's walls,
+floors and ceilings. It raycasts the level, so rooms need no colliders:
+
+```brighterscript
+m.orbit = new BGE.OrbitCamera(camera, m.player, {
+  boom: new BGE.RoomsCameraBoom(m.game, level, {
+    probeRadius: 10,
+    minDistance: 25,
+    queryOptions: {blockedRooms: m.closedRooms}
+  })
+})
+```
+
+It takes `BGE.CameraBoom`'s fields, and `queryOptions` (`passRooms`, `blockedRooms`). See
+[Third-Person Cameras](/third-person-cameras).
+
+### Spawns, exits and lights
 
 Spawns and exits plug into the engine's scene flow as they do elsewhere:
 
@@ -137,3 +285,104 @@ for each light in level.getLights()
   m.addLight(light)
 end for
 ```
+
+## Moving through the level
+
+A `BGE.RoomBody` moves room to room only through openings it fits. A walker is a circle with
+feet:
+- it climbs steps and sills up to `stepUp` and needs `height` of clearance under a lintel;
+- it slides along walls and stays out of gaps narrower than itself;
+- it falls off bigger drops under `gravity`.
+
+A flyer is a sphere kept its radius clear of floors, ceilings (none in sky rooms), rooms over
+a sky room (a bridge over a yard) and walls.
+Sizes are world units, so scale them by `level.unitsPerMetre`:
+
+```brighterscript
+u = level.unitsPerMetre
+m.body = new BGE.RoomBody({radius: 0.3 * u, height: 1.8 * u, stepUp: 0.5 * u, gravity: 9.8 * u})
+if not m.body.placeAt(level, m.position)
+  ' the position is in no room
+end if
+
+' each frame
+result = level.moveAndSlide(m.body, dx, 0, dz, dt)
+m.position.x = result.x
+m.position.y = result.y
+m.position.z = result.z
+```
+
+A walker's `y` is its feet, and it ignores `dy`. It tries the whole move, then x alone, then
+z alone. `result.blocked` is true when the whole move didn't fit. Steps up to `stepUp` are
+taken at once and reported in `result.stepHeight` (up is +, down is -), so a first-person
+camera can ease the eye after them (the body doesn't). `result.landed` is true on the move a fall ends. With
+`gravity` 0, every drop is a step. A walker won't go under a room over a sky room lower than
+its head (checked at its centre).
+
+A flyer (`flying: true`) moves by `dx`, `dy` and `dz`, in steps no longer than its radius so a
+fast move can't cross a wall. A step that doesn't fit is tried along each axis alone.
+
+`blockedRooms` (a boolean per room) keeps a body out of rooms. For example, a drone that keeps
+to its own rooms:
+
+```brighterscript
+allowed = level.findRoomsNear(startRoom, 1, {minOpening: 2 * radius})
+blocked = []
+for r = 0 to allowed.count() - 1
+  blocked.push(not allowed[r])
+end for
+m.body = new BGE.RoomBody({radius: radius, flying: true, blockedRooms: blocked})
+```
+
+Each body reuses one result, so read it before the body moves again. Moving allocates
+nothing.
+
+`level.fits(body, x, y, z)` gives the room a body would fit in there, or -1, without moving
+it. `level.isFree(position, radius)` asks the same for a walker of that radius as tall as it
+is wide. Use them for spawn checks and AI that looks before it moves.
+
+### Tracking bodies
+
+As with `BGE.SolidWorld`, the level can track entities and move each by its own move since the
+last resolve. Walkers fall even when they haven't moved:
+
+```brighterscript
+level.track(m.player, 0.3 * u, {height: 1.8 * u, stepUp: 0.5 * u, gravity: 9.8 * u})
+level.trackBody(drone, droneBody)          ' a body made already
+
+' once everything has moved, e.g. in the scene's onPostUpdate()
+level.resolveTracked(dt)
+```
+
+A tracked walker's `y` is set to its feet on every resolve, so changing it yourself (to jump, say)
+is undone. `getTrackedBody(entity)` gives the body, for its room and `lastResult`. Track an entity again
+after teleporting it, or the jump is replayed as a move. `untrack()`, `untrackAll()`,
+`isTracked()` and `getTrackedCount()` work as they do on `SolidWorld`, and invalidated entities
+are dropped on the next resolve.
+
+### MovementWorld
+
+`BGE.RoomLevel` and `BGE.SolidWorld` are both a `BGE.MovementWorld`. Each has:
+- `track()`, `untrack()`, `untrackAll()`, `isTracked()`, `getTrackedCount()`
+- `resolveTracked(dt)`
+- `isFree(position, radius)`
+- `hasLineOfSight(from, target)`
+
+Set a scene's `trackedWorld` to either one, and the game resolves its tracked bodies right
+after `onPostUpdate()`, with the frame's time:
+
+```brighterscript
+override sub onCreate(args as roAssociativeArray)
+  u = m.level.unitsPerMetre
+  m.trackedWorld = m.level
+  m.level.track(m.player, 0.3 * u, {height: 1.8 * u, stepUp: 0.5 * u, gravity: 9.8 * u})
+end sub
+```
+
+Game code written against `BGE.MovementWorld` works with both, with two differences. Through
+the interface a `SolidWorld` reads the x, z ground, so a 2D (xy) world has to be asked
+directly, passing `BGE.SeparationPlane.xy`. And a `SolidWorld` ignores heights where a room
+level doesn't: pass `hasLineOfSight()` eye positions, not feet, or a step between two walkers
+blocks the view. `trackedSolidWorld` still works but is replaced by `trackedWorld`, which
+passes `resolveTracked()` the frame's time: an override of it in a `SolidWorld` subclass has
+to take `dt` too.

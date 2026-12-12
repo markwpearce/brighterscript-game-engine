@@ -192,6 +192,19 @@ m.orbit = new BGE.OrbitCamera(camera, m.player, {
 It takes the same fields as `BGE.CameraBoom`. Override `isBlockedAt(x, z)` to
 block on something besides the map's solid cells.
 
+### Room levels
+
+For a `BGE.RoomLevel`, use a `BGE.RoomsCameraBoom`. It casts its probe rays
+through the level's rooms with `level.raycast()`, so a camera follows the
+player through doorways but not through walls, floors or ceilings.
+
+```brighterscript
+boom = new BGE.RoomsCameraBoom(m.game, level, {probeRadius: 10, minDistance: 25})
+```
+
+It takes the same fields as `BGE.CameraBoom`, and `queryOptions` for the rays'
+`passRooms` and `blockedRooms`. See [Room Levels](/room-levels).
+
 ## Chase cameras for vehicles
 
 `BGE.OrbitCamera` stays level and waits for the player to swing it. A plane, spaceship or boat

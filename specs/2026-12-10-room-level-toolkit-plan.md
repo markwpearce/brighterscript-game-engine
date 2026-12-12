@@ -8,9 +8,9 @@ PR merges, and saved beside this file as `2026-12-10-room-level-toolkit-plan-<n>
 | # | Plan | Issue | Status |
 | --- | --- | --- | --- |
 | 1 | Format and loader | #976 | written: `...-plan-1-loader.md` |
-| 2 | Queries and `RoomsCameraBoom` | #973 | outline below |
-| 3 | Movement and `MovementWorld` | #974 | outline below |
-| 4 | Build tool back end, JS helpers, packaging | #977 | outline below |
+| 2 | Queries and `RoomsCameraBoom` | #973 | written: `...-plan-2-queries.md` |
+| 3 | Movement and `MovementWorld` | #974 | written: `...-plan-3-movement.md` |
+| 4 | Build tool back end, JS helpers, packaging | #977 | written: `...-plan-4-build-tool.md` |
 | 5 | Tiled and Doom-format importers | #977 | outline below |
 | 6 | firstPerson moved over | #976, #973, #974, #977 | outline below |
 
@@ -72,3 +72,24 @@ PR merges, and saved beside this file as `2026-12-10-room-level-toolkit-plan-<n>
   `*.rooms.json`; `tools/build-levels.js` removed.
 - A test that the rebuilt levels' room geometry matches the current files.
 - Express A/B (`level=3 tour=1 perf=1`) and an Ultra play check; `npm run test:device` once.
+- Diff `roomLightZones` before and after: the engine uses outline centres (firstPerson averaged
+  segment starts) and counts range-0 lights everywhere (firstPerson: no zone).
+- Sight tolerance is `joinTolerance` (0.5) where firstPerson used 1 world unit; check drones
+  still see the player at walls.
+- `traceShot` / `roomsNear` callers pass `{room: m.room}` (-1 looks up) and
+  `{passRooms: space}` / `{blockedRooms: space}`.
+- traceShot's corner-clip leak is fixed in the engine: shots and sight at doorway jambs may now
+  be blocked where they passed before.
+- Movement: `Player` on a walking `RoomBody`. The tight-corner check's slack is `joinTolerance`
+  (0.5) where `Player.pushOutOfWalls` used 1 world unit. Eye easing goes on
+  `result.stepHeight`.
+- `Drone` on a flying `RoomBody`: `blockedRooms` is the inverse of its `moveRooms`
+  (`findRoomsNear(room, 1, {minOpening: 2 * radius})`). The engine splits a move into
+  radius-long steps and slides along each axis where the drone capped its step and, when
+  blocked, only kept its height.
+- The Express A/B (firstPerson `level=3 tour=1 perf=1`) for movement moved here from Plan 3:
+  until firstPerson uses `RoomBody`, the A/B can't measure it.
+- firstPerson's level scripts return game keys (`title`, `player`, `drones`, `lights`, `tour`, …);
+  `bge-rooms build` rejects those, so they move to `properties()` and `object()`.
+- Plan 4 deferred: `poly` rounds points to millimetres after its convexity check; the design's
+  "snap" step (Plan 5's importers need it).
