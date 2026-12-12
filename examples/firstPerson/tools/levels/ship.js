@@ -4,7 +4,10 @@
 // space behind a railing, and the pad is the exit, across to the station. Props sit against
 // the walls: one in the middle of a room cuts it into four rooms, which the walls stage pays for
 // in every frame that sees them.
-module.exports = ({ room, area, stairs, poly }) => {
+const { shipLevel } = require('../ship-objects.js');
+
+module.exports = (lib) => {
+  const { room, area, stairs, poly } = lib;
   const door = { wall: 'hazard', floorTex: 'grate', ceilingTex: 'ceilGrid' };
   const hall = { wall: 'wall', floorTex: 'floor', ceilingTex: 'lightCeil' };
   const crew = 3.5;
@@ -138,7 +141,7 @@ module.exports = ({ room, area, stairs, poly }) => {
     ]
   });
 
-  return {
+  return shipLevel(lib, {
     title: 'THE SHIP',
     objective: 'Clear the drones off your ship, then cross the launch pad to the station',
     defaults: { wallTileWidth: 2.5, wallTileHeight: 2.5, floorTileSize: 2, ceilingTileSize: 2 },
@@ -205,5 +208,5 @@ module.exports = ({ room, area, stairs, poly }) => {
       [4, 10.8, 90, 3], [4, 10.8, 0, 1], [4, 8, 0, 1.5], [4, 3, 0, 3], [4, -3, 0, 3], [0, -6, 45, 2.5],
       [0, -8, 0, 2], [0, -8, 0, 3]
     ]
-  };
+  });
 };

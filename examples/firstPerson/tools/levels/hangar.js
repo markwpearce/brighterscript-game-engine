@@ -3,7 +3,10 @@
 // looking down through its windows, a cargo store off the west side, and a corridor to the
 // freight lift (the exit). Props sit against the walls: one in the middle of a room cuts it into
 // four rooms, which the walls stage pays for in every frame that sees them.
-module.exports = ({ room, area, stairs }) => {
+const { shipLevel } = require('../ship-objects.js');
+
+module.exports = (lib) => {
+  const { room, area, stairs } = lib;
   const hangarCeiling = 7;
   const gantryTop = 3;
   const door = { wall: 'hazard', floorTex: 'grate', ceilingTex: 'ceilGrid' };
@@ -61,7 +64,7 @@ module.exports = ({ room, area, stairs }) => {
     ]
   });
 
-  return {
+  return shipLevel(lib, {
     title: 'DOCKING HANGAR',
     objective: 'Clear the hangar, then take the freight lift',
     defaults: { wallTileWidth: 2.5, wallTileHeight: 2.5, floorTileSize: 2, ceilingTileSize: 2 },
@@ -113,5 +116,5 @@ module.exports = ({ room, area, stairs }) => {
       [9.4, -6, -90, 1.5], [9.4, -6, 0, 1], [9.4, -13.2, 0, 3], [9.4, -13.2, 90, 1.5], [0, -13.2, 90, 3.5], [0, -13.2, 0, 1],
       [0, -16.5, 0, 2], [0, -16.5, -90, 1.5], [6.5, -16.6, -90, 2.5], [11.3, -16.6, -90, 2], [11.3, -16.6, 90, 2]
     ]
-  };
+  });
 };
