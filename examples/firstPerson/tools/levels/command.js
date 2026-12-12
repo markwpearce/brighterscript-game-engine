@@ -88,7 +88,11 @@ module.exports = ({ room, area }) => {
       { type: 'ammo', x: -1.8, z: -5.2 },
       { type: 'health', x: 6, z: -2 },
       { type: 'health', x: -4.5, z: -17.5 },
-      { type: 'ammo', x: 6.5, z: -17.5 }
+      { type: 'ammo', x: 6.5, z: -17.5 },
+      // boxes of one gun's ammo
+      { type: 'ammo', weapon: 'machinegun', x: 1, z: -5 },
+      { type: 'ammo', weapon: 'rifle', x: -4.5, z: -3 },
+      { type: 'ammo', weapon: 'shotgun', x: 5, z: -2.5 }
     ],
     // the bridge needs the yellow keycard, from the armory
     doors: [{ room: 'bridge door', key: 'yellow' }],

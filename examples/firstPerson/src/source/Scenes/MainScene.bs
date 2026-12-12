@@ -16,6 +16,8 @@ import "../Entities/LockedDoor.bs"
 import "../Entities/Pickup.bs"
 import "../Entities/Rammer.bs"
 import "../Entities/RegenStation.bs"
+import "../Entities/WeaponPickup.bs"
+import "../Entities/Weapons.bs"
 import "../Hud.bs"
 import "../Level/Campaign.bs"
 import "../Level/ShipLevel.bs"
@@ -24,8 +26,11 @@ import "../ShipPauseMenu.bs"
 
 ' One level of the campaign (Campaign.bs), walked by the Player.
 '
-' Scene args (launch params): level=<n> plays level n (from 1; default 1), with health=<h>,
-' ammo=<rounds> and reserve=<rounds> carried over from the last (the scene passes them on);
+' Scene args (launch params): level=<n> plays level n (from 1; default 1), with health=<h> and
+' loadout=<guns> (Gun.getLoadout()) carried over from the last (the scene passes them on to the
+' next); with no loadout, weapons=all carries every gun with a full reserve, weapon=<name>
+' holds that one (default: the pistol alone), and ammo=<rounds> / reserve=<rounds> set the held
+' gun's magazine and reserve;
 ' at=<x>,<z>,<headingDeg>[,<floorY>[,<pitchDeg>]] (metres; or ":" between them) starts
 ' the player there, on the floor of the room at floorY (default the player start);
 ' fit=stretch stretches wall textures instead of tiling them true size; tour=1 walks a loop
@@ -35,7 +40,7 @@ import "../ShipPauseMenu.bs"
 ' instead of its baked image and gunShade=1 then lights it with the ship's lights, gunLight=0
 ' bakes it unlit, gunTint=0 stops tinting the lit bake each frame by the light at the eye,
 ' gunRelight=1 also bakes it again within a room after a turn or move (Medium and up); gunArms=0
-' hides the arms holding it, gunArms=<pose> picks their pose (images/arms.json, default rifle; not with gun=model);
+' hides the arms holding it (they're never drawn with gun=model);
 ' perf=1 prints each gun bake's ms; restart=<s> restarts the scene every s
 ' seconds (for checking a restart frees the last visit's bitmaps);
 ' keys=<colour>[:<colour>...] starts holding those keycards (red, blue, yellow);
@@ -55,8 +60,9 @@ import "../ShipPauseMenu.bs"
 ' left-right turn). Back
 ' (remote or phone controller) pauses (ShipPauseMenu).
 ' Flying, the eye follows the floor of the room it's over; fast-forward/R1 raises it,
-' rewind/L1 lowers it (held), replay resets that. Fire: R2 / OK (held for automatic); reload: X /
-' replay.
+' rewind/L1 lowers it (held), replay resets that. Fire: R2 / OK (held for an automatic); reload: X /
+' replay; next / previous gun: fast-forward / rewind or R1 / L1 (not while flying), and the
+' browser page's number keys (buttons "w1" to "w4") pick one.
 class MainScene extends BGE.GameScene
 
   private ship as ShipLevel
@@ -71,11 +77,10 @@ class MainScene extends BGE.GameScene
   ' debug: the target / position panel, while a debug level shows it
   private debugPanel as ShipDebugPanel = invalid
   private sceneArgs as roAssociativeArray
-  ' the level (index into campaignLevels()), and the health and ammo it started with
+  ' the level (index into campaignLevels()), and the health and guns it started with
   private levelIndex = 0
   private startHealth = 100.0
-  private startAmmo = -1
-  private startReserve = -1
+  private startLoadout = ""
   ' seconds into the level (its title shows for the first few), and the last notice and seconds
   ' since it showed
   private levelSeconds = 0.0
@@ -105,6 +110,8 @@ class MainScene extends BGE.GameScene
   ' debug: walking the tour, or turning on the spot
   private touring = false
   private spinning = false
+  ' the keycard colours, in the HUD's order (a field, not a literal built every frame)
+  private keyColors = ["red", "blue", "yellow"] as string[]
   private tourTime = 0.0
   ' one loop's length, worked out on the first frame
   private tourSeconds = 0.0
@@ -140,8 +147,10 @@ class MainScene extends BGE.GameScene
     levels = campaignLevels()
     m.levelIndex = params.getInt("level", 1, 1, levels.count()) - 1
     m.startHealth = params.getFloat("health", 100)
-    m.startAmmo = params.getInt("ammo", -1)
-    m.startReserve = params.getInt("reserve", -1)
+    m.startLoadout = params.getString("loadout")
+    if m.startLoadout = ""
+      m.startLoadout = m.debugLoadout(params)
+    end if
     skyBmp = m.game.getBitmap("sky")
     skyRegion = CreateObject("roRegion", skyBmp, 0, 0, skyBmp.GetWidth(), skyBmp.GetHeight())
     m.addDrawable("sky", new BGE.DrawableSkybox(m, skyRegion))
@@ -173,6 +182,12 @@ class MainScene extends BGE.GameScene
     m.game.controls.bindAction("flyUp", "fastforward", "r1")
     m.game.controls.bindAction("flyDown", "rewind", "l1")
     m.game.controls.bindAction("flyReset", "replay", "y")
+    ' switching guns (Gun): the same buttons as flying, which turns it off
+    m.game.controls.bindAction("nextWeapon", "fastforward", "r1", 0, "Next gun")
+    m.game.controls.bindAction("prevWeapon", "rewind", "l1", 0, "Prev gun")
+    for slotNumber = 1 to 4
+      m.game.controls.bindAction("weapon" + slotNumber.toStr(), invalid, "w" + slotNumber.toStr())
+    end for
     ' Back pauses, as on the phone controller
     m.game.controls.bindAction("menu", "back", "back")
     pause = new ShipPauseMenu(m.game)
@@ -237,24 +252,26 @@ class MainScene extends BGE.GameScene
     if invalid <> m.player
       eyeRoom = m.player.room
     end if
-    m.game.addEntity(weapon, {ship: m.ship, controls: m.fps, camera: m.camera, look: m.gunLook(params.getString("gun")), shaded: params.getString("gunShade") = "1", lit: params.getString("gunLight") <> "0", tint: params.getString("gunTint") <> "0", relight: params.getString("gunRelight") = "1", arms: m.gunArms(params.getString("gunArms")), room: eyeRoom, logBakes: params.getString("perf") = "1", aimAssist: params.getString("assist") <> "0", assistTuning: m.assistTuning(params), effects: effects, kick: m.viewKick} as GunArgs)
-    if m.startAmmo >= 0 and m.startAmmo <= weapon.magazineSize
-      weapon.ammo = m.startAmmo
-    end if
-    if m.startReserve >= 0
-      weapon.reserve = BGE.Math.Min(m.startReserve, weapon.maxReserve)
-    end if
+    m.game.addEntity(weapon, {ship: m.ship, controls: m.fps, camera: m.camera, look: m.gunLook(params.getString("gun")), shaded: params.getString("gunShade") = "1", lit: params.getString("gunLight") <> "0", tint: params.getString("gunTint") <> "0", relight: params.getString("gunRelight") = "1", arms: params.getString("gunArms") <> "0", loadout: m.startLoadout, room: eyeRoom, logBakes: params.getString("perf") = "1", aimAssist: params.getString("assist") <> "0", assistTuning: m.assistTuning(params), effects: effects, kick: m.viewKick} as GunArgs)
+    weapon.canSwitch = not m.flying
+    ' what it's really carrying (a bad loadout falls back to the pistol): a death replays from it
+    m.startLoadout = weapon.getLoadout()
     m.gun = weapon
     if invalid <> m.player
       m.addPickups(weapon)
       m.addDrones(weapon, params.getInt("drones", m.ship.droneSpawns.count(), 0), params.getInt("drone", -1))
+    else
+      ' no player to bring keycards (fly=1): no door slabs, so nothing may stay locked
+      for each door in m.ship.doors
+        m.ship.unlock(door.room)
+      end for
     end if
     fonts = CreateObject("roFontRegistry")
     uiScale = m.game.uiCanvas.getHeight() / 720
     m.titleFont = fonts.GetDefaultFont(Int(56 * uiScale), true, false)
     m.messageFont = fonts.GetDefaultFont(Int(24 * uiScale), false, false)
     m.hud = new Hud(m.game)
-    m.hudState = {health: 100, maxHealth: 100, ammo: 0, reserve: 0, magazineSize: 0, reloading: false, dronesLeft: 0, hitMarker: false, killMarker: false, regen: false, keys: []} as HudState
+    m.hudState = {health: 100, maxHealth: 100, weaponLabel: "", ammo: 0, magazineSize: 0, reserve: 0, slotsOwned: [] as boolean[], slot: 0, reloading: false, dronesLeft: 0, hitMarker: false, killMarker: false, regen: false, keys: [] as string[]} as HudState
     m.hudState.health = m.currentHealth()
     m.hud.resetHealth(m.hudState.health, 100)
     ' the debug cycle's level (ShipDebug.bs) carries over a restart, and the first visit starts
@@ -372,25 +389,31 @@ class MainScene extends BGE.GameScene
     m.gun.room = m.roomHint
   end sub
 
-  ' Adds the level's pickups and regen stations (one icon per kind, shared) and its locked doors.
+  ' Adds the level's pickups and regen stations (one icon per kind, shared), its guns and boxes
+  ' of one gun's ammo, and its locked doors.
   private sub addPickups(weapon as Gun)
     icons = {}
     for each spot in m.ship.pickups
-      key = spot.kind + spot.color
-      if not icons.doesExist(key)
-        if spot.kind = "regen"
-          icons[key] = makeRegenGlow()
-        else
-          icons[key] = makePickupIcon(spot.kind, spot.color)
-        end if
-      end if
-      args = {ship: m.ship, player: m.player, gun: weapon, spot: spot, icon: icons[key]} as PickupArgs
-      if spot.kind = "regen"
-        station = new RegenStation(m.game)
-        m.game.addEntity(station, args)
+      if spot.kind = "weapon" or (spot.kind = "ammo" and spot.weapon <> "")
+        gunItem = new WeaponPickup(m.game)
+        m.game.addEntity(gunItem, {spot: spot, gun: weapon, player: m.player, metre: m.metre} as WeaponPickupArgs)
       else
-        item = new Pickup(m.game)
-        m.game.addEntity(item, args)
+        key = spot.kind + spot.color
+        if not icons.doesExist(key)
+          if spot.kind = "regen"
+            icons[key] = makeRegenGlow()
+          else
+            icons[key] = makePickupIcon(spot.kind, spot.color)
+          end if
+        end if
+        args = {ship: m.ship, player: m.player, gun: weapon, spot: spot, icon: icons[key]} as PickupArgs
+        if spot.kind = "regen"
+          station = new RegenStation(m.game)
+          m.game.addEntity(station, args)
+        else
+          item = new Pickup(m.game)
+          m.game.addEntity(item, args)
+        end if
       end if
     end for
     for each door in m.ship.doors
@@ -512,14 +535,7 @@ class MainScene extends BGE.GameScene
     if m.endState = "next"
       if m.endSeconds > 2
         ' a reload under way (stopped with the gun) finishes on the way
-        ammo = m.gun.ammo
-        reserve = m.gun.reserve
-        if m.gun.isReloading()
-          take = gunReloadTake(ammo, m.gun.magazineSize, reserve)
-          ammo += take
-          reserve -= take
-        end if
-        m.goToLevel(m.levelIndex + 1, m.player.health, ammo, reserve)
+        m.goToLevel(m.levelIndex + 1, m.player.health, m.gun.getLoadout())
       end if
       return
     end if
@@ -530,16 +546,16 @@ class MainScene extends BGE.GameScene
     end if
     if m.endSeconds > 1 and m.game.controls.isActionPressed("fire")
       if m.endState = "won"
-        m.goToLevel(0, 100, -1, -1)
+        m.goToLevel(0, 100, "")
       else
-        m.goToLevel(m.levelIndex, m.startHealth, m.startAmmo, m.startReserve)
+        m.goToLevel(m.levelIndex, m.startHealth, m.startLoadout)
       end if
     end if
   end sub
 
-  ' Starts level `index` (from 0) with that health, ammo (-1: a full magazine) and reserve (-1:
-  ' the gun's starting reserve), keeping the other launch params.
-  private sub goToLevel(index as integer, health as float, ammo as integer, reserve as integer)
+  ' Starts level `index` (from 0) with that health and those guns (Gun.getLoadout(); "": the
+  ' pistol alone), keeping the other launch params.
+  private sub goToLevel(index as integer, health as float, loadout as string)
     args = {}
     args.append(m.sceneArgs)
     if index <> m.levelIndex
@@ -548,8 +564,14 @@ class MainScene extends BGE.GameScene
     end if
     args.level = index + 1
     args.health = health
-    args.ammo = ammo
-    args.reserve = reserve
+    args.loadout = loadout
+    if loadout = ""
+      ' a fresh campaign: not the debug guns either
+      args.Delete("weapons")
+      args.Delete("weapon")
+      args.Delete("ammo")
+      args.Delete("reserve")
+    end if
     m.game.changeScene(m.name, args)
   end sub
 
@@ -576,14 +598,30 @@ class MainScene extends BGE.GameScene
     return "sprite"
   end function
 
-  ' the arms' pose for the gunArms= param: none for "0", rifle by default
-  private function gunArms(param as string) as string
-    if param = "0"
-      return ""
-    else if param = ""
-      return "rifle"
+  ' The loadout for weapons=all (every gun, full reserves), weapon=<name> (held) and ammo= /
+  ' reserve= (the held gun's rounds); with none of them, the pistol alone.
+  private function debugLoadout(params as BGE.LaunchParams) as string
+    slots = newWeaponSlots()
+    slots[0].owned = true
+    if params.getString("weapons") = "all"
+      for each slot in slots
+        slot.owned = true
+        if slot.reserve >= 0
+          slot.reserve = slot.def.maxReserve
+        end if
+      end for
     end if
-    return param
+    held = weaponSlotIndex(slots, params.getString("weapon"))
+    if held < 0
+      held = 0
+    else
+      slots[held].owned = true
+    end if
+    ' ammo= / reserve= set the held gun's rounds (applyWeaponLoadout() clamps them)
+    slot = slots[held]
+    slot.ammo = params.getInt("ammo", slot.ammo)
+    slot.reserve = params.getInt("reserve", slot.reserve)
+    return weaponLoadoutString(slots, held)
   end function
 
   private sub updateHud(dt as float)
@@ -594,7 +632,7 @@ class MainScene extends BGE.GameScene
       state.regen = m.player.sinceRegen < 0.2
       keys = state.keys
       keys.Clear()
-      for each color in ["red", "blue", "yellow"]
+      for each color in m.keyColors
         if m.player.hasKey(color)
           keys.push(color)
         end if
@@ -605,9 +643,17 @@ class MainScene extends BGE.GameScene
       end if
     end if
     weapon = m.gun
-    state.ammo = weapon.ammo
-    state.reserve = weapon.reserve
-    state.magazineSize = weapon.magazineSize
+    slot = weapon.getSlot()
+    state.weaponLabel = slot.def.label
+    state.ammo = slot.ammo
+    state.magazineSize = slot.def.magazineSize
+    state.reserve = slot.reserve
+    state.slot = weapon.current
+    owned = state.slotsOwned
+    owned.Clear()
+    for each carried in weapon.slots
+      owned.push(carried.owned)
+    end for
     state.reloading = weapon.isReloading()
     state.dronesLeft = weapon.targetsLeft()
     state.hitMarker = weapon.hitMarkerSeconds > 0

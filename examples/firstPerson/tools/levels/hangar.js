@@ -90,7 +90,10 @@ module.exports = ({ room, area, stairs }) => {
       { type: 'key', color: 'red', x: -9.6, z: -3.6 },
       { type: 'health', x: 9.8, z: -5.6 },
       { type: 'regen', x: 6.5, z: -17.2, floor: 3 },
-      { type: 'ammo', x: 2.4, z: -17.4, floor: 3 }
+      { type: 'ammo', x: 2.4, z: -17.4, floor: 3 },
+      // guns, and boxes of one gun's ammo
+      { type: 'weapon', weapon: 'rifle', x: 0, z: -6 },
+      { type: 'ammo', weapon: 'shotgun', x: 1.2, z: 3.5 }
     ],
     // the gantry, and the control room and freight lift past it, need the red keycard
     doors: [{ room: 'gantry door', key: 'red' }],

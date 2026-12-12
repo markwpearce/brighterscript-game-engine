@@ -89,7 +89,11 @@ module.exports = ({ room, area, stairs }) => {
       { type: 'health', x: 5, z: -3.6 },
       { type: 'regen', x: -5.2, z: -17.8, floor: 0.5 },
       { type: 'ammo', x: 6.5, z: -20, floor: -1 },
-      { type: 'health', x: 1, z: -26, floor: -1 }
+      { type: 'health', x: 1, z: -26, floor: -1 },
+      // guns, and boxes of one gun's ammo
+      { type: 'weapon', weapon: 'machinegun', x: 1, z: -5 },
+      { type: 'ammo', weapon: 'rifle', x: -3, z: -12, floor: -1 },
+      { type: 'ammo', weapon: 'shotgun', x: 5, z: -4 }
     ],
     drones: [
       { x: 1, y: 1.8, z: -5, type: 'rammer' },
