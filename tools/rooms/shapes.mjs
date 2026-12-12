@@ -51,31 +51,16 @@ export function liesAlong(a, b, outline) {
   return outline.some((p, i) => overlap(p, outline[(i + 1) % outline.length], a, b) !== null);
 }
 
-// The cut point on the millimetre grid: of the grid points around it, the nearest that isn't
-// on the room's inner side of the edge line (so the corner stays convex).
-function snapOutward(cut, p, ux, uz, centre) {
-  const side = (s) => (s[0] - p[0]) * uz - (s[1] - p[1]) * ux;
-  const inner = Math.sign(side(centre));
-  const x0 = Math.floor(cut[0] * 1000) / 1000;
-  const z0 = Math.floor(cut[1] * 1000) / 1000;
-  let best = null;
-  for (const c of [[x0, z0], [x0 + 0.001, z0], [x0, z0 + 0.001], [x0 + 0.001, z0 + 0.001]].map(snapPoint)) {
-    if (Math.sign(side(c)) !== inner || Math.abs(side(c)) < 1e-12) {
-      const d = Math.hypot(c[0] - cut[0], c[1] - cut[1]);
-      if (best === null || d < best.d) {
-        best = { c, d };
-      }
-    }
-  }
-  return best ? best.c : snapPoint(cut);
-}
+// A cut point's coordinates to 0.1 micrometre: the validator allows almost no turn at a
+// collinear point, so it must stay on the edge's line rather than snap to the millimetre.
+const roundCut = (v) => Math.round(v * 1e7) / 1e7;
 
 const optionsKey = (o) => JSON.stringify(Object.keys(o).sort().map((k) => [k, o[k]]));
 
 // The edge p..q cut where the stretches along it start and end: each part's first point and
 // the options of the stretches over it (later stretches win). Neighbouring parts with the same
 // options are one part.
-function cutEdge(p, q, stretches, exact, centre) {
+function cutEdge(p, q, stretches) {
   const hits = [];
   for (const s of stretches) {
     const o = overlap(p, q, s.a, s.b);
@@ -110,8 +95,7 @@ function cutEdge(p, q, stretches, exact, centre) {
         }
       }
     }
-    const cut = [p[0] + ux * t, p[1] + uz * t];
-    return exact ? cut : snapOutward(cut, p, ux, uz, centre);
+    return [roundCut(p[0] + ux * t), roundCut(p[1] + uz * t)];
   };
   const parts = [];
   for (let i = 0; i < cuts.length - 1; i++) {
@@ -127,22 +111,17 @@ function cutEdge(p, q, stretches, exact, centre) {
 
 // A convex piece's outline with its edges cut where stretches' options change, and the edges
 // that have options.
-function carryEdges(piece, stretches, exact = false) {
+function carryEdges(piece, stretches) {
   const outline = [];
   const edges = [];
-  const centre = [piece.reduce((t, q) => t + q[0], 0) / piece.length, piece.reduce((t, q) => t + q[1], 0) / piece.length];
   piece.forEach((p, i) => {
-    for (const part of cutEdge(p, piece[(i + 1) % piece.length], stretches, exact, centre)) {
+    for (const part of cutEdge(p, piece[(i + 1) % piece.length], stretches)) {
       if (Object.keys(part.options).length) {
         edges.push({ index: outline.length, ...part.options });
       }
       outline.push(part.from);
     }
   });
-  // a snapped cut can sit up to 0.5 mm off the edge line and look reflex: keep the exact cut then
-  if (!exact && !isConvex(outline)) {
-    return carryEdges(piece, stretches, true);
-  }
   return { outline, edges };
 }
 
