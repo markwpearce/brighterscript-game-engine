@@ -1,0 +1,175 @@
+' BrighterScript Game Engine example project.
+' Copyright (c) 2020-2026 Mark Pearce. Licensed under examples/LICENSE (not MIT):
+' learn from it and reuse snippets freely, but don't publish this example, or a
+' reskin of it, to the Roku Channel Store or any other game store.
+
+import "Drone.bs"
+import "DroneShot.bs"
+import "Player.bs"
+
+' What MainScene hands a heavy: a drone's args plus its core's glow.
+interface HeavyArgs extends DroneArgs
+  core as roRegion
+end interface
+
+' A slow, armoured robot tank on tracks. It keeps to the floor (climbing steps up to stepHeight).
+' Alert, it drives in to 7-11 m, turning to face the player, and every 3.5-4.5 s fires a burst
+' of three bolts; after each burst the core on its hull's front opens (an amber glow, with a
+' hiss) for openSeconds. Only then do shots hurt it, five of them; the rest ricochet off its
+' armour with a ping.
+class Heavy extends Drone
+
+  openSeconds = 2.2
+  burstSize = 3
+  burstGap = 0.3
+  ' radians a second it turns to face the player
+  turnRate = 1.5
+  ' metres it can climb onto from one room's floor to the next
+  stepHeight = 0.35
+
+  private core as BGE.Image
+  private openLeft = 0.0
+  private burstLeft = 0
+  private burstWait = 0.0
+  ' seconds until the armour's hint may show again
+  private hintQuiet = 0.0
+
+  sub new(game as BGE.Game)
+    super(game)
+    m.name = "Heavy"
+    m.hitPoints = 5
+    m.bodyRadius = 0.75
+    m.alertRange = 18.0
+    m.nearDistance = 7.0
+    m.farDistance = 11.0
+    m.speed = 0.8
+    m.bobHeight = 0
+    ' the barrel's tip
+    m.noseDistance = 0.88
+  end sub
+
+  override sub onCreate(args as roAssociativeArray)
+    super.onCreate(args)
+    setup = args as HeavyArgs
+    u = m.unit
+    m.stepHeight *= u
+    ' sit on the floor: the model's bottom is bodyRadius (0.75 m) below its origin
+    m.position.y = m.level.roomFloor[m.room] + m.bodyRadius + 0.01 * u
+    m.baseY = m.position.y
+    m.hitRadius = 0.6 * u
+    m.hitCentreY = -0.25 * u
+    m.flash.offset = BGE.Math.VectorOps.create(0, 0.05 * u, 0.88 * u)
+    m.fireSeconds = 3 + Rnd(0)
+    image = new BGE.Image(m, setup.core, {drawMode: BGE.SceneObjectDrawMode.directScaled, isShaded: false})
+    image.scale = BGE.Math.createScaleVector(0.36 * u / setup.core.GetWidth())
+    image.setAnchor(0.5, 0.5)
+    image.offset = BGE.Math.VectorOps.create(0, -0.27 * u, 0.53 * u)
+    image.enabled = false
+    m.core = image
+    m.addDrawable("core", image)
+  end sub
+
+  override function takesDamage() as boolean
+    return m.openLeft > 0
+  end function
+
+  override sub onShot(damage as integer, distance as float)
+    if m.openLeft > 0
+      super.onShot(damage, distance)
+      return
+    end if
+    ' armour: it knows where the player is now, and pings
+    m.wake()
+    m.game.playSoundAt("heavyPing", m.position, droneSoundOptions(m.unit))
+    if m.hintQuiet <= 0
+      m.hintQuiet = 20
+      m.player.notice = "ARMOURED - SHOOT ITS CORE WHILE IT GLOWS"
+    end if
+  end sub
+
+  override sub onUpdate(dt as float)
+    ' before the base's early outs, so the core can't stay open
+    if m.openLeft > 0
+      m.openLeft -= dt
+      if m.openLeft <= 0
+        m.core.enabled = false
+      end if
+    end if
+    if m.hintQuiet > 0
+      m.hintQuiet -= dt
+    end if
+    super.onUpdate(dt)
+  end sub
+
+  protected override sub act(dt as float, bob as float)
+    who = m.player
+    dx = who.position.x - m.position.x
+    dz = who.position.z - m.position.z
+    eyeY = who.feetY + who.eyeHeight
+    flat = sqr(dx * dx + dz * dz)
+    ux = 0.0
+    uz = 1.0
+    if flat > 0
+      ux = dx / flat
+      uz = dz / flat
+      ' turn toward the player, no faster than turnRate
+      turn = BGE.Math.wrapAngle(BGE.Math.Atan2(-ux, uz) - m.rotation.y)
+      most = m.turnRate * dt
+      m.rotation.y = BGE.Math.wrapAngle(m.rotation.y + BGE.Math.Clamp(turn, -most, most))
+    end if
+    radial = 0.0
+    if flat > m.farDistance
+      radial = 1.0
+    else if flat < m.nearDistance
+      radial = -1.0
+    end if
+    if radial <> 0
+      m.drive(radial * ux, radial * uz, BGE.Math.Min(m.speed * dt, m.bodyRadius))
+    end if
+
+    if m.burstLeft > 0
+      m.burstWait -= dt
+      if m.burstWait <= 0
+        m.fire(who.position.x, eyeY - 0.3 * m.unit, who.position.z)
+        m.burstLeft--
+        m.burstWait = m.burstGap
+        if m.burstLeft = 0
+          m.openCore()
+        end if
+      end if
+      return
+    end if
+    m.fireSeconds -= dt
+    if m.fireSeconds <= 0 and m.seesPlayer
+      m.fireSeconds = 3.5 + Rnd(0)
+      m.burstLeft = m.burstSize
+      m.burstWait = 0
+    end if
+  end sub
+
+  ' Drives stepSize along (dx, dz) at the floor there, unless that's a wall, a room it may not
+  ' enter or a step up of more than stepHeight.
+  private sub drive(dx as float, dz as float, stepSize as float)
+    x = m.position.x + dx * stepSize
+    z = m.position.z + dz * stepSize
+    found = m.level.findRoom(x, m.position.y, z, m.room)
+    if found < 0
+      return
+    end if
+    y = m.level.roomFloor[found] + m.bodyRadius + 0.01 * m.unit
+    if y - m.position.y > m.stepHeight
+      return
+    end if
+    if m.tryMove(x, y, z)
+      m.baseY = y
+    end if
+  end sub
+
+  ' After a burst: the core opens and it can be hurt.
+  private sub openCore()
+    m.openLeft = m.openSeconds
+    m.core.enabled = true
+    m.game.playSoundAt("heavyVent", m.position, droneSoundOptions(m.unit))
+  end sub
+
+end class

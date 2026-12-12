@@ -2,11 +2,11 @@
 
 A first-person spaceship shooter on BGE room levels (#477): a five-level campaign (#939) from
 your ship through a docking hangar, a reactor, a habitat and a command deck. Shoot every drone
-(three hits each) to open a level's exit, a lift or hatch, then walk into it for the next level,
-keeping your health, guns and ammo; after the last the campaign is won. You start with a pistol
-and pick up a shotgun, a rifle and a machine gun on the way, and boxes of ammo for them. Health
-packs, ammo crates (a magazine for whichever carried gun needs one), regen stations and
-keycards lie about too, and some doors need a keycard. The design is in
+(three hits each), rammer and tracked heavy to open a level's exit, a lift or hatch, then walk
+into it for the next level, keeping your health, guns and ammo; after the last the campaign is
+won. You start with a pistol and pick up a shotgun, a rifle and a machine gun on the way, and
+boxes of ammo for them. Health packs, ammo crates (a magazine for whichever carried gun needs
+one), regen stations and keycards lie about too, and some doors need a keycard. The design is in
 `specs/2026-12-04-first-person-shooter-design.md`.
 
 ## Run it
@@ -189,7 +189,7 @@ without it you hear a buzz and see which keycard it needs. The HUD shows the key
 top right. The hangar's gantry needs the red keycard (in the cargo store), the habitat's north
 door the blue (in the lab) and the command deck's bridge the yellow (in the armory).
 
-The pickup, regen and door sounds are synthesised by `node tools/make-pickup-sounds.js`.
+The pickup, regen and door sounds are synthesised by `node tools/make-pickup-sounds.js` (`tools/synth.js` is the tiny synth both sound scripts share).
 
 Drones (`src/source/Entities/Drone.bs`, one shared 14-triangle mesh from `DroneModel.bs`, unlit:
 lighting them cost more than it gave) hover at the spawns in each level's JSON. The mesh is
@@ -201,6 +201,22 @@ drone's room, it bobs while on screen; within 15 m and in sight, or once shot, i
 closes to 6-8 m, strafes, and fires a slow phaser bolt (`DroneShot.bs`, 6 m/s, 10 damage) every
 1.5-2.5 s: a bright red-violet streak of two glows with a pink-white flash at its nose and a phaser sound, sparks where it hits a wall, and a hit sound when it hits you. A drone keeps to its room and the rooms joined to it, clear of the walls. Three hits bring one down in a burst of sparks. Down every drone to win; health 0 is death;
 either way OK restarts. On the tour (`tour=1`) the player takes no damage.
+
+Two more kinds extend `Drone` (a level's drone entry takes `type: 'rammer'` or `'heavy'`; the
+ship has only drones):
+
+- **Rammer** (`Rammer.bs`, a 16-triangle grey dart with red fins, from `EnemyModels.bs`): one hit downs it.
+  Alert, it shakes and whines for 0.7 s, then charges at 7 m/s, homing on you but turning at
+  only 2.2 rad/s, so a late sidestep makes it overshoot. It blows up within 0.8 m for 20 damage;
+  a wall stops it and it winds up again. Shoot it during the wind-up, or dodge.
+- **Heavy** (`Heavy.bs`, a 72-triangle robot tank on tracks): keeps to the floor, climbing steps
+  up to 0.35 m, drives in to 7-11 m and fires a burst of three bolts every 3.5-4.5 s. After each
+  burst the core on its hull's front opens for 2.2 s, an amber glow with a hiss, and only then do
+  shots hurt it: five damage downs it (five pistol or machine gun hits, two rifle hits, or a
+  close shotgun blast). Other hits ricochet with a ping and no hit marker (`ShotTarget.takesDamage()`), and the first one tells you to wait for the glow.
+
+Each kind's views are baked into `BGE.ModelSprites` the first time a level has one. Their sounds
+are synthesised by `node tools/make-enemy-sounds.js`.
 
 The ship's point lights set each area's mood: a dim cargo bay, cool halls, a warm engine room
 and mess, a red bridge, over a low ambient. Lights reach through floors, so the bridge's red
