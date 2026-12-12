@@ -187,7 +187,8 @@ WAD, then `<wad name>.doom.json`, or takes `--mapping <file>`:
 
 Names ignore case. A wall texture or flat missing from `walls` or `flats` uses the level texture
 of the same name if there is one, then `"*"`, and is otherwise left to the level's defaults (with
-a warning). Things whose type isn't mapped are skipped with a warning; multiplayer-only things
+a warning): an unmapped wall gets the mapping's `defaults.wallTexture`, or, without one, its
+room's wall texture. Things whose type isn't mapped are skipped with a warning; multiplayer-only things
 are skipped silently. A `things` entry is a type name, or an object with a `type`, an optional
 `name` (the object's name) and optional `properties`.
 

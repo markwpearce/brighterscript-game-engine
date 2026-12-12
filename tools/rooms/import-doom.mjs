@@ -77,7 +77,7 @@ function traceLoops(sides, vertices, label) {
   return loops;
 }
 
-// A loop's vertex indices without those exactly on a straight run, in integer map units (a
+// A loop's vertex indices without those on a straight run, in map units (a
 // T-junction on a diagonal would otherwise snap off the line by up to 0.5 mm and look like a
 // notch). Stretches keep their own endpoints; the engine joins overlapping collinear edges.
 function dropCollinear(loop, vertices) {
@@ -87,7 +87,9 @@ function dropCollinear(loop, vertices) {
     const b = vertices[v];
     const c = vertices[ids[(k + 1) % ids.length]];
     const [ux, uy, wx, wy] = [b.x - a.x, b.y - a.y, c.x - b.x, c.y - b.y];
-    return !(ux * wy - uy * wx === 0 && ux * wx + uy * wy > 0);
+    // relative to the sides' lengths, so UDMF's fractional vertices count too
+    const cross = Math.abs(ux * wy - uy * wx);
+    return !(cross <= 1e-9 * Math.hypot(ux, uy) * Math.hypot(wx, wy) && ux * wx + uy * wy > 0);
   });
   return kept.length >= 3 ? kept : ids;
 }
@@ -144,6 +146,17 @@ function checkMapping(mapping) {
     if (!(typeof entry === 'string' || (isObject(entry) && typeof entry.type === 'string'))) {
       throw new Error(`the mapping's thing ${key} needs a type`);
     }
+    if (isObject(entry) && entry.properties !== undefined && !isObject(entry.properties)) {
+      throw new Error(`the mapping's thing ${key}: properties must be an object`);
+    }
+  }
+  for (const [key, file] of Object.entries(mapping.textures || {})) {
+    if (typeof file !== 'string') {
+      throw new Error(`the mapping's texture ${key} must be a file path`);
+    }
+  }
+  if (mapping.defaults !== undefined && !isObject(mapping.defaults)) {
+    throw new Error("the mapping's defaults must be an object");
   }
 }
 
@@ -164,7 +177,7 @@ export function importDoom(map, mapping = {}, options = {}) {
     }
   };
   const ownTextures = mapping.textures || {};
-  const textureName = (table, name, kind) => {
+  const textureName = (table, name, kind, fallback) => {
     if (!name || name === '-') {
       return undefined;
     }
@@ -182,8 +195,10 @@ export function importDoom(map, mapping = {}, options = {}) {
       return table['*'];
     }
     warnOnce(`${kind} ${name} isn't in the mapping: the level's defaults are used`);
-    return undefined;
+    return fallback;
   };
+  // an unmapped wall gets the level's default by name, or it would take its room's texture
+  const defaultWall = typeof mapping.defaults?.wallTexture === 'string' ? mapping.defaults.wallTexture : undefined;
   const sky = (mapping.sky || ['F_SKY1']).map((s) => s.toUpperCase());
   const point = (v) => [map.vertices[v].x / unitsPerMetre, -map.vertices[v].y / unitsPerMetre || 0];
 
@@ -200,20 +215,34 @@ export function importDoom(map, mapping = {}, options = {}) {
       sides[back.sector].push({ from: line.v2, to: line.v1, line: i, blocking: line.blocking, side: back, twoSided: true });
     }
   });
-  const loops = sides.map((list, s) => (list.length ? traceLoops(list, map.vertices, `sector ${s}`) : []));
+  // a closed sector is left out, so one that doesn't trace is too, rather than stopping the build
+  const isClosed = (s) => map.sectors[s].ceiling <= map.sectors[s].floor;
+  const loops = sides.map((list, s) => {
+    if (list.length === 0) {
+      return [];
+    }
+    try {
+      return traceLoops(list, map.vertices, `sector ${s}`);
+    } catch (e) {
+      if (!isClosed(s)) {
+        throw e;
+      }
+      return [];
+    }
+  });
   const rings = loops.map((sectorLoops) => sectorLoops.map((loop) => dropCollinear(loop, map.vertices).map(point)));
 
   const edgeTexture = (e) => {
     const { upper, middle, lower } = e.side;
     const name = e.twoSided ? [upper, lower, middle].find((t) => t && t !== '-') : middle;
-    return textureName(mapping.walls, name, 'wall texture');
+    return textureName(mapping.walls, name, 'wall texture', defaultWall);
   };
   const shapes = [];
   map.sectors.forEach((sector, s) => {
-    if (loops[s].length === 0) {
+    if (sides[s].length === 0) {
       return;
     }
-    if (sector.ceiling <= sector.floor) {
+    if (isClosed(s)) {
       warnings.push(`sector ${s} is closed (its ceiling is at its floor): left out, so its sides are walls`);
       return;
     }
@@ -294,7 +323,7 @@ export function importDoom(map, mapping = {}, options = {}) {
       warnings.push(`thing ${i} (type ${thing.type}) isn't in any sector: left out`);
       return;
     }
-    if (map.sectors[s].ceiling <= map.sectors[s].floor) {
+    if (isClosed(s)) {
       warnings.push(`thing ${i} (type ${thing.type}) is in closed sector ${s}: left out`);
       return;
     }

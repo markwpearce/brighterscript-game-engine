@@ -237,3 +237,43 @@ test('a malformed mapping is an error', () => {
     assert.throws(() => importDoom(TWO_ROOMS, { [field]: [] }), new RegExp(`^Error: the mapping's ${field} must be an object$`));
   }
 });
+
+test('an unmapped wall gets the mapping\'s default wall texture, not its room\'s', () => {
+  const map = copy(TWO_ROOMS);
+  map.sidedefs[11].middle = 'ODD';
+  const m = mapping();
+  m.textures.metal = 'textures/metal.png';
+  m.defaults = { wallTexture: 'metal' };
+  const { data, warnings } = build(map, m);
+  assert.ok(warnings.includes("wall texture ODD isn't in the mapping: the level's defaults are used"));
+  const room = data.rooms.find((r) => r.name === 'sector 1');
+  assert.equal(room.wallTexture, 'brick');
+  assert.deepEqual(room.edges.map((e) => e.wallTexture), ['metal']);
+});
+
+test('a closed sector whose lines don\'t form a loop is left out, not an error', () => {
+  const map = copy(TWO_ROOMS);
+  map.sectors[1].ceiling = 16;
+  map.linedefs.splice(11, 1);
+  const { data, warnings } = build(map);
+  assert.ok(warnings.includes('sector 1 is closed (its ceiling is at its floor): left out, so its sides are walls'));
+  assert.equal(data.rooms.find((r) => r.name === 'sector 1'), undefined);
+});
+
+test('a vertex on a straight run with fractional coordinates is dropped too', () => {
+  const map = {
+    vertices: [[0, 0], [0, 64.1], [12.3, 64.2], [24.6, 64.3], [24.6, 0]].map(([x, y]) => ({ x, y })),
+    linedefs: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 0]].map(([v1, v2], i) => ({ v1, v2, front: i, back: -1, blocking: true, special: 0, tag: 0 })),
+    sidedefs: Array.from({ length: 5 }, () => ({ sector: 0, upper: '-', middle: '-', lower: '-' })),
+    sectors: [{ floor: 0, ceiling: 128, floorFlat: 'F', ceilingFlat: 'C', light: 160, special: 0, tag: 0 }],
+    things: []
+  };
+  const { level } = importDoom(map, {});
+  assert.equal(level.shapes[0].outline.length, 4);
+});
+
+test('a mapping\'s texture files and thing properties are checked', () => {
+  assert.throws(() => importDoom(TWO_ROOMS, { textures: { brick: 5 } }), /^Error: the mapping's texture brick must be a file path$/);
+  assert.throws(() => importDoom(TWO_ROOMS, { things: { 7: { type: 'drone', properties: 'wake' } } }), /^Error: the mapping's thing 7: properties must be an object$/);
+  assert.throws(() => importDoom(TWO_ROOMS, { defaults: 'x' }), /^Error: the mapping's defaults must be an object$/);
+});
