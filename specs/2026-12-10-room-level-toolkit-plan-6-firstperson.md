@@ -145,6 +145,7 @@ rammer, keycards and locked doors. It also predates two Plan 3 decisions. Where 
 | A drone's `blockedRooms` is the inverse of its `moveRooms` | `Drone.onCreate()` | Task 5 Step 7: drones stay in their rooms (no drone follows the player down a corridor) |
 | The heavy is a walker: its four radius points must be in rooms it may enter, and it slides along walls instead of stopping | `Heavy.drive()` | Task 5 Step 7: the hangar's heavy drives in, turns and fires; it doesn't climb onto crates or leave its rooms |
 | Level scripts return game keys, which `bge-rooms build` rejects | `tools/levels/*.js` | Task 1: `shipLevel()` moves them to `properties()` and `object()`, and the migration test proves the data is unchanged |
+| Flyers are also refused where a room above hangs down into their sphere over a sky room: the engine's `RoomBody.fitsFlying` checks sky rooms' tops, where the old `Drone.fits` didn't | `Drone.act()`, `Rammer` charge: only in a sky room (the hangar, the habitat's atrium) where a room over it reaches into the flyer's radius | Task 7: drones and rammers in the hangar and the atrium still move as before, and none flies into a room's underside |
 
 ---
 

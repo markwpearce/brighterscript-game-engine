@@ -1,6 +1,6 @@
 // Level-script helpers: rooms, areas with blocks, stairs, polygons (split when concave),
-// wall decoration, objects and level properties, building *.rooms.json data. Moved here from
-// examples/firstPerson/tools/build-levels.js. All sizes are metres; rectangles are
+// wall decoration, objects and level properties, building *.rooms.json data (first written
+// for examples/firstPerson's levels). All sizes are metres; rectangles are
 // [x0, z0, x1, z1] in any corner order, x east and z south. No Node APIs.
 
 import { splitOutline, greedyRectangles, signedArea } from './split.mjs';
