@@ -49,7 +49,7 @@ resets, and replay also reloads); `where=1` prints the room and position each se
 `drones=<n>` places only the first n drones (0 for none) and `drone=<i>` only drone i (from 0); `assist=0` turns aim assist off; `gun=0` hides the gun and `gun=model` draws the live model instead of
 the baked sprite; `gunShade=1` / `gunLight=0` light it with the ship's lights / bake it unlit;
 `gunTint=0` stops tinting it each frame by the light at the eye; `gunRelight=1` also draws it again within a room after a turn or move (Medium and up); `gunArms=0` hides the arms holding it (`gunArms=<pose>` picks a pose from `src/images/arms.json`, default `rifle`; not drawn with `gun=model`);
-`quality=<0-4>` (default by device: its seeded level capped at High, so High on a Roku Ultra and Low on an Express); `debug=1` starts the debug cycle at its panels and `aimDebug=1` at its aim assist level; `perf=1` PERF console lines and gun
+`quality=<0-4>` (default by device: its seeded level capped at High, so High on a recent Roku Ultra and Low on an Express); `debug=1` starts the debug cycle at its panels and `aimDebug=1` at its aim assist level; `perf=1` PERF console lines and gun
 bake times; `restart=<s>` restarts every s seconds (to check a restart frees the last visit's
 bitmaps, with `rokubot textures`); `fit=stretch`; `splash=0`.
 
