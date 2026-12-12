@@ -170,6 +170,13 @@ module.exports = ({ room, area, stairs, poly }) => {
       { x: 4, y: 7, z: 4.5, radius: 8, color: 'B0C8FF', intensity: 0.8 },
       { x: 0, y: 9.8, z: -6, radius: 8, color: 'FF3828', intensity: 1.3 }
     ],
+    pickups: [
+      { type: 'ammo', x: 5.2, z: -8.6 },
+      { type: 'health', x: 7, z: 7.6 },
+      { type: 'health', x: -3, z: 14.5, floor: 3.5 },
+      { type: 'regen', x: 8.5, z: 9.8, floor: 3.5 },
+      { type: 'ammo', x: -4, z: -3, floor: 7 }
+    ],
     drones: [
       { x: -3, y: 2.5, z: -6 },
       { x: 3, y: 4, z: -3 },

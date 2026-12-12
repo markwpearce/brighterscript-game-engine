@@ -87,6 +87,15 @@ module.exports = ({ room, area }) => {
       { x: 4.8, y: 2.5, z: -19.2, radius: 7, color: 'FFD8A0', intensity: 1.1 },
       { x: 1.2, y: 2.5, z: -23.3, radius: 6, color: '60FFB0', intensity: 1.4 }
     ],
+    pickups: [
+      { type: 'ammo', x: -3.4, z: -14.4 },
+      { type: 'health', x: -6, z: -10 },
+      { type: 'regen', x: -11.5, z: -12.4 },
+      { type: 'key', color: 'blue', x: 11.8, z: -11 },
+      { type: 'ammo', x: 4, z: -17 }
+    ],
+    // north to the crew deck and the transit lift needs the blue keycard, from the lab
+    doors: [{ room: 'north door', key: 'blue' }],
     drones: [
       { x: 1, y: 1.8, z: -4 },
       { x: -2.5, y: 3, z: -8 },
