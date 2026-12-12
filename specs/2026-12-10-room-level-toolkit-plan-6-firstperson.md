@@ -69,6 +69,11 @@ performance). Roadmap: `specs/2026-12-10-room-level-toolkit-plan.md` (Plan 6). E
   shared: check `node node_modules/rokubot/dist/cli.js apps | grep ^dev` and that nobody else is
   using it before sideloading.
 - Gameplay must not change except as listed under "Behaviour differences".
+- Headings in `*.rooms.json` follow the format: radians in [0, 2π), 0 facing -z, clockwise from
+  above (forward `(sin h, -cos h)`), as the importers, `BGE.SpawnPoint` and the editor use.
+  firstPerson's yaw (`FirstPersonControls`, forward `(-sin y, -cos y)`) turns the other way:
+  `shipLevel()` writes `heading = -yaw` normalised, `ShipLevel` reads `yaw = -heading`. The `tour`
+  property stays in the game's own yaw degrees (it's game data, not a format heading).
 - Commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` and reference the
   issue in the subject: levels and tools `(#977)`, loading `(#976)`, queries `(#973)`, movement
   `(#974)`. Open the PR, don't merge it (the maintainer merges).
@@ -130,6 +135,7 @@ rammer, keycards and locked doors. It also predates two Plan 3 decisions. Where 
 | Difference | Where it bites | Checked by |
 | --- | --- | --- |
 | Light zone centres: the engine averages a room's outline points, where firstPerson averaged its segments' starts (more points along split edges) | `Gun.roomZones`: the lit gun bake's zone per room (Medium and up) | Task 3 Step 1: a temporary `ZONES` print of old against engine zones on all five levels, recorded in the PR; a walk through doorways and stairs watching the gun's light |
+| Spawn `heading` is stored in the format's convention (clockwise radians, `-yaw` normalised), not as the yaw | none in play: `ShipLevel` converts back, so the player starts facing as before; a spawn from Tiled or the editor now faces the same way in firstPerson | Task 1's migration test compares the start yaw after converting back; Task 2 Step 5's start screenshots match each level's usual opening view |
 | Range-0 lights count in every room; disabled lights are skipped | none: no firstPerson light has range 0 or is disabled | `shipLevel()` and `ShipLevel.checkLights()` reject range 0 |
 | Sight tolerance is `joinTolerance` (0.5 world units), where firstPerson allowed 1 | `Drone.watch()`, `Rammer` blast check, `gunAimSight()` | Task 3 Step 9 and Task 7: drones still see and shoot a player against a wall, aim assist still follows a drone hugging a wall, a rammer still blows up against a player at a wall |
 | Corner-clip leak fixed: rays only leave through openings they head out through | `Gun.fire()`, `DroneShot.launch()`, `Drone.watch()`, `gunAimSight()` at doorway jambs | Task 3 Step 9 and Task 7: shots and sight through doorways at an angle (spots listed there); a shot that grazed a jamb and passed may now stop at it, which is right |
@@ -221,9 +227,10 @@ The game still reads the old `src/levels/<id>.json` after this task (Task 2 swit
   - `shipLevel(lib, level) -> {unitsPerMetre: 32, textures, defaults}` (CommonJS
     `module.exports = { shipLevel }`).
   - The `*.rooms.json` files, holding:
-    - level `properties`: `title`, `objective`, `tour` (`[[x, z, headingDeg, seconds], ...]`);
-    - one `spawn` object (`name: "start"`, `y` the start room's floor, `heading` in radians as
-      `FirstPersonControls.yaw`);
+    - level `properties`: `title`, `objective`, `tour` (`[[x, z, yawDeg, seconds], ...]`: the
+      game's own yaw degrees, not the format's heading);
+    - one `spawn` object (`name: "start"`, `y` the start room's floor, `heading` in the format's
+      convention: radians in [0, 2π), 0 facing -z, clockwise from above, so `-yaw` normalised);
     - one `exit` object (`room`);
     - an `ambient` object then `light` objects (properties `color`, `range`, `intensity`);
     - `drone` / `rammer` / `heavy` objects in the old order (`room` always set);
@@ -292,13 +299,18 @@ function asOldRoom(room) {
   return out;
 }
 
+// A yaw in degrees as [0, 360), to 6 places, so the start facing compares however it's written.
+function yawDegrees(d) {
+  return (Math.round((((d % 360) + 360) % 360) * 1e6) / 1e6) % 360;
+}
+
 // The old file's game keys, in the shape compared.
 function oldGameData(old) {
   return {
     title: old.title,
     objective: old.objective,
     tour: old.tour,
-    player: old.player,
+    player: { x: old.player.x, z: old.player.z, heading: yawDegrees(old.player.heading) },
     exit: old.exit,
     ambient: old.ambient,
     lights: old.lights,
@@ -316,7 +328,8 @@ function newGameData(level) {
     title: level.properties.title,
     objective: level.properties.objective,
     tour: level.properties.tour,
-    player: { x: spawn.x, z: spawn.z, heading: Math.round(spawn.heading * 180 / Math.PI * 1e9) / 1e9 },
+    // the format's heading is clockwise, FirstPersonControls' yaw counter-clockwise: yaw = -heading
+    player: { x: spawn.x, z: spawn.z, heading: yawDegrees(-spawn.heading * 180 / Math.PI) },
     exit: ofType('exit')[0].room,
     ambient: ofType('ambient')[0].properties,
     lights: ofType('light').map((o) => ({ x: o.x, y: o.y, z: o.z, radius: o.properties.range, color: o.properties.color, intensity: o.properties.intensity })),
@@ -379,11 +392,15 @@ Create `examples/firstPerson/tools/ship-objects.js`:
 // doors into bge-rooms properties and objects (what src/source/Level/ShipLevel.bs reads),
 // checking them as it goes, and returns the level's unitsPerMetre, textures and defaults.
 //
-// All in metres, x east and z south; headings in degrees (0 faces north, -z; 90 faces west, -x).
+// All in metres, x east and z south; headings here are firstPerson's yaw in degrees
+// (FirstPersonControls: 0 faces north, -z; 90 faces west, -x; counter-clockwise from above).
 // - title, objective: shown as the level starts
-// - tour: [[x, z, heading, seconds], ...]: the tour=1 loop (seconds to get to each stop)
-// - player: {x, z, heading}: where the player starts (a "spawn" object named "start"; its
-//   heading in radians, as FirstPersonControls' yaw)
+// - tour: [[x, z, yaw, seconds], ...]: the tour=1 loop (seconds to get to each stop); a level
+//   property in the game's own yaw degrees, written as is
+// - player: {x, z, heading}: where the player starts, heading its yaw in degrees. Written as a
+//   "spawn" object named "start" whose heading is in the room level format's convention
+//   (radians in [0, 2π), 0 facing -z, clockwise from above: forward (sin h, -cos h)), so a
+//   spawn from Tiled or the editor faces the same way: heading = -yaw, normalised
 // - exit: the name of the room that ends the level once its drones are down
 // - ambient: {color, intensity}; lights: [{x, y, z, radius, color, intensity}] (color "RRGGBB")
 // - drones: [{x, y, z, room?, type?}]: type 'drone' (the default), 'rammer' or 'heavy'; y is the
@@ -432,7 +449,10 @@ function shipLevel(lib, level) {
   if (!start) {
     throw new Error('the player starts in no room');
   }
-  object('spawn', { name: 'start', x: level.player.x, y: start.floor, z: level.player.z, heading: level.player.heading * Math.PI / 180 });
+  // the format's heading is clockwise, the yaw counter-clockwise: heading = -yaw, in [0, 2π)
+  const TWO_PI = 2 * Math.PI;
+  const heading = (((-level.player.heading * Math.PI / 180) % TWO_PI) + TWO_PI) % TWO_PI;
+  object('spawn', { name: 'start', x: level.player.x, y: start.floor, z: level.player.z, heading });
 
   if (!roomNames.has(level.exit)) {
     throw new Error(`exit room ${level.exit} doesn't exist`);
@@ -732,8 +752,8 @@ Replace lines 1-250 of `ShipLevel.bs` (from the licence header through `roomName
 
 import "../Entities/Weapons.bs"
 
-' Where the player starts: world units (y the floor it starts on), heading in degrees (0 faces
-' -z, 90 faces -x).
+' Where the player starts: world units (y the floor it starts on), heading its
+' FirstPersonControls yaw in degrees (0 faces -z, 90 faces -x).
 interface ShipPlayerStart
   x as float
   y as float
@@ -751,7 +771,8 @@ interface ShipDroneSpawn
   room as integer
 end interface
 
-' One stop of a level's "tour": x, z (metres), heading (degrees), seconds to get there from the last.
+' One stop of a level's "tour": x, z (metres), heading (firstPerson's yaw in degrees, not the
+' format's heading), seconds to get there from the last.
 interface ShipTourStop
   x as float
   z as float
@@ -783,8 +804,9 @@ end interface
 ' textures, lights) and drawn by a DrawableRoomLevel sharing it. The game's own data in the file
 ' (metres there, world units here):
 ' - level properties "title" and "objective" (shown as the level starts) and "tour"
-'   ([[x, z, headingDeg, seconds], ...]: the tour=1 loop, seconds to get to each stop)
-' - a "spawn" object: the player start (heading in radians, as FirstPersonControls' yaw)
+'   ([[x, z, yawDeg, seconds], ...]: the tour=1 loop, seconds to get to each stop; firstPerson's
+'   yaw degrees, not the format's heading)
+' - a "spawn" object: the player start (heading in the format's convention, radians clockwise)
 ' - an "exit" object: its room ends the level once its drones are down
 ' - "light" and "ambient" objects: the lights (BGE.RoomLevel.getLights())
 ' - "drone", "rammer" and "heavy" objects: enemy spawns (y the height, room the room it keeps to)
@@ -921,7 +943,8 @@ lights and ambient...` (old line 431) to the end of the file with:
       errors.push("needs a spawn object (the player start)")
     else
       spawn = spawns[0]
-      m.playerStart = {x: spawn.position.x, y: spawn.position.y, z: spawn.position.z, heading: spawn.heading * 180 / BGE.Math.PI}
+      ' the format's heading turns clockwise, FirstPersonControls' yaw counter-clockwise
+      m.playerStart = {x: spawn.position.x, y: spawn.position.y, z: spawn.position.z, heading: -spawn.heading * 180 / BGE.Math.PI}
     end if
 
     exits = level.getObjects("exit")
@@ -2362,12 +2385,12 @@ Reference #973, #974, #976 and #977. The maintainer merges.
 
 ## Open questions (best guesses taken)
 
-- **Heading convention.** The importers write headings with forward = `(sin h, -cos h)`
-  (`specs/...-plan-5-importers.md`, Global Constraints). `FirstPersonControls.yaw` uses forward
-  = `(-sin h, -cos h)`. The spawn's heading here is the yaw as is, so the level scripts' headings
-  keep their meaning. A spawn made in Tiled would face mirrored in firstPerson. The engine itself
-  only passes headings through. Best guess: leave it, and raise it as a docs issue if a game
-  imports spawns.
+- **Heading convention (resolved).** The format's `heading` is radians, 0 facing -z, clockwise
+  from above (forward `(sin h, -cos h)`), as the importers, `BGE.SpawnPoint` and the editor use.
+  `FirstPersonControls.yaw` turns the other way (forward `(-sin y, -cos y)`). `shipLevel()`
+  writes `heading = -yaw` normalised to [0, 2π) and `ShipLevel` reads `yaw = -heading`, so the
+  player starts facing as today and a spawn made in Tiled or the editor faces the same way here.
+  The migration test compares the start yaw after converting back.
 - **`lib.buildRooms()`** is returned by `makeLib()` but not documented. Best guess: document it
   in the guide's helper table, or add a `roomAt()` helper, as a small follow-up. This plan uses it
   as is.
