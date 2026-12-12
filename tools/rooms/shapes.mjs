@@ -51,12 +51,31 @@ export function liesAlong(a, b, outline) {
   return outline.some((p, i) => overlap(p, outline[(i + 1) % outline.length], a, b) !== null);
 }
 
+// The cut point on the millimetre grid: of the grid points around it, the nearest that isn't
+// on the room's inner side of the edge line (so the corner stays convex).
+function snapOutward(cut, p, ux, uz, centre) {
+  const side = (s) => (s[0] - p[0]) * uz - (s[1] - p[1]) * ux;
+  const inner = Math.sign(side(centre));
+  const x0 = Math.floor(cut[0] * 1000) / 1000;
+  const z0 = Math.floor(cut[1] * 1000) / 1000;
+  let best = null;
+  for (const c of [[x0, z0], [x0 + 0.001, z0], [x0, z0 + 0.001], [x0 + 0.001, z0 + 0.001]].map(snapPoint)) {
+    if (Math.sign(side(c)) !== inner || Math.abs(side(c)) < 1e-12) {
+      const d = Math.hypot(c[0] - cut[0], c[1] - cut[1]);
+      if (best === null || d < best.d) {
+        best = { c, d };
+      }
+    }
+  }
+  return best ? best.c : snapPoint(cut);
+}
+
 const optionsKey = (o) => JSON.stringify(Object.keys(o).sort().map((k) => [k, o[k]]));
 
 // The edge p..q cut where the stretches along it start and end: each part's first point and
 // the options of the stretches over it (later stretches win). Neighbouring parts with the same
 // options are one part.
-function cutEdge(p, q, stretches) {
+function cutEdge(p, q, stretches, exact, centre) {
   const hits = [];
   for (const s of stretches) {
     const o = overlap(p, q, s.a, s.b);
@@ -91,7 +110,8 @@ function cutEdge(p, q, stretches) {
         }
       }
     }
-    return [p[0] + ux * t, p[1] + uz * t];
+    const cut = [p[0] + ux * t, p[1] + uz * t];
+    return exact ? cut : snapOutward(cut, p, ux, uz, centre);
   };
   const parts = [];
   for (let i = 0; i < cuts.length - 1; i++) {
@@ -107,17 +127,22 @@ function cutEdge(p, q, stretches) {
 
 // A convex piece's outline with its edges cut where stretches' options change, and the edges
 // that have options.
-function carryEdges(piece, stretches) {
+function carryEdges(piece, stretches, exact = false) {
   const outline = [];
   const edges = [];
+  const centre = [piece.reduce((t, q) => t + q[0], 0) / piece.length, piece.reduce((t, q) => t + q[1], 0) / piece.length];
   piece.forEach((p, i) => {
-    for (const part of cutEdge(p, piece[(i + 1) % piece.length], stretches)) {
+    for (const part of cutEdge(p, piece[(i + 1) % piece.length], stretches, exact, centre)) {
       if (Object.keys(part.options).length) {
         edges.push({ index: outline.length, ...part.options });
       }
       outline.push(part.from);
     }
   });
+  // a snapped cut can sit up to 0.5 mm off the edge line and look reflex: keep the exact cut then
+  if (!exact && !isConvex(outline)) {
+    return carryEdges(piece, stretches, true);
+  }
   return { outline, edges };
 }
 
@@ -148,7 +173,7 @@ export function buildFromShapes(level) {
       throw new Error('duplicate room name ' + name);
     }
     names.add(name);
-    const { properties, ...rest } = fields;
+    const { properties, id, name: _name, outline: _outline, edges: _edges, ...rest } = fields;
     const room = { id: rooms.length, name, outline, ...rest };
     if (edges.length) {
       room.edges = edges;
@@ -163,6 +188,9 @@ export function buildFromShapes(level) {
     const name = shape.name;
     if (typeof name !== 'string' || name === '') {
       throw new Error('every shape needs a name');
+    }
+    if (!Array.isArray(shape.outline)) {
+      throw new Error(`${name}: needs an outline array`);
     }
     const outline = dropRepeats(shape.outline.map(snapPoint));
     const holes = (shape.holes || []).map((h) => dropRepeats(h.map(snapPoint)));

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildFromShapes, liesAlong, snap, snapPoint } from '../shapes.mjs';
-import { isConvex } from '../validate.mjs';
+import { isConvex, validateLevel } from '../validate.mjs';
 import { signedArea } from '../split.mjs';
 
 const room = { floor: 0, ceiling: 3 };
@@ -132,4 +132,90 @@ test('liesAlong: on an edge\'s line and overlapping it', () => {
   assert.equal(liesAlong([4.001, 1], [4.001, 3], square), true);
   assert.equal(liesAlong([4, 4], [4, 6], square), false);
   assert.equal(liesAlong([3, 1], [3, 3], square), false);
+});
+
+test('a stretch over a split shape spans both pieces along the bottom', () => {
+  const L = [[0, 0], [4, 0], [4, 2], [2, 2], [2, 4], [0, 4]];
+  const { data } = buildFromShapes({
+    textures: { brick: 'b.png' },
+    shapes: [{ name: 'L', outline: L, room, edges: [{ a: [0, 0], b: [4, 0], options: { wallTexture: 'brick' } }] }]
+  });
+  let total = 0;
+  let carrying = 0;
+  for (const r of data.rooms) {
+    const mine = (r.edges || []).filter((e) => e.wallTexture === 'brick');
+    carrying += mine.length ? 1 : 0;
+    for (const edge of mine) {
+      total += length(r, edge);
+    }
+  }
+  assert.ok(carrying >= 2);
+  assert.equal(total, 4);
+});
+
+test('points cut into a diagonal edge are snapped, and the level validates', () => {
+  const { data } = buildFromShapes({
+    textures: { brick: 'b.png' },
+    shapes: [{ name: 't', outline: [[0, 0], [3, 1], [0, 3]], room, edges: [{ a: [1, 1 / 3], b: [2, 2 / 3], options: { wallTexture: 'brick' } }] }]
+  });
+  for (const r of data.rooms) {
+    for (const p of r.outline) {
+      assert.deepEqual(p, snapPoint(p));
+    }
+  }
+  assert.deepEqual(validateLevel(data).errors, []);
+  const carriers = data.rooms.flatMap((r) => (r.edges || []).map((e) => [r, e]));
+  assert.equal(carriers.length, 1);
+  const [r, e] = carriers[0];
+  assert.ok(Math.abs(length(r, e) - Math.hypot(1, 1 / 3)) < 0.002);
+});
+
+test('cut points that would make a nearly straight edge reflex stay exact, and the level validates', () => {
+  // two cuts on a nearly straight edge can't both snap to the grid and stay convex
+  const h = 0.005 / 1.006;
+  const { data } = buildFromShapes({
+    textures: { w: 'w.png' },
+    shapes: [{ name: 's', outline: [[0, 0], [1.006, 0.005], [2, 0], [1, -1.128]], room, edges: [{ a: [0.3, 0.3 * h], b: [0.8, 0.8 * h], options: { wallTexture: 'w' } }] }]
+  });
+  assert.deepEqual(validateLevel(data).errors, []);
+  assert.equal(data.rooms[0].outline.length, 6);
+  assert.equal(data.rooms[0].edges.length, 1);
+});
+
+test('snapped cut points keep long thin rooms convex', () => {
+  // long, almost-straight corner: rounding the projected cut can push it past the line
+  for (let k = 1; k < 400; k++) {
+    const apex = 1000 + k * 0.00013;
+    const outline = [[0, 0], [apex, 0.0007 * k], [2000, 0], [1000, -500]];
+    const t = 0.1234567 + k * 0.0011;
+    const a = [apex * t, 0.0007 * k * t];
+    const b = [apex * (t + 0.3), 0.0007 * k * (t + 0.3)];
+    const { data } = buildFromShapes({ textures: { w: 'w.png' }, shapes: [{ name: 's', outline, room, edges: [{ a, b, options: { wallTexture: 'w' } }] }] });
+    assert.deepEqual(validateLevel(data).errors, [], 'k=' + k);
+  }
+});
+
+test('overlapping stretches: the later one wins', () => {
+  const { data } = buildFromShapes({
+    textures: { a: 'a.png', b: 'b.png' },
+    shapes: [{ name: 'r', outline: square, room, edges: [
+      { a: [0, 0], b: [4, 0], options: { wallTexture: 'a' } },
+      { a: [0, 0], b: [4, 0], options: { wallTexture: 'b' } }
+    ] }]
+  });
+  assert.deepEqual(data.rooms[0].edges.map((e) => e.wallTexture), ['b']);
+});
+
+test('computed room keys win over the shape\'s room fields', () => {
+  const { data } = buildFromShapes({ shapes: [{ name: 'r', outline: square, room: { ...room, id: 7, name: 'x', outline: [[0, 0]], edges: [{ index: 0, wallTexture: 'q' }] } }] });
+  const r = data.rooms[0];
+  assert.equal(r.id, 0);
+  assert.equal(r.name, 'r');
+  assert.equal(r.outline.length, 4);
+  assert.equal(r.edges, undefined);
+});
+
+test('a shape without an outline array is named in the error', () => {
+  assert.throws(() => buildFromShapes({ shapes: [{ name: 'oops', room }] }), /oops: needs an outline array/);
+  assert.throws(() => buildFromShapes({ shapes: [{ name: 'oops', outline: 'x', room }] }), /oops: needs an outline array/);
 });

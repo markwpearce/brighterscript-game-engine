@@ -5,10 +5,9 @@
 
 import { splitOutline, greedyRectangles, signedArea } from './split.mjs';
 import { isConvex } from './validate.mjs';
-import { snapPoint } from './shapes.mjs';
+import { snap, snapPoint } from './shapes.mjs';
 
 const EPS = 1e-6;
-const round = (v) => Math.round(v * 1000) / 1000;
 const normRect = ([a, b, c, d]) => [Math.min(a, c), Math.min(b, d), Math.max(a, c), Math.max(b, d)];
 
 /**
@@ -317,7 +316,7 @@ function buildRoom(r, defaults) {
   let outline = [];
   const edges = [];
   if (r.kind === 'poly') {
-    outline = r.points.map(([x, z]) => [round(x), round(z)]);
+    outline = r.points.map(([x, z]) => [snap(x), snap(z)]);
     // clockwise from above as ship.json lists them: x right, z down, signed area < 0
     let area = 0;
     for (let i = 0; i < outline.length; i++) {
@@ -344,7 +343,7 @@ function buildRoom(r, defaults) {
       const sideOpts = onOuterSide(r, side) ? (o.sides || {})[side] : undefined;
       for (const e of sideEdges(r, side, defaults)) {
         const index = outline.length;
-        outline.push([round(e.a[0]), round(e.a[1])]);
+        outline.push([snap(e.a[0]), snap(e.a[1])]);
         const edge = { index };
         // a deco stretch's own options win over its whole side's
         if (sideOpts) {
@@ -356,12 +355,12 @@ function buildRoom(r, defaults) {
         if (e.span && e.span.tex) {
           edge.wallTexture = e.span.tex;
           if (e.span.w) {
-            edge.wallTileWidth = round(e.span.w);
+            edge.wallTileWidth = snap(e.span.w);
           }
           // no height and no level default: the engine's defaults fill it in
           const h = e.span.h ?? defaults.wallTileHeight;
           if (typeof h === 'number') {
-            edge.wallTileHeight = round(h);
+            edge.wallTileHeight = snap(h);
           }
           // copies from the edge's start and up from the floor (a stretch is an edge of its own)
           edge.wallTextureFit = { verticalAnchor: 'bottom' };
@@ -376,8 +375,8 @@ function buildRoom(r, defaults) {
     }
   }
   json.outline = outline;
-  json.floor = round(o.floor ?? 0);
-  json.ceiling = round(o.ceiling ?? (json.floor + 3));
+  json.floor = snap(o.floor ?? 0);
+  json.ceiling = snap(o.ceiling ?? (json.floor + 3));
   if (o.wall !== undefined) {
     json.wallTexture = o.wall;
   }
