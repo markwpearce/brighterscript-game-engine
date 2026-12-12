@@ -242,3 +242,14 @@ test('an async level function is an error that says so', () => {
     return { textures: {} };
   }), /returns its level, not a promise/);
 });
+
+test('poly() snaps its points before checking convexity', () => {
+  // convex as written; rounded to millimetres the point at x 1 is a notch
+  const points = [[0, 0], [2, 0], [2, -1.0016], [1, -1.0012], [0, -1.0006]];
+  const { data } = buildFromFunction(({ poly }) => {
+    poly('p', points);
+    return { textures: {} };
+  });
+  assert.deepEqual(validateLevel(data).errors, []);
+  assert.ok(data.rooms.every((r) => isConvex(r.outline)));
+});
