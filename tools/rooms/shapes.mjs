@@ -51,7 +51,8 @@ export function liesAlong(a, b, outline) {
   return outline.some((p, i) => overlap(p, outline[(i + 1) % outline.length], a, b) !== null);
 }
 
-// A cut point's coordinates to 1e-9 m: a turn at a cut as near as TOLERANCE to a corner or another cut must stay under the validator's collinear limit (~1e-5 rad).
+// A cut point's coordinates to 1e-9 m: a turn at a cut as near as TOLERANCE to a corner or
+// another cut must stay under the validator's collinear limit (~1e-5 rad).
 const roundCut = (v) => Math.round(v * 1e9) / 1e9;
 
 const optionsKey = (o) => JSON.stringify(Object.keys(o).sort().map((k) => [k, o[k]]));
@@ -148,7 +149,7 @@ export function buildFromShapes(level) {
   const groups = [];
   const addRoom = (name, outline, edges, fields) => {
     if (names.has(name)) {
-      throw new Error('duplicate room name ' + name);
+      throw new Error(`${name}: duplicate room name (split pieces are named "<name> 2", "<name> 3", ...)`);
     }
     names.add(name);
     const { properties, id, name: _name, outline: _outline, edges: _edges, ...rest } = fields;

@@ -164,3 +164,76 @@ test('problems are errors', () => {
   assert.throws(() => importDoom(badSector), /^Error: sidedef 0: sector 5 doesn't exist$/);
   assert.throws(() => importDoom(TWO_ROOMS, { unitsPerMetre: 0 }), /unitsPerMetre must be a number above 0/);
 });
+
+const HEX = [[1038, 415], [978, 229], [918, 43], [696, 8], [474, -27], [244, 334], [410, 661], [753, 722]];
+const hexMap = (textures = []) => ({
+  vertices: HEX.map(([x, y]) => ({ x, y })),
+  linedefs: HEX.map((_, i) => ({ v1: i, v2: (i + 1) % HEX.length, front: i, back: -1, blocking: true, special: 0, tag: 0 })),
+  sidedefs: HEX.map((_, i) => ({ sector: 0, upper: '-', middle: textures[i] || 'A', lower: '-' })),
+  sectors: [{ floor: 0, ceiling: 128, floorFlat: 'F', ceilingFlat: 'C', light: 160, special: 0, tag: 0 }],
+  things: []
+});
+const HEX_MAPPING = { textures: { a: 'a.png', b: 'b.png' }, walls: { A: 'a', B: 'b' } };
+
+test('a convex sector with a vertex on a diagonal edge stays one room', () => {
+  const { data } = build(hexMap(), HEX_MAPPING);
+  assert.equal(data.rooms.length, 1);
+  assert.equal(data.editor?.groups, undefined);
+});
+
+test('a texture change at a dropped collinear vertex still lands on the right part of the edge', () => {
+  const textures = HEX.map(() => 'A');
+  textures[1] = 'B';
+  const { data } = build(hexMap(textures), HEX_MAPPING);
+  assert.equal(data.rooms.length, 1);
+  const room = data.rooms[0];
+  assert.equal(room.wallTexture, 'a');
+  const bEdges = room.edges.filter((e) => e.wallTexture === 'b');
+  assert.equal(bEdges.length, 1);
+  const [p, q] = ends(room, bEdges[0]);
+  // the cut lies on the exact line, within a millimetre of the snapped vertex
+  const near = (point, [x, y]) => Math.hypot(point[0] - x / 32, point[1] + y / 32) < 1e-3;
+  assert.ok((near(p, HEX[1]) && near(q, HEX[2])) || (near(q, HEX[1]) && near(p, HEX[2])));
+  assert.ok(room.edges.every((e) => e.wallTexture === 'b' || e.wallTexture === undefined));
+});
+
+test('mapping names ignore case', () => {
+  const m = mapping();
+  m.walls = { startan3: 'brick' };
+  m.textures = { brick: 'textures/brick.png' };
+  const { level } = importDoom(TWO_ROOMS, m);
+  assert.equal(level.shapes.find((sh) => sh.name === 'sector 0').room.wallTexture, 'brick');
+});
+
+test('a sector in two disjoint pieces is "sector N" and "sector N part 2"', () => {
+  const map = {
+    vertices: [[0, 0], [0, 64], [64, 64], [64, 0], [128, 0], [128, 64], [192, 64], [192, 0]].map(([x, y]) => ({ x, y })),
+    linedefs: [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4]].map(([v1, v2], i) => ({ v1, v2, front: i, back: -1, blocking: true, special: 0, tag: 0 })),
+    sidedefs: Array.from({ length: 8 }, () => ({ sector: 0, upper: '-', middle: '-', lower: '-' })),
+    sectors: [{ floor: 0, ceiling: 128, floorFlat: 'F', ceilingFlat: 'C', light: 160, special: 0, tag: 0 }],
+    things: []
+  };
+  const { level } = importDoom(map, {});
+  assert.deepEqual(level.shapes.map((s) => s.name), ['sector 0', 'sector 0 part 2']);
+});
+
+test('a thing in a closed sector is left out, with a warning', () => {
+  const map = copy(TWO_ROOMS);
+  map.sectors[1].ceiling = 16;
+  const { level, warnings } = importDoom(map, mapping());
+  assert.ok(warnings.includes('thing 1 (type 3004) is in closed sector 1: left out'));
+  assert.equal(level.objects.some((o) => o.type === 'drone'), false);
+});
+
+test('a malformed mapping is an error', () => {
+  for (const bad of [null, [], 'x']) {
+    assert.throws(() => importDoom(TWO_ROOMS, bad), /^Error: the mapping isn't a JSON object$/);
+  }
+  assert.throws(() => importDoom(TWO_ROOMS, { sky: 'F_SKY1' }), /^Error: the mapping's sky must be a list of flat names$/);
+  assert.throws(() => importDoom(TWO_ROOMS, { sky: [1] }), /sky must be a list of flat names/);
+  assert.throws(() => importDoom(TWO_ROOMS, { things: { 7: 5 } }), /^Error: the mapping's thing 7 needs a type$/);
+  assert.throws(() => importDoom(TWO_ROOMS, { things: { 7: { name: 'x' } } }), /thing 7 needs a type/);
+  for (const field of ['textures', 'walls', 'flats']) {
+    assert.throws(() => importDoom(TWO_ROOMS, { [field]: [] }), new RegExp(`^Error: the mapping's ${field} must be an object$`));
+  }
+});

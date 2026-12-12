@@ -70,6 +70,9 @@ function importWad(input, flags, texturePathFrom) {
     }
     try {
       mapping = parseJsonText(fs.readFileSync(mappingFile, 'utf8'));
+      if (!isObject(mapping)) {
+        throw new Error("isn't a JSON object");
+      }
     } catch (e) {
       throw new Error(`mapping ${mappingFile}: ${e.message}`);
     }
@@ -143,6 +146,7 @@ async function build(args, io) {
     return 1;
   }
 }
+
 // The parsed file, or the engine's BGE.RoomLevels.fromFile message for a file that isn't
 // there, is empty, or isn't a JSON object.
 function readLevelFile(file) {

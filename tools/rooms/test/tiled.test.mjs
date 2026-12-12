@@ -128,3 +128,16 @@ test('problems are errors', () => {
     { id: 2, name: '', x: 32, y: 0, polyline: [{ x: 0, y: 0 }, { x: 0, y: 64 }] }
   ])), /^Error: object 2: segment 0 doesn't lie along a room's edge in its layer$/);
 });
+
+test('a floor or ceiling that isn\'t a number is an error naming the object', () => {
+  const rect = (properties) => tiny([{ id: 3, name: 'hall', x: 0, y: 0, width: 32, height: 32, properties }]);
+  assert.throws(() => importTiled(rect([prop('floor', 'low')])), /^Error: object 3 \(hall\): floor must be a number$/);
+  assert.throws(() => importTiled(rect([prop('ceiling', 'high')])), /^Error: object 3 \(hall\): ceiling must be a number$/);
+  const layered = rect([]);
+  layered.layers[0].properties = [prop('floor', 'x')];
+  assert.throws(() => importTiled(layered), /floor must be a number/);
+});
+
+test('a texture map property must be a file path', () => {
+  assert.throws(() => importTiled(tiny([], [prop('texture:brick', 5, 'int')])), /^Error: map property texture:brick must be a file path$/);
+});

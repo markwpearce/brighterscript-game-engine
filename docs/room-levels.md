@@ -150,7 +150,7 @@ if you like) and polygons, on object layers:
 | An object layer | A storey (`editor.storeys`); its `floor`, `ceiling`, textures and tile sizes are its rooms' defaults, its other properties go into each room's `properties` |
 | A group layer | Its offset and properties apply to the layers in it |
 | A rectangle or polygon | A room named by the object's name (`room <id>` without one); custom properties are room fields (`floor`, `ceiling`, `wallTexture`, `floorTexture`, `ceilingTexture`, `sky`, `wallTileWidth`, `wallTileHeight`, `wallTextureFit`) or go into its `properties` |
-| A polyline along rooms' edges | Its `openingBottom`, `openingTop`, `solid`, `wallTexture` and tile sizes set the options of the edges it lies along, in rooms on its layer |
+| A polyline along rooms' edges | Its `openingBottom`, `openingTop`, `solid`, `wallTexture`, `wallTextureFit` and tile sizes set the options of the edges it lies along, in rooms on its layer. Each segment must lie along one room's edge: put a vertex where the line crosses from one room's wall to the next |
 | A point | An object: Class is `type`; `y` (metres, default the layer's floor), `heading` (radians, default the rotation) and `room` from custom properties, the rest its `properties` |
 
 A room's floor defaults to 0 and its ceiling to 3 m over its floor. Concave polygons are split,
@@ -166,7 +166,8 @@ map with `--map` (not needed when the WAD has one map).
 Each sector becomes a room: holes and concave sectors are split. Rooms either side of a
 two-sided line join there. Things become objects, standing on their sector's floor. A sector's
 tag and special go into the room's `properties`. A line marked impassable between two sectors
-is a `solid` edge. A sector closed at the floor (a shut door) is left out, so its sides are walls.
+is a `solid` edge. A sector closed at the floor (a shut door) is left out with a warning, so its
+sides are walls, and things inside it are left out with a warning.
 
 A mapping file says what the map's names mean. `build` looks for `<MAP>.doom.json` beside the
 WAD, then `<wad name>.doom.json`, or takes `--mapping <file>`:
@@ -178,7 +179,7 @@ WAD, then `<wad name>.doom.json`, or takes `--mapping <file>`:
   "walls": { "STARTAN3": "brick", "*": "brick" }, // wall textures to level textures; "*" for the rest
   "flats": { "FLOOR4_8": "plate" },               // flats to level textures
   "sky": ["F_SKY1"],                              // ceiling flats that are open sky (the default)
-  "things": { "1": "spawn", "3004": { "type": "drone", "properties": { "wake": 2 } } },
+  "things": { "1": "spawn", "3004": { "type": "drone", "name": "guard", "properties": { "wake": 2 } } },
   "defaults": { "wallTileHeight": 4 },            // the level's defaults
   "properties": { "title": "Hangar" }             // the level's properties
 }
@@ -186,8 +187,9 @@ WAD, then `<wad name>.doom.json`, or takes `--mapping <file>`:
 
 Names ignore case. A wall texture or flat missing from `walls` or `flats` uses the level texture
 of the same name if there is one, then `"*"`, and is otherwise left to the level's defaults (with
-a warning). Things whose type isn't mapped are skipped with a warning, as are multiplayer-only
-things.
+a warning). Things whose type isn't mapped are skipped with a warning; multiplayer-only things
+are skipped silently. A `things` entry is a type name, or an object with a `type`, an optional
+`name` (the object's name) and optional `properties`.
 
 The limits:
 - There are no rooms over rooms.

@@ -119,9 +119,9 @@ test('header fields: unitsPerMetre, textures, defaults and properties when given
 });
 
 test('problems are errors: names, degenerate outlines, a level that fails validation', () => {
-  assert.throws(() => buildFromShapes({ shapes: [{ name: 'a', outline: square, room }, { name: 'a', outline: square, room }] }), /^Error: duplicate room name a$/);
+  assert.throws(() => buildFromShapes({ shapes: [{ name: 'a', outline: square, room }, { name: 'a', outline: square, room }] }), /^Error: a: duplicate room name \(split pieces are named "<name> 2", "<name> 3", \.\.\.\)$/);
   const L = [[0, 0], [4, 0], [4, 2], [2, 2], [2, 4], [0, 4]];
-  assert.throws(() => buildFromShapes({ shapes: [{ name: 'L 2', outline: square, room }, { name: 'L', outline: L, room }] }), /duplicate room name L 2/);
+  assert.throws(() => buildFromShapes({ shapes: [{ name: 'L 2', outline: square, room }, { name: 'L', outline: L, room }] }), /^Error: L 2: duplicate room name/);
   assert.throws(() => buildFromShapes({ shapes: [{ name: '', outline: square, room }] }), /every shape needs a name/);
   assert.throws(() => buildFromShapes({ shapes: [{ name: 'flat', outline: [[0, 0], [1, 0], [2, 0]], room }] }), /^Error: flat: an outline needs at least 3 points enclosing some area$/);
   assert.throws(() => buildFromShapes({ textures: {}, shapes: [{ name: 'r', outline: square, room: { ...room, wallTexture: 'brick' } }] }), /the level has problems:\n {2}room "r": unknown wallTexture "brick"/);

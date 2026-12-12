@@ -152,6 +152,9 @@ test('build: a WAD without a mapping warns and builds untextured, without object
   const { io, lines } = capture();
   assert.equal(await main(['build', wad, '-o', path.join(dir, 'bare.rooms.json')], io), 0);
   assert.equal(lines.warn[0], `${wad}: no mapping file (MAP01.doom.json next to the WAD, or --mapping): no textures or objects`);
+  const data = readOut(path.join(dir, 'bare.rooms.json'));
+  assert.deepEqual(data.textures, {});
+  assert.equal(data.objects, undefined);
 });
 
 test('build: misused flags and broken inputs', async () => {
@@ -175,6 +178,15 @@ test('build: misused flags and broken inputs', async () => {
   const missing = capture();
   assert.equal(await main(['build', wad, '--mapping', path.join(dir, 'none.json'), '-o', out], missing.io), 1);
   assert.deepEqual(missing.lines.error, [`${wad}: mapping ${path.join(dir, 'none.json')} doesn't exist`]);
+  const notJson = path.join(dir, 'bad.doom.json');
+  fs.writeFileSync(notJson, '{ nope');
+  const badMapping = capture();
+  assert.equal(await main(['build', wad, '--mapping', notJson, '-o', out], badMapping.io), 1);
+  assert.ok(badMapping.lines.error[0].startsWith(`${wad}: mapping ${notJson}: isn't valid JSON (`));
+  fs.writeFileSync(notJson, '[1]');
+  const arrayMapping = capture();
+  assert.equal(await main(['build', wad, '--mapping', notJson, '-o', out], arrayMapping.io), 1);
+  assert.deepEqual(arrayMapping.lines.error, [`${wad}: mapping ${notJson}: isn't a JSON object`]);
   const junk = path.join(dir, 'junk.wad');
   fs.writeFileSync(junk, 'not a wad at all');
   const notWad = capture();

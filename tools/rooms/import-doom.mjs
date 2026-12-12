@@ -9,7 +9,7 @@
 // are dropped. A sector with its ceiling at its floor (a closed door) is left out: its sides are
 // walls. No Node APIs.
 
-import { isNumber } from './validate.mjs';
+import { isNumber, isObject } from './validate.mjs';
 import { snap } from './shapes.mjs';
 import { signedArea } from './split.mjs';
 
@@ -36,6 +36,7 @@ function checkReferences(map) {
 
 // A sector's sides joined into closed loops. Where several sides leave one vertex, the loop
 // takes the one turning furthest right, keeping to the sector's edge (it's on their right).
+// A hole touching the outline at a vertex becomes one pinched loop (splitOutline handles it).
 function traceLoops(sides, vertices, label) {
   const unused = new Set(sides.keys());
   const leaving = new Map();
@@ -76,6 +77,21 @@ function traceLoops(sides, vertices, label) {
   return loops;
 }
 
+// A loop's vertex indices without those exactly on a straight run, in integer map units (a
+// T-junction on a diagonal would otherwise snap off the line by up to 0.5 mm and look like a
+// notch). Stretches keep their own endpoints; the engine joins overlapping collinear edges.
+function dropCollinear(loop, vertices) {
+  const ids = loop.map((e) => e.from);
+  const kept = ids.filter((v, k) => {
+    const a = vertices[ids[(k + ids.length - 1) % ids.length]];
+    const b = vertices[v];
+    const c = vertices[ids[(k + 1) % ids.length]];
+    const [ux, uy, wx, wy] = [b.x - a.x, b.y - a.y, c.x - b.x, c.y - b.y];
+    return !(ux * wy - uy * wx === 0 && ux * wx + uy * wy > 0);
+  });
+  return kept.length >= 3 ? kept : ids;
+}
+
 function pointInRing([x, z], ring) {
   let inside = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
@@ -109,7 +125,30 @@ function nest(rings) {
   return outers.map(({ outline, holes }) => ({ outline, holes }));
 }
 
+function checkMapping(mapping) {
+  if (!isObject(mapping)) {
+    throw new Error("the mapping isn't a JSON object");
+  }
+  if (mapping.sky !== undefined && !(Array.isArray(mapping.sky) && mapping.sky.every((n) => typeof n === 'string'))) {
+    throw new Error("the mapping's sky must be a list of flat names");
+  }
+  for (const field of ['textures', 'walls', 'flats']) {
+    if (mapping[field] !== undefined && !isObject(mapping[field])) {
+      throw new Error(`the mapping's ${field} must be an object`);
+    }
+  }
+  if (mapping.things !== undefined && !isObject(mapping.things)) {
+    throw new Error("the mapping's things must be an object");
+  }
+  for (const [key, entry] of Object.entries(mapping.things || {})) {
+    if (!(typeof entry === 'string' || (isObject(entry) && typeof entry.type === 'string'))) {
+      throw new Error(`the mapping's thing ${key} needs a type`);
+    }
+  }
+}
+
 export function importDoom(map, mapping = {}, options = {}) {
+  checkMapping(mapping);
   const texturePath = options.texturePath || ((p) => p);
   const unitsPerMetre = mapping.unitsPerMetre ?? 32;
   if (!(isNumber(unitsPerMetre) && unitsPerMetre > 0)) {
@@ -162,7 +201,7 @@ export function importDoom(map, mapping = {}, options = {}) {
     }
   });
   const loops = sides.map((list, s) => (list.length ? traceLoops(list, map.vertices, `sector ${s}`) : []));
-  const rings = loops.map((sectorLoops) => sectorLoops.map((loop) => loop.map((e) => point(e.from))));
+  const rings = loops.map((sectorLoops) => sectorLoops.map((loop) => dropCollinear(loop, map.vertices).map(point)));
 
   const edgeTexture = (e) => {
     const { upper, middle, lower } = e.side;
@@ -253,6 +292,10 @@ export function importDoom(map, mapping = {}, options = {}) {
     const s = rings.findIndex((sectorRings) => sectorRings.length > 0 && insideRings(at, sectorRings));
     if (s < 0) {
       warnings.push(`thing ${i} (type ${thing.type}) isn't in any sector: left out`);
+      return;
+    }
+    if (map.sectors[s].ceiling <= map.sectors[s].floor) {
+      warnings.push(`thing ${i} (type ${thing.type}) is in closed sector ${s}: left out`);
       return;
     }
     const { type, name, properties } = typeof entry === 'string' ? { type: entry } : entry;

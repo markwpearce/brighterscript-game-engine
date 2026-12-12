@@ -44,6 +44,14 @@ function* objectLayers(layers, ox, oy, inherited) {
   }
 }
 
+function checkHeights(fields, label) {
+  for (const name of ['floor', 'ceiling']) {
+    if (fields[name] !== undefined && !isNumber(fields[name])) {
+      throw new Error(`${label}: ${name} must be a number`);
+    }
+  }
+}
+
 function pointObject(obj, properties, [x, z], floor, angle, label) {
   const type = obj.type || obj.class;
   if (!type) {
@@ -90,6 +98,9 @@ export function importTiled(map, options = {}) {
     if (name === 'unitsPerMetre') {
       level.unitsPerMetre = value;
     } else if (name.startsWith(TEXTURE_PREFIX)) {
+      if (typeof value !== 'string') {
+        throw new Error(`map property ${name} must be a file path`);
+      }
       level.textures[name.slice(TEXTURE_PREFIX.length)] = texturePath(value);
     } else if (DEFAULT_FIELDS.includes(name)) {
       level.defaults[name] = value;
@@ -100,6 +111,7 @@ export function importTiled(map, options = {}) {
   const lines = [];
   for (const layer of objectLayers(map.layers || [], 0, 0, {})) {
     const [layerFields, layerProperties] = divide(layer.properties, ROOM_FIELDS);
+    checkHeights(layerFields, `layer ${layer.name}`);
     const layerFloor = layerFields.floor ?? 0;
     level.editor.storeys.push({ name: layer.name, floor: layerFloor });
     const layerShapes = [];
@@ -128,6 +140,7 @@ export function importTiled(map, options = {}) {
         ? obj.polygon.map((p) => toMetres(p.x, p.y))
         : [[0, 0], [obj.width, 0], [obj.width, obj.height], [0, obj.height]].map(([dx, dy]) => toMetres(dx, dy));
       const [fields, roomProperties] = divide(properties, ROOM_FIELDS);
+      checkHeights(fields, label);
       const { floor: ownFloor, ceiling, ...rest } = { ...layerFields, ...fields };
       const floor = ownFloor ?? 0;
       const room = { floor, ceiling: ceiling ?? floor + HEADROOM, ...rest };
