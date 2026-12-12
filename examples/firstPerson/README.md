@@ -4,7 +4,9 @@ A first-person spaceship shooter on BGE room levels (#477): a five-level campaig
 your ship through a docking hangar, a reactor, a habitat and a command deck. Shoot every drone
 (three hits each) to open a level's exit, a lift or hatch, then walk into it for the next level,
 keeping your health, guns and ammo; after the last the campaign is won. You start with a pistol
-and pick up a shotgun, a rifle and a machine gun on the way, and ammo for them. The design is in
+and pick up a shotgun, a rifle and a machine gun on the way, and boxes of ammo for them. Health
+packs, ammo crates (a magazine for whichever carried gun needs one), regen stations and
+keycards lie about too, and some doors need a keycard. The design is in
 `specs/2026-12-04-first-person-shooter-design.md`.
 
 ## Run it
@@ -26,7 +28,7 @@ on an Express at Low, about 15 fps in the hangar.
 | Pause menu | Back or `*` | Back | Tab or P |
 | Debug info (next level) | Play | Select | `` ` `` |
 
-Pause offers Resume, Quality (steps through the render quality levels) and Quit, and shows the
+Pause offers Resume, Quality (steps through Auto, which adapts to hold 30fps, then each render quality level) and Quit, and shows the
 phone/browser controller's address, `http://<roku ip>:8888`. Open that page in a browser on
 the same network to play with its two sticks and Fire / Reload / Prev gun / Next gun / Back buttons. In a laptop
 browser, click the page to capture the mouse for mouse look (Esc lets it go); `mouse=<radians
@@ -44,15 +46,18 @@ title-safe area, and only exist while shown. It doesn't step while the pause men
 
 `level=<1-5>` starts at that level of the campaign (1 the ship); `health=<n>` starts with that
 much, `weapons=all` with every gun and full ammo, `weapon=<pistol|shotgun|rifle|machinegun>`
-holding that one (a death replays the level with what it started with);
-`at=<x>,<z>,<headingDeg>[,<floorY>[,<pitchDeg>]]` (metres) starts there; `tour=1` walks a loop
+holding that one, and `ammo=<n>` (in the magazine) / `reserve=<n>` (carried) with that much for
+the held gun (a death replays the level with what it started with);
+`keys=<colour>[:<colour>...]` starts holding those keycards;
+`at=<x>,<z>,<headingDeg>[,<floorY>[,<pitchDeg>]]` (metres; `:` works between them too, for
+brs-cli's `-k`, which splits on commas) starts there; `tour=1` walks a loop
 through every deck (no damage, ignores input); `spin=1` turns on the spot; `fly=1` swaps in a
 free camera with no collision (fast-forward/rewind or R1/L1 raise and lower it, replay or Y
 resets, and replay also reloads); `where=1` prints the room and position each second and starts the debug cycle at its last level;
 `drones=<n>` places only the first n drones (0 for none) and `drone=<i>` only drone i (from 0); `assist=0` turns aim assist off; `gun=0` hides the gun and `gun=model` draws the live model instead of
 the baked sprite; `gunShade=1` / `gunLight=0` light it with the ship's lights / bake it unlit;
 `gunTint=0` stops tinting it each frame by the light at the eye; `gunRelight=1` also draws it again within a room after a turn or move (Medium and up); `gunArms=0` hides the arms holding it (not drawn with `gun=model` either);
-`quality=<0-4>` (default Medium); `debug=1` starts the debug cycle at its panels and `aimDebug=1` at its aim assist level; `perf=1` PERF console lines and gun
+`quality=<0-4>` (default by device: its seeded level capped at High, so High on a recent Roku Ultra and Low on an Express); `debug=1` starts the debug cycle at its panels and `aimDebug=1` at its aim assist level; `perf=1` PERF console lines and gun
 bake times; `restart=<s>` restarts every s seconds (to check a restart frees the last visit's
 bitmaps, with `rokubot textures`); `fit=stretch`; `splash=0`.
 
@@ -66,8 +71,9 @@ only remakes the pistol, shotgun and rifle shots from the machine gun's takes).
 
 Each level is `src/levels/<id>.json` (metres, 32 world units each), in the order
 `src/source/Level/Campaign.bs` lists them: rooms for `BGE.roomsFromData()`, plus the game's own
-`player`, `drones`, `pickups` (guns and ammo boxes), `lights`, `ambient`, `exit` (the room that
-ends it), `title`, `objective` and `tour` keys (`src/source/Level/ShipLevel.bs`). Rooms marked `"space": true` are untextured sky
+`player`, `drones`, `pickups` (health packs, ammo crates, keycards, regen stations, guns and
+boxes of one gun's ammo), `doors`, `lights`, `ambient`, `exit` (the room that ends it),
+`title`, `objective` and `tour` keys (`src/source/Level/ShipLevel.bs`). Rooms marked `"space": true` are untextured sky
 rooms outside the hull, so the skybox shows past the launch pad's railing; `"sky": true` leaves
 a room's ceiling open (the hangar and the habitat's atrium).
 
@@ -159,6 +165,31 @@ A shot within a few degrees of a drone bends onto it. With the remote, which has
 down, the shot also picks the pitch that hits it (DOOM-style vertical auto-aim), so drones above
 or below the eye can be hit. Walls block it by the same `ShipLevel.traceShot()` the shots use,
 passed as its `lineOfSight` callback: the drones have no colliders for its raycast to find.
+
+## Pickups, regen stations and locked doors
+
+A level's `pickups` (in `tools/levels/<id>.js`: `{type, x, z, floor?}`) are health packs (+25
+health), ammo crates (+30 rounds to the reserve, which holds up to 150), keycards (red, blue or
+yellow) and regen stations. Walk over a pickup to take it, with a sound, a flash of its colour
+and a notice under the crosshair; a health pack or ammo crate stays put while you're full
+(`src/source/Entities/Pickup.bs`). Each is a still billboard drawn once at start
+(`PickupArt.bs`), so the renderer can leave it parked. A regen station
+(`RegenStation.bs`) is a column of green light against a wall that heals 15 a second while you
+stand in it, from 60 health of charge, dimming as it runs down; the HUD's health label reads
+REGEN while it heals.
+
+Reloading draws from the reserve: the HUD shows the magazine big and the reserve after it, red at
+0. Firing empty reloads if there's reserve, else only clicks.
+
+A level's `doors` (`{room, key}`) lock door rooms until you have that keycard: the room is
+`ShipLevel.locked`, so the player can't walk into it, shots and drones' sight stop at it, and
+drones don't fly through it (`roomsNear()`). `LockedDoor.bs` fills it with a grey slab banded in
+the key's colour; walking up with the keycard rolls it up into the lintel and unlocks the room,
+without it you hear a buzz and see which keycard it needs. The HUD shows the keycards you hold,
+top right. The hangar's gantry needs the red keycard (in the cargo store), the habitat's north
+door the blue (in the lab) and the command deck's bridge the yellow (in the armory).
+
+The pickup, regen and door sounds are synthesised by `node tools/make-pickup-sounds.js`.
 
 Drones (`src/source/Entities/Drone.bs`, one shared 14-triangle mesh from `DroneModel.bs`, unlit:
 lighting them cost more than it gave) hover at the spawns in each level's JSON. The mesh is
