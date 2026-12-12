@@ -10,7 +10,7 @@
 // No Node APIs.
 
 import { isObject, isNumber } from './validate.mjs';
-import { liesAlong } from './shapes.mjs';
+import { liesAlong, TOLERANCE } from './shapes.mjs';
 
 const ROOM_FIELDS = ['floor', 'ceiling', 'wallTexture', 'floorTexture', 'ceilingTexture', 'sky', 'wallTileWidth', 'wallTileHeight', 'wallTextureFit'];
 const DEFAULT_FIELDS = ['wallTexture', 'floorTexture', 'ceilingTexture', 'wallTileWidth', 'wallTileHeight'];
@@ -113,11 +113,10 @@ export function importTiled(map, options = {}) {
     const [layerFields, layerProperties] = divide(layer.properties, ROOM_FIELDS);
     checkHeights(layerFields, `layer ${layer.name}`);
     const layerFloor = layerFields.floor ?? 0;
-    level.editor.storeys.push({ name: layer.name, floor: layerFloor });
     const layerShapes = [];
     for (const obj of layer.objects) {
       const label = `object ${obj.id}${obj.name ? ` (${obj.name})` : ''}`;
-      const kind = obj.ellipse ? 'ellipses' : obj.text ? 'text objects' : obj.gid !== undefined ? 'tile objects' : null;
+      const kind = obj.template !== undefined ? 'template objects' : obj.ellipse ? 'ellipses' : obj.text ? 'text objects' : obj.gid !== undefined ? 'tile objects' : null;
       if (kind) {
         warnings.push(`${label}: ${kind} aren't imported`);
         continue;
@@ -152,6 +151,10 @@ export function importTiled(map, options = {}) {
       level.shapes.push(shape);
       layerShapes.push(shape);
     }
+    // a layer of only points or polylines isn't a storey
+    if (layerShapes.length) {
+      level.editor.storeys.push({ name: layer.name, floor: layerFloor });
+    }
   }
   for (const line of lines) {
     const [edgeOptions, others] = divide(line.properties, EDGE_FIELDS);
@@ -161,6 +164,10 @@ export function importTiled(map, options = {}) {
     for (let i = 0; i < line.points.length - 1; i++) {
       const a = line.points[i];
       const b = line.points[i + 1];
+      // a repeated point overlaps no edge
+      if (Math.hypot(b[0] - a[0], b[1] - a[1]) <= TOLERANCE) {
+        continue;
+      }
       const along = line.layerShapes.filter((s) => liesAlong(a, b, s.outline));
       if (along.length === 0) {
         throw new Error(`${line.label}: segment ${i} doesn't lie along a room's edge in its layer`);

@@ -141,3 +141,20 @@ test('a floor or ceiling that isn\'t a number is an error naming the object', ()
 test('a texture map property must be a file path', () => {
   assert.throws(() => importTiled(tiny([], [prop('texture:brick', 5, 'int')])), /^Error: map property texture:brick must be a file path$/);
 });
+
+test('a polyline\'s repeated point is skipped', () => {
+  const { level } = importTiled(tiny([
+    { id: 1, name: 'r', x: 0, y: 0, width: 128, height: 128 },
+    { id: 2, name: '', x: 0, y: 0, polyline: [{ x: 0, y: 0 }, { x: 64, y: 0 }, { x: 64, y: 0 }], properties: [prop('solid', true, 'bool')] }
+  ]));
+  assert.equal(level.shapes[0].edges.length, 1);
+});
+
+test('a layer without rooms isn\'t a storey; template objects are skipped with a warning', () => {
+  const map = tiny([{ id: 1, name: 'r', x: 0, y: 0, width: 32, height: 32 }, { id: 2, template: 'room.tx', x: 100, y: 0 }]);
+  map.layers.push({ type: 'objectgroup', name: 'things', objects: [{ id: 3, name: '', type: 'spawn', x: 16, y: 16, point: true }] });
+  const { level, warnings } = importTiled(map);
+  assert.deepEqual(level.editor.storeys, [{ name: 'l', floor: 0 }]);
+  assert.deepEqual(warnings, ["object 2: template objects aren't imported"]);
+  assert.equal(level.shapes.length, 1);
+});

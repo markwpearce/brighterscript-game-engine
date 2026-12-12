@@ -154,7 +154,7 @@ if you like) and polygons, on object layers:
 | A point | An object: Class is `type`; `y` (metres, default the layer's floor), `heading` (radians, default the rotation) and `room` from custom properties, the rest its `properties` |
 
 A room's floor defaults to 0 and its ceiling to 3 m over its floor. Concave polygons are split,
-as `poly` splits them. Ellipses, text and tile objects are skipped with a warning. Texture paths
+as `poly` splits them. Ellipses, text, tile and template objects are skipped with a warning (the map doesn't hold a template object's shape: detach it in Tiled). Texture paths
 are rewritten relative to the output file.
 
 ### Doom-format maps
