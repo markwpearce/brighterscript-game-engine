@@ -5,7 +5,8 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { makeLib } from './helpers.mjs';
-import { validateLevel, textureNamesUsed, FORMAT, VERSION } from './validate.mjs';
+import { FORMAT, VERSION } from './validate.mjs';
+import { finishLevel } from './shapes.mjs';
 
 export const LEVEL_KEYS = ['unitsPerMetre', 'textures', 'defaults', 'properties'];
 
@@ -39,20 +40,7 @@ export function buildFromFunction(levelFn) {
   if (lib.groups.length) {
     data.editor = { groups: lib.groups };
   }
-  const { errors } = validateLevel(data);
-  if (errors.length) {
-    throw new Error('the level has problems:\n  ' + errors.join('\n  '));
-  }
-  const used = textureNamesUsed(data);
-  for (const field of ['wallTexture', 'floorTexture', 'ceilingTexture']) {
-    if (data.defaults && typeof data.defaults[field] === 'string') {
-      used.add(data.defaults[field]);
-    }
-  }
-  // names ignore case, as validation (and the engine) treat them
-  const usedFolded = new Set([...used].map((t) => t.toLowerCase()));
-  const warnings = Object.keys(data.textures).filter((t) => !usedFolded.has(t.toLowerCase())).map((t) => `texture ${t} is never used`);
-  return { data, warnings };
+  return finishLevel(data);
 }
 
 export async function buildFromScript(file) {

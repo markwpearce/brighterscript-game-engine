@@ -5,6 +5,7 @@
 
 import { splitOutline, greedyRectangles, signedArea } from './split.mjs';
 import { isConvex } from './validate.mjs';
+import { snapPoint } from './shapes.mjs';
 
 const EPS = 1e-6;
 const round = (v) => Math.round(v * 1000) / 1000;
@@ -73,14 +74,15 @@ export function makeLib() {
   }
 
   function poly(name, points, opts = {}) {
-    // copies, so a caller reusing its arrays can't change the level afterwards
-    const pts = points.map((p) => [...p]);
+    // copies, so a caller reusing its arrays can't change the level afterwards; snapped to the
+    // millimetre first, so the convexity check sees the points the file will hold
+    const pts = points.map(snapPoint);
     // a repeated first point closing the loop isn't a vertex (the engine drops it too), so edge
     // indices count the same here as there
     if (pts.length > 1 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]) {
       pts.pop();
     }
-    const holes = opts.holes ? opts.holes.map((h) => h.map((p) => [...p])) : null;
+    const holes = opts.holes ? opts.holes.map((h) => h.map(snapPoint)) : null;
     if (pts.length < 3 || Math.abs(signedArea(pts)) < EPS * EPS) {
       throw new Error(`${name}: a poly needs at least 3 points enclosing some area`);
     }
