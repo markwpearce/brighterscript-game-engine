@@ -74,11 +74,13 @@ four types; every other type is yours to read with `getObjects()`:
 
 ## Building levels
 
-Write level files by hand, build them from a level script, or (later) import them from Tiled
-or a Doom-format map. The `bge-rooms` tool ships with the engine:
+Write level files by hand, build them from a level script, or import them from a Tiled map or a
+Doom-format map. The `bge-rooms` tool ships with the engine:
 
 ```sh
 npx bge-rooms build levels/reactor.js -o src/levels/reactor.rooms.json
+npx bge-rooms build maps/deck2.tmj -o src/levels/deck2.rooms.json
+npx bge-rooms build maps/e1.wad --map E1M1 -o src/levels/e1m1.rooms.json
 npx bge-rooms check src/levels/reactor.rooms.json
 ```
 
@@ -132,6 +134,69 @@ An object's `room` names one room: for a split polygon, that's its first piece o
 
 Rooms get ids in the order they're made. `area`, `stairs` and split polygons record what they
 made in `editor.groups`, so an editor can treat them as one thing.
+
+### Tiled maps
+
+`build` reads Tiled maps saved as JSON (`.tmj`, orthogonal). Draw rooms as rectangles (rotated
+if you like) and polygons, on object layers:
+
+| In Tiled | In the level |
+| --- | --- |
+| Map property `pixelsPerMetre` | Pixels a metre (default: the tile width) |
+| Map property `unitsPerMetre` | The level's `unitsPerMetre` |
+| Map property `texture:<name>` (a file) | A texture, its path relative to the map |
+| Map properties `wallTexture`, `floorTexture`, `ceilingTexture`, `wallTileWidth`, `wallTileHeight` | The level's `defaults` |
+| Other map properties | The level's `properties` |
+| An object layer | A storey (`editor.storeys`); its `floor`, `ceiling`, textures and tile sizes are its rooms' defaults, its other properties go into each room's `properties` |
+| A group layer | Its offset and properties apply to the layers in it |
+| A rectangle or polygon | A room named by the object's name (`room <id>` without one); custom properties are room fields (`floor`, `ceiling`, `wallTexture`, `floorTexture`, `ceilingTexture`, `sky`, `wallTileWidth`, `wallTileHeight`, `wallTextureFit`) or go into its `properties` |
+| A polyline along rooms' edges | Its `openingBottom`, `openingTop`, `solid`, `wallTexture`, `wallTextureFit` and tile sizes set the options of the edges it lies along, in rooms on its layer. Each segment must lie along one room's edge: put a vertex where the line crosses from one room's wall to the next |
+| A point | An object: Class is `type`; `y` (metres, default the layer's floor), `heading` (radians, default the rotation) and `room` from custom properties, the rest its `properties` |
+
+A room's floor defaults to 0 and its ceiling to 3 m over its floor. Concave polygons are split,
+as `poly` splits them. Ellipses, text, tile and template objects are skipped with a warning (the map doesn't hold a template object's shape: detach it in Tiled). Texture paths
+are rewritten relative to the output file.
+
+### Doom-format maps
+
+`build` reads WAD files from Doom-format editors (SLADE, Ultimate Doom Builder, Eureka): UDMF
+maps and classic binary maps. Hexen-format binary maps aren't read: save them as UDMF. Name the
+map with `--map` (not needed when the WAD has one map).
+
+Each sector becomes a room: holes and concave sectors are split. Rooms either side of a
+two-sided line join there. Things become objects, standing on their sector's floor. A sector's
+tag and special go into the room's `properties`. A line marked impassable between two sectors
+is a `solid` edge. A sector closed at the floor (a shut door) is left out with a warning, so its
+sides are walls, and things inside it are left out with a warning.
+
+A mapping file says what the map's names mean. `build` looks for `<MAP>.doom.json` beside the
+WAD, then `<wad name>.doom.json`, or takes `--mapping <file>`:
+
+```jsonc
+{
+  "unitsPerMetre": 32,                            // map units a metre (default 32)
+  "textures": { "brick": "textures/brick.png" },  // the level's textures, relative to this file
+  "walls": { "STARTAN3": "brick", "*": "brick" }, // wall textures to level textures; "*" for the rest
+  "flats": { "FLOOR4_8": "plate" },               // flats to level textures
+  "sky": ["F_SKY1"],                              // ceiling flats that are open sky (the default)
+  "things": { "1": "spawn", "3004": { "type": "drone", "name": "guard", "properties": { "wake": 2 } } },
+  "defaults": { "wallTileHeight": 4 },            // the level's defaults
+  "properties": { "title": "Hangar" }             // the level's properties
+}
+```
+
+Names ignore case. A wall texture or flat missing from `walls` or `flats` uses the level texture
+of the same name if there is one, then `"*"`, and is otherwise left to the level's defaults (with
+a warning): an unmapped wall gets the mapping's `defaults.wallTexture`, or, without one, its
+room's wall texture. Things whose type isn't mapped are skipped with a warning; multiplayer-only things
+are skipped silently. A `things` entry is a type name, or an object with a `type`, an optional
+`name` (the object's name) and optional `properties`.
+
+The limits:
+- There are no rooms over rooms.
+- Each edge gets one wall texture: a two-sided line's upper texture, else its lower, else its
+  middle; a one-sided line's middle texture.
+- Texture offsets, light levels and line specials are dropped.
 
 ## Loading a level
 

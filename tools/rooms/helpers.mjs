@@ -5,9 +5,9 @@
 
 import { splitOutline, greedyRectangles, signedArea } from './split.mjs';
 import { isConvex } from './validate.mjs';
+import { snap, snapPoint } from './shapes.mjs';
 
 const EPS = 1e-6;
-const round = (v) => Math.round(v * 1000) / 1000;
 const normRect = ([a, b, c, d]) => [Math.min(a, c), Math.min(b, d), Math.max(a, c), Math.max(b, d)];
 
 /**
@@ -73,14 +73,15 @@ export function makeLib() {
   }
 
   function poly(name, points, opts = {}) {
-    // copies, so a caller reusing its arrays can't change the level afterwards
-    const pts = points.map((p) => [...p]);
+    // copies, so a caller reusing its arrays can't change the level afterwards; snapped to the
+    // millimetre first, so the convexity check sees the points the file will hold
+    const pts = points.map(snapPoint);
     // a repeated first point closing the loop isn't a vertex (the engine drops it too), so edge
     // indices count the same here as there
     if (pts.length > 1 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]) {
       pts.pop();
     }
-    const holes = opts.holes ? opts.holes.map((h) => h.map((p) => [...p])) : null;
+    const holes = opts.holes ? opts.holes.map((h) => h.map(snapPoint)) : null;
     if (pts.length < 3 || Math.abs(signedArea(pts)) < EPS * EPS) {
       throw new Error(`${name}: a poly needs at least 3 points enclosing some area`);
     }
@@ -315,7 +316,7 @@ function buildRoom(r, defaults) {
   let outline = [];
   const edges = [];
   if (r.kind === 'poly') {
-    outline = r.points.map(([x, z]) => [round(x), round(z)]);
+    outline = r.points.map(([x, z]) => [snap(x), snap(z)]);
     // clockwise from above as ship.json lists them: x right, z down, signed area < 0
     let area = 0;
     for (let i = 0; i < outline.length; i++) {
@@ -342,7 +343,7 @@ function buildRoom(r, defaults) {
       const sideOpts = onOuterSide(r, side) ? (o.sides || {})[side] : undefined;
       for (const e of sideEdges(r, side, defaults)) {
         const index = outline.length;
-        outline.push([round(e.a[0]), round(e.a[1])]);
+        outline.push([snap(e.a[0]), snap(e.a[1])]);
         const edge = { index };
         // a deco stretch's own options win over its whole side's
         if (sideOpts) {
@@ -354,12 +355,12 @@ function buildRoom(r, defaults) {
         if (e.span && e.span.tex) {
           edge.wallTexture = e.span.tex;
           if (e.span.w) {
-            edge.wallTileWidth = round(e.span.w);
+            edge.wallTileWidth = snap(e.span.w);
           }
           // no height and no level default: the engine's defaults fill it in
           const h = e.span.h ?? defaults.wallTileHeight;
           if (typeof h === 'number') {
-            edge.wallTileHeight = round(h);
+            edge.wallTileHeight = snap(h);
           }
           // copies from the edge's start and up from the floor (a stretch is an edge of its own)
           edge.wallTextureFit = { verticalAnchor: 'bottom' };
@@ -374,8 +375,8 @@ function buildRoom(r, defaults) {
     }
   }
   json.outline = outline;
-  json.floor = round(o.floor ?? 0);
-  json.ceiling = round(o.ceiling ?? (json.floor + 3));
+  json.floor = snap(o.floor ?? 0);
+  json.ceiling = snap(o.ceiling ?? (json.floor + 3));
   if (o.wall !== undefined) {
     json.wallTexture = o.wall;
   }

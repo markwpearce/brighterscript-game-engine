@@ -11,7 +11,7 @@ PR merges, and saved beside this file as `2026-12-10-room-level-toolkit-plan-<n>
 | 2 | Queries and `RoomsCameraBoom` | #973 | written: `...-plan-2-queries.md` |
 | 3 | Movement and `MovementWorld` | #974 | written: `...-plan-3-movement.md` |
 | 4 | Build tool back end, JS helpers, packaging | #977 | written: `...-plan-4-build-tool.md` |
-| 5 | Tiled and Doom-format importers | #977 | outline below |
+| 5 | Tiled and Doom-format importers | #977 | written: `...-plan-5-importers.md` |
 | 6 | firstPerson moved over | #976, #973, #974, #977 | outline below |
 
 ## Plan 2: queries (#973)
@@ -91,5 +91,3 @@ PR merges, and saved beside this file as `2026-12-10-room-level-toolkit-plan-<n>
   until firstPerson uses `RoomBody`, the A/B can't measure it.
 - firstPerson's level scripts return game keys (`title`, `player`, `drones`, `lights`, `tour`, …);
   `bge-rooms build` rejects those, so they move to `properties()` and `object()`.
-- Plan 4 deferred: `poly` rounds points to millimetres after its convexity check; the design's
-  "snap" step (Plan 5's importers need it).
