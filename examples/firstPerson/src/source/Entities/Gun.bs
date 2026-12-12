@@ -56,11 +56,11 @@ interface GunArmsCrop extends roAssociativeArray
   height as integer
 end interface
 
-' The aim assist's line of sight context (gunAimSight()): the ship, and the eye's room, kept
-' by Gun.updateAim().
+' The gun's line-of-sight context for BGE.AimAssist: the level, and the query (its room set to the
+' eye's each frame by updateAim()).
 interface GunSight extends roAssociativeArray
-  ship as ShipLevel
-  room as integer
+  level as BGE.RoomLevel
+  query as BGE.RoomQueryOptions
 end interface
 
 ' A target a shot's pellets hit, and what they did to it (Gun.fire()).
@@ -88,10 +88,10 @@ end interface
 '
 ' Shots are hitscan from the eye along the view, one ray per pellet: the nearest registered
 ' ShotTarget whose sphere the ray crosses, unless the ship's walls, floor or ceiling are nearer
-' (ShipLevel.traceShot()). With aim assist, the view slows and follows a drone near the crosshair
-' while you turn (a controller's sticks), and a shot within a few degrees of one (each gun's
-' bendAngle) bends onto it, pitch included, so the remote, which can't look up or down, can hit
-' drones above or below the eye.
+' (BGE.RoomLevel.raycast(): open space lets a shot out, a locked door stops it). With aim assist,
+' the view slows and follows a drone near the crosshair while you turn (a controller's sticks),
+' and a shot within a few degrees of one (each gun's bendAngle) bends onto it, pitch included,
+' so the remote, which can't look up or down, can hit drones above or below the eye.
 class Gun extends BGE.GameEntity
 
   ' the guns, in weaponDefs() order, and the one in hand
@@ -136,8 +136,11 @@ class Gun extends BGE.GameEntity
   ' "sprite" look: the model baked into an image, and whether that's lit
   private baked as BGE.BakedViewModel = invalid
   private lit = false
-  ' lit: per room, its light zone (ShipLevel.roomLightZones())
+  ' lit: per room, its light zone (BGE.roomLightZones())
   private roomZones = [] as integer[]
+  ' shots' rays: out through open space, stopped by locked doors (the ship's own arrays, so an
+  ' unlocked door lets them through); `room` is set before each shot
+  private shotQuery as BGE.RoomQueryOptions
   ' the flash frames (one shown a shot, at random), the one showing, and its spot at rest
   private flashes = [] as BGE.Image[]
   private muzzleFlash as BGE.Image = invalid
@@ -206,8 +209,9 @@ class Gun extends BGE.GameEntity
       held = 0
     end if
     m.current = held
+    m.shotQuery = {room: m.room, passRooms: m.ship.isSpace, blockedRooms: m.ship.locked} as BGE.RoomQueryOptions
     if setup.aimAssist
-      m.sight = {ship: m.ship, room: m.room} as GunSight
+      m.sight = {level: m.ship.roomLevel, query: {room: m.room, passRooms: m.ship.isSpace, blockedRooms: m.ship.locked} as BGE.RoomQueryOptions} as GunSight
       ' a drone's hit sphere is 0.5 m: friction a little wider, magnetism wider still; the
       ' walls block sight by the same trace as shots, not colliders
       assistOptions = {
@@ -233,7 +237,7 @@ class Gun extends BGE.GameEntity
     m.showArms = setup.arms and m.look <> "model"
     m.logBakes = setup.logBakes
     if m.lit
-      m.roomZones = m.ship.roomLightZones(1.6 * u)
+      m.roomZones = BGE.roomLightZones(m.ship.roomLevel, m.ship.lights, 1.6 * u)
     end if
     if m.look <> "none"
       m.addFlashes()
@@ -379,7 +383,7 @@ class Gun extends BGE.GameEntity
     m.releaseAssist()
   end sub
 
-  ' The controls hold the assist, which holds the drones (and the ship, for sight): let go of
+  ' The controls hold the assist, which holds the drones (and the level, for sight): let go of
   ' both so a restart frees them.
   private sub releaseAssist()
     if invalid <> m.assist
@@ -435,7 +439,7 @@ class Gun extends BGE.GameEntity
     if invalid = m.assist
       return
     end if
-    m.sight.room = m.room
+    m.sight.query.room = m.room
     candidates = m.aimCandidates
     candidates.Clear()
     for each target in m.targets
@@ -799,7 +803,13 @@ class Gun extends BGE.GameEntity
       dx = direction.x
       dy = direction.y
       dz = direction.z
-      best = m.ship.traceShot(m.room, eye.x, eye.y, eye.z, dx, dy, dz, m.range)
+      m.shotQuery.room = m.room
+      wall = m.ship.roomLevel.raycast(eye, direction, m.range, m.shotQuery)
+      ' no wall within range (or out into open space): the full range, as a miss
+      best = m.range
+      if invalid <> wall
+        best = wall.distance
+      end if
       hit = m.nearestTarget(eye, dx, dy, dz, best)
       kind = GunHitKind.wall
       if invalid <> hit
@@ -1053,7 +1063,8 @@ class Gun extends BGE.GameEntity
 end class
 
 ' BGE.AimAssist's line of sight for the gun: a drone counts as seen when no wall, floor or
-' ceiling is nearer than its centre (ShipLevel.traceShot(), as a shot would go).
+' ceiling is nearer than its centre (BGE.RoomLevel.hasLineOfSight(), the walk a shot takes; a
+' centre within the level's joinTolerance of a wall still counts).
 '
 ' @param {BGE.Math.Vector} eye
 ' @param {BGE.Math.Vector} aimPoint
@@ -1064,10 +1075,8 @@ function gunAimSight(eye as BGE.Math.Vector, aimPoint as BGE.Math.Vector, candid
   dx = aimPoint.x - eye.x
   dy = aimPoint.y - eye.y
   dz = aimPoint.z - eye.z
-  distance = sqr(dx * dx + dy * dy + dz * dz)
-  if distance < 1
+  if dx * dx + dy * dy + dz * dz < 1
     return true
   end if
-  ' a unit short: a drone hugging a wall still counts
-  return sight.ship.traceShot(sight.room, eye.x, eye.y, eye.z, dx / distance, dy / distance, dz / distance, distance) >= distance - 1
+  return sight.level.hasLineOfSight(eye, aimPoint, sight.query)
 end function
