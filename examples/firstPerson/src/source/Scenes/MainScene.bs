@@ -10,6 +10,8 @@ import "../Entities/Player.bs"
 import "../Entities/Drone.bs"
 import "../Entities/DroneModel.bs"
 import "../Entities/DroneShot.bs"
+import "../Entities/Pickup.bs"
+import "../Entities/Weapons.bs"
 import "../Hud.bs"
 import "../Level/Campaign.bs"
 import "../Level/ShipLevel.bs"
@@ -19,7 +21,9 @@ import "../ShipPauseMenu.bs"
 ' One level of the campaign (Campaign.bs), walked by the Player.
 '
 ' Scene args (launch params): level=<n> plays level n (from 1; default 1), with health=<h> and
-' ammo=<rounds> carried over from the last (the scene passes them on to the next);
+' loadout=<guns> (Gun.getLoadout()) carried over from the last (the scene passes them on to the
+' next); with no loadout, weapons=all carries every gun with a full reserve and weapon=<name>
+' holds that one (default: the pistol alone);
 ' at=<x>,<z>,<headingDeg>[,<floorY>[,<pitchDeg>]] (metres) starts
 ' the player there, on the floor of the room at floorY (default the player start);
 ' fit=stretch stretches wall textures instead of tiling them true size; tour=1 walks a loop
@@ -29,7 +33,7 @@ import "../ShipPauseMenu.bs"
 ' instead of its baked image and gunShade=1 then lights it with the ship's lights, gunLight=0
 ' bakes it unlit, gunTint=0 stops tinting the lit bake each frame by the light at the eye,
 ' gunRelight=1 also bakes it again within a room after a turn or move (Medium and up); gunArms=0
-' hides the arms holding it, gunArms=<pose> picks their pose (images/arms.json, default rifle; not with gun=model);
+' hides the arms holding it (they're never drawn with gun=model);
 ' perf=1 prints each gun bake's ms; restart=<s> restarts the scene every s
 ' seconds (for checking a restart frees the last visit's bitmaps);
 ' drones=<n> places only the first n drone spawns (0: none; they need the player, so fly=1 has
@@ -47,8 +51,9 @@ import "../ShipPauseMenu.bs"
 ' left-right turn). Back
 ' (remote or phone controller) pauses (ShipPauseMenu).
 ' Flying, the eye follows the floor of the room it's over; fast-forward/R1 raises it,
-' rewind/L1 lowers it (held), replay resets that. Fire: R2 / OK (held for automatic); reload: X /
-' replay.
+' rewind/L1 lowers it (held), replay resets that. Fire: R2 / OK (held for an automatic); reload: X /
+' replay; next / previous gun: fast-forward / rewind or R1 / L1 (not while flying), and the
+' browser page's number keys (buttons "w1" to "w4") pick one.
 class MainScene extends BGE.GameScene
 
   private ship as ShipLevel
@@ -63,10 +68,12 @@ class MainScene extends BGE.GameScene
   ' debug: the target / position panel, while a debug level shows it
   private debugPanel as ShipDebugPanel = invalid
   private sceneArgs as roAssociativeArray
-  ' the level (index into campaignLevels()), and the health and ammo it started with
+  ' the level (index into campaignLevels()), and the health and guns it started with
   private levelIndex = 0
   private startHealth = 100.0
-  private startAmmo = -1
+  private startLoadout = ""
+  ' the guns and ammo lying about, and where they report what was picked up
+  private pickupLog as PickupLog
   ' seconds into the level (its title shows for the first few), and the last notice and seconds
   ' since it showed
   private levelSeconds = 0.0
@@ -130,7 +137,11 @@ class MainScene extends BGE.GameScene
     levels = campaignLevels()
     m.levelIndex = params.getInt("level", 1, 1, levels.count()) - 1
     m.startHealth = params.getFloat("health", 100)
-    m.startAmmo = params.getInt("ammo", -1)
+    m.startLoadout = params.getString("loadout")
+    if m.startLoadout = ""
+      m.startLoadout = m.debugLoadout(params)
+    end if
+    m.pickupLog = {text: ""} as PickupLog
     skyBmp = m.game.getBitmap("sky")
     skyRegion = CreateObject("roRegion", skyBmp, 0, 0, skyBmp.GetWidth(), skyBmp.GetHeight())
     m.addDrawable("sky", new BGE.DrawableSkybox(m, skyRegion))
@@ -162,6 +173,12 @@ class MainScene extends BGE.GameScene
     m.game.controls.bindAction("flyUp", "fastforward", "r1")
     m.game.controls.bindAction("flyDown", "rewind", "l1")
     m.game.controls.bindAction("flyReset", "replay", "y")
+    ' switching guns (Gun): the same buttons as flying, which turns it off
+    m.game.controls.bindAction("nextWeapon", "fastforward", "r1", 0, "Next gun")
+    m.game.controls.bindAction("prevWeapon", "rewind", "l1", 0, "Prev gun")
+    for slotNumber = 1 to 4
+      m.game.controls.bindAction("weapon" + slotNumber.toStr(), invalid, "w" + slotNumber.toStr())
+    end for
     ' Back pauses, as on the phone controller
     m.game.controls.bindAction("menu", "back", "back")
     pause = new ShipPauseMenu(m.game)
@@ -219,20 +236,21 @@ class MainScene extends BGE.GameScene
     if invalid <> m.player
       eyeRoom = m.player.room
     end if
-    m.game.addEntity(weapon, {ship: m.ship, controls: m.fps, camera: m.camera, look: m.gunLook(params.getString("gun")), shaded: params.getString("gunShade") = "1", lit: params.getString("gunLight") <> "0", tint: params.getString("gunTint") <> "0", relight: params.getString("gunRelight") = "1", arms: m.gunArms(params.getString("gunArms")), room: eyeRoom, logBakes: params.getString("perf") = "1", aimAssist: params.getString("assist") <> "0", assistTuning: m.assistTuning(params), effects: effects, kick: m.viewKick} as GunArgs)
-    if m.startAmmo >= 0 and m.startAmmo <= weapon.magazineSize
-      weapon.ammo = m.startAmmo
-    end if
+    m.game.addEntity(weapon, {ship: m.ship, controls: m.fps, camera: m.camera, look: m.gunLook(params.getString("gun")), shaded: params.getString("gunShade") = "1", lit: params.getString("gunLight") <> "0", tint: params.getString("gunTint") <> "0", relight: params.getString("gunRelight") = "1", arms: params.getString("gunArms") <> "0", loadout: m.startLoadout, room: eyeRoom, logBakes: params.getString("perf") = "1", aimAssist: params.getString("assist") <> "0", assistTuning: m.assistTuning(params), effects: effects, kick: m.viewKick} as GunArgs)
+    weapon.canSwitch = not m.flying
+    ' what it's really carrying (a bad loadout falls back to the pistol): a death replays from it
+    m.startLoadout = weapon.getLoadout()
     m.gun = weapon
     if invalid <> m.player
       m.addDrones(weapon, params.getInt("drones", m.ship.droneSpawns.count(), 0), params.getInt("drone", -1))
+      m.addPickups(weapon)
     end if
     fonts = CreateObject("roFontRegistry")
     uiScale = m.game.uiCanvas.getHeight() / 720
     m.titleFont = fonts.GetDefaultFont(Int(56 * uiScale), true, false)
     m.messageFont = fonts.GetDefaultFont(Int(24 * uiScale), false, false)
     m.hud = new Hud(m.game)
-    m.hudState = {health: 100, maxHealth: 100, ammo: 0, magazineSize: 0, reloading: false, dronesLeft: 0, hitMarker: false, killMarker: false} as HudState
+    m.hudState = {health: 100, maxHealth: 100, weaponLabel: "", ammo: 0, magazineSize: 0, reserve: 0, slotsOwned: [] as boolean[], slot: 0, reloading: false, dronesLeft: 0, hitMarker: false, killMarker: false} as HudState
     m.hudState.health = m.currentHealth()
     m.hud.resetHealth(m.hudState.health, 100)
     ' the debug cycle's level (ShipDebug.bs) carries over a restart, and the first visit starts
@@ -301,6 +319,10 @@ class MainScene extends BGE.GameScene
       end if
     end if
     m.updateHud(dt)
+    if m.pickupLog.text <> ""
+      m.showNotice(m.pickupLog.text)
+      m.pickupLog.text = ""
+    end if
     m.levelSeconds += dt
     m.noticeSeconds += dt
     if not m.flying
@@ -395,6 +417,14 @@ class MainScene extends BGE.GameScene
     end for
   end sub
 
+  ' Lays out the level's guns and ammo to pick up.
+  private sub addPickups(weapon as Gun)
+    for each spawn in m.ship.pickups
+      item = new Pickup(m.game)
+      m.game.addEntity(item, {spawn: spawn, gun: weapon, player: m.player, log: m.pickupLog, metre: m.metre} as PickupArgs)
+    end for
+  end sub
+
   ' Watches for the exit opening (every drone down) and the end: the player in the open exit
   ' (the next level, or the win after the last) or dead. Then OK plays on.
   private sub updateEnd(dt as float)
@@ -430,11 +460,7 @@ class MainScene extends BGE.GameScene
     if m.endState = "next"
       if m.endSeconds > 2
         ' a reload under way (stopped with the gun) finishes on the way
-        ammo = m.gun.ammo
-        if m.gun.isReloading()
-          ammo = -1
-        end if
-        m.goToLevel(m.levelIndex + 1, m.player.health, ammo)
+        m.goToLevel(m.levelIndex + 1, m.player.health, m.gun.getLoadout())
       end if
       return
     end if
@@ -445,16 +471,16 @@ class MainScene extends BGE.GameScene
     end if
     if m.endSeconds > 1 and m.game.controls.isActionPressed("fire")
       if m.endState = "won"
-        m.goToLevel(0, 100, -1)
+        m.goToLevel(0, 100, "")
       else
-        m.goToLevel(m.levelIndex, m.startHealth, m.startAmmo)
+        m.goToLevel(m.levelIndex, m.startHealth, m.startLoadout)
       end if
     end if
   end sub
 
-  ' Starts level `index` (from 0) with that health and ammo (-1: a full magazine), keeping the
-  ' other launch params.
-  private sub goToLevel(index as integer, health as float, ammo as integer)
+  ' Starts level `index` (from 0) with that health and those guns (Gun.getLoadout(); "": the
+  ' pistol alone), keeping the other launch params.
+  private sub goToLevel(index as integer, health as float, loadout as string)
     args = {}
     args.append(m.sceneArgs)
     if index <> m.levelIndex
@@ -463,7 +489,12 @@ class MainScene extends BGE.GameScene
     end if
     args.level = index + 1
     args.health = health
-    args.ammo = ammo
+    args.loadout = loadout
+    if loadout = ""
+      ' a fresh campaign: not the debug guns either
+      args.Delete("weapons")
+      args.Delete("weapon")
+    end if
     m.game.changeScene(m.name, args)
   end sub
 
@@ -490,14 +521,26 @@ class MainScene extends BGE.GameScene
     return "sprite"
   end function
 
-  ' the arms' pose for the gunArms= param: none for "0", rifle by default
-  private function gunArms(param as string) as string
-    if param = "0"
-      return ""
-    else if param = ""
-      return "rifle"
+  ' The loadout for weapons=all (every gun, full reserves) and weapon=<name> (held), or "" for
+  ' the pistol alone.
+  private function debugLoadout(params as BGE.LaunchParams) as string
+    slots = newWeaponSlots()
+    slots[0].owned = true
+    if params.getString("weapons") = "all"
+      for each slot in slots
+        slot.owned = true
+        if slot.reserve >= 0
+          slot.reserve = slot.def.maxReserve
+        end if
+      end for
     end if
-    return param
+    held = weaponSlotIndex(slots, params.getString("weapon"))
+    if held < 0
+      held = 0
+    else
+      slots[held].owned = true
+    end if
+    return weaponLoadoutString(slots, held)
   end function
 
   private sub updateHud(dt as float)
@@ -507,8 +550,17 @@ class MainScene extends BGE.GameScene
       state.maxHealth = m.player.maxHealth
     end if
     weapon = m.gun
-    state.ammo = weapon.ammo
-    state.magazineSize = weapon.magazineSize
+    slot = weapon.getSlot()
+    state.weaponLabel = slot.def.label
+    state.ammo = slot.ammo
+    state.magazineSize = slot.def.magazineSize
+    state.reserve = slot.reserve
+    state.slot = weapon.current
+    owned = state.slotsOwned
+    owned.Clear()
+    for each carried in weapon.slots
+      owned.push(carried.owned)
+    end for
     state.reloading = weapon.isReloading()
     state.dronesLeft = weapon.targetsLeft()
     state.hitMarker = weapon.hitMarkerSeconds > 0

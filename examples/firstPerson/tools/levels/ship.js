@@ -170,6 +170,11 @@ module.exports = ({ room, area, stairs, poly }) => {
       { x: 4, y: 7, z: 4.5, radius: 8, color: 'B0C8FF', intensity: 0.8 },
       { x: 0, y: 9.8, z: -6, radius: 8, color: 'FF3828', intensity: 1.3 }
     ],
+    // guns and ammo to pick up (y a little over the floor)
+    pickups: [
+      { weapon: 'shotgun', x: 0, y: 0.6, z: -3 },
+      { weapon: 'shotgun', ammo: true, x: 10, y: 0.6, z: 3 }
+    ],
     drones: [
       { x: -3, y: 2.5, z: -6 },
       { x: 3, y: 4, z: -3 },

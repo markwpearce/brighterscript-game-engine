@@ -3,7 +3,8 @@
 A first-person spaceship shooter on BGE room levels (#477): a five-level campaign (#939) from
 your ship through a docking hangar, a reactor, a habitat and a command deck. Shoot every drone
 (three hits each) to open a level's exit, a lift or hatch, then walk into it for the next level,
-keeping your health and ammo; after the last the campaign is won. The design is in
+keeping your health, guns and ammo; after the last the campaign is won. You start with a pistol
+and pick up a shotgun, a rifle and a machine gun on the way, and ammo for them. The design is in
 `specs/2026-12-04-first-person-shooter-design.md`.
 
 ## Run it
@@ -19,14 +20,15 @@ on an Express at Low, about 15 fps in the hangar.
 | --- | --- | --- | --- |
 | Walk | Up / down | Left stick | WASD / arrows |
 | Turn | Left / right | Right stick | Mouse (click the page to capture it) |
-| Fire | OK (hold to repeat) | R2 | Left click |
+| Fire | OK (hold to repeat: machine gun) | R2 | Left click |
 | Reload | Replay | X | R |
+| Next / previous gun | Fast-forward / rewind | R1 / L1 | E / Q, or 1-4 to pick one |
 | Pause menu | Back or `*` | Back | Tab or P |
 | Debug info (next level) | Play | Select | `` ` `` |
 
 Pause offers Resume, Quality (steps through the render quality levels) and Quit, and shows the
 phone/browser controller's address, `http://<roku ip>:8888`. Open that page in a browser on
-the same network to play with its two sticks and Fire / Reload / Back buttons. In a laptop
+the same network to play with its two sticks and Fire / Reload / Prev gun / Next gun / Back buttons. In a laptop
 browser, click the page to capture the mouse for mouse look (Esc lets it go); `mouse=<radians
 per pixel>` sets the sensitivity (default 0.002). Whether a browser allows that capture on the
 plain `http://` page hasn't been checked yet. On the win and death screens OK restarts and Back
@@ -40,30 +42,32 @@ title-safe area, and only exist while shown. It doesn't step while the pause men
 
 ## Launch params
 
-`level=<1-5>` starts at that level of the campaign (1 the ship); `health=<n>` and `ammo=<n>`
-start with that much (a death replays the level with what it started with);
+`level=<1-5>` starts at that level of the campaign (1 the ship); `health=<n>` starts with that
+much, `weapons=all` with every gun and full ammo, `weapon=<pistol|shotgun|rifle|machinegun>`
+holding that one (a death replays the level with what it started with);
 `at=<x>,<z>,<headingDeg>[,<floorY>[,<pitchDeg>]]` (metres) starts there; `tour=1` walks a loop
 through every deck (no damage, ignores input); `spin=1` turns on the spot; `fly=1` swaps in a
 free camera with no collision (fast-forward/rewind or R1/L1 raise and lower it, replay or Y
 resets, and replay also reloads); `where=1` prints the room and position each second and starts the debug cycle at its last level;
 `drones=<n>` places only the first n drones (0 for none) and `drone=<i>` only drone i (from 0); `assist=0` turns aim assist off; `gun=0` hides the gun and `gun=model` draws the live model instead of
 the baked sprite; `gunShade=1` / `gunLight=0` light it with the ship's lights / bake it unlit;
-`gunTint=0` stops tinting it each frame by the light at the eye; `gunRelight=1` also draws it again within a room after a turn or move (Medium and up); `gunArms=0` hides the arms holding it (`gunArms=<pose>` picks a pose from `src/images/arms.json`, default `rifle`; not drawn with `gun=model`);
+`gunTint=0` stops tinting it each frame by the light at the eye; `gunRelight=1` also draws it again within a room after a turn or move (Medium and up); `gunArms=0` hides the arms holding it (not drawn with `gun=model` either);
 `quality=<0-4>` (default Medium); `debug=1` starts the debug cycle at its panels and `aimDebug=1` at its aim assist level; `perf=1` PERF console lines and gun
 bake times; `restart=<s>` restarts every s seconds (to check a restart frees the last visit's
 bitmaps, with `rokubot textures`); `fit=stretch`; `splash=0`.
 
 ## How it works
 
-The gun's texture and the skybox are rebuilt with `tools/prepare-assets.sh` (needs ImageMagick; set
-`GUNS_DIR` to the downloaded pack). The skybox alone: `tools/make-skybox.sh`. The gun's sounds and
-muzzle flash frames: `node tools/prepare-gun-feel.js` (needs ffmpeg; set `SHOOTER_DIR` to the folder
-holding the sound and muzzle packs, see the script).
+The guns' textures and the skybox are rebuilt with `tools/prepare-assets.sh` (needs ImageMagick; set
+`GUNS_DIR` to the downloaded pack). The skybox alone: `tools/make-skybox.sh`. The guns' sounds, the
+pickup chime and the muzzle flash frames: `node tools/prepare-gun-feel.js` (needs ffmpeg; set
+`SHOOTER_DIR` to the folder holding the sound and muzzle packs, see the script; without it, it
+only remakes the pistol, shotgun and rifle shots from the machine gun's takes).
 
 Each level is `src/levels/<id>.json` (metres, 32 world units each), in the order
 `src/source/Level/Campaign.bs` lists them: rooms for `BGE.roomsFromData()`, plus the game's own
-`player`, `drones`, `lights`, `ambient`, `exit` (the room that ends it), `title`, `objective` and
-`tour` keys (`src/source/Level/ShipLevel.bs`). Rooms marked `"space": true` are untextured sky
+`player`, `drones`, `pickups` (guns and ammo boxes), `lights`, `ambient`, `exit` (the room that
+ends it), `title`, `objective` and `tour` keys (`src/source/Level/ShipLevel.bs`). Rooms marked `"space": true` are untextured sky
 rooms outside the hull, so the skybox shows past the launch pad's railing; `"sky": true` leaves
 a room's ceiling open (the hangar and the habitat's atrium).
 
@@ -79,48 +83,72 @@ steps up to 0.6 m, gravity for bigger drops. It moves room to room only through 
 (sill no higher than a step, head clear), never into a space room, and slides along walls and
 round door jambs. Left stick or d-pad up/down walks, right stick or d-pad left/right turns.
 
-The gun (`src/source/Entities/Gun.bs`) is the `gun.obj` model (46 faces) in the engine's view
-layer, bottom right. It's drawn once into an image and tinted each frame by the light falling
+There are four guns, each a model from drummyfish's Oldschool AFPS Weapons (`src/models/`, see
+[CREDITS.md](CREDITS.md)), set out in `src/source/Entities/Weapons.bs`:
+
+| Gun | Fires | Damage | Magazine / most carried | Reload |
+| --- | --- | --- | --- | --- |
+| Pistol (`pistol.obj`, 58 faces) | a press | 1 | 12 / endless | 1 s |
+| Shotgun (`shotgun.obj`, 46) | a press, 8 pellets in a 4° cone, 25 m | 1 a pellet | 6 / 30 | 1.3 s |
+| Rifle (`rifle.obj`, 50) | a press, every 0.6 s, no spray | 3 (a drone in one) | 8 / 40 | 1.6 s |
+| Machine gun (`machinegun.obj`, 88) | held, 10 a second, spraying wide | 1 | 50 / 200 | 2 s |
+
+You start with the pistol and find the others on the way (the shotgun in the ship's cargo bay,
+the rifle in the hangar, the machine gun in the reactor), each with a magazine and some spare,
+then boxes of ammo for them (`Pickup.bs`: walk into one; a full reserve leaves it lying). A gun
+picked up comes straight to hand. Fast-forward / rewind, R1 / L1 or, on the browser page, E / Q
+step through the guns carried, and its 1-4 pick one; the gun drops out of view and the next comes
+up (0.4 s). Fire with none left in a gun clicks and changes to one with rounds (the pistol never
+runs out). The shotgun's pellets each trace their own ray, so up close all eight down a drone at
+once. Each gun's aim assist bends a shot onto a drone from its own angle (the rifle furthest,
+the machine gun least). Guns and ammo carry on to the next level, and a death replays the level
+with what you had at its start.
+
+The gun in hand (`src/source/Entities/Gun.bs`) is its model in the engine's view layer, bottom
+right. It's drawn once into an image and tinted each frame by the light falling
 on the eye, so it brightens and darkens as you turn and walk. At Medium quality and up the
 image is lit by the ship's lights as they fall on the eye, and drawn again (about 40 ms on a
 Roku Ultra) as soon as you step into a room whose strongest light is another one (stair steps
 and doorways share their neighbours'; at most once every 0.3 s, for lingering in a doorway),
 the new image fading in over the old (0.8 s standing, 0.3 s at walking pace), so it takes on
-each area's light. At Basic and Low it's drawn flat, once, and the tint alone lights it. With
+each area's light; changing guns draws the next. At Basic and Low it's drawn flat, once, and the tint alone lights it. With
 `gunRelight=1` it's also
 drawn again within a room once the view has turned (60° / 45° / 30° at Medium / High / Ultra)
 or you've moved (5 / 3 / 2 m), at most every 3 / 2 / 1 s.
 
-Arms hold it: a pre-rendered image per pose (`src/images/arms_<pose>.webp`), drawn over the gun
+Arms hold it: a pre-rendered image per gun (`src/images/arms_<gun>.webp`), drawn over the gun
 and moving with it, lit by the same light (not with `gun=model`, which tips as it moves). Each is rendered from DJMaesen's FP Arms rig (see
 [CREDITS.md](CREDITS.md)) by `tools/render-arms.py`, seen from the eye with the gun held out, so
 one image covers the arms behind the gun and the fingers in front of it. The script cuts the
 rig down (30% of its faces), flat shades it with a 256 px texture to match the gun, and crops
 each image to its pixels, writing the crop to `src/images/arms.json`. A pose (`POSES` in the
 script) is the gun it holds, where the shoulders sit and, per hand, a wrist point and finger and
-palm directions in the gun model's own space, an elbow direction and finger curls. A new gun
-needs its entry in `GUNS` and a pose. With Blender 5:
+"palm" directions in the gun model's own space (the rig's fingers curl across the palm
+direction: see the script), an elbow direction and finger curls. A new gun needs its entry in
+`GUNS` (as it's held: the same scale, rest and yaw as its `Weapons.bs` entry) and a pose named
+after it. With Blender 5:
 
 ```
-Blender -b FPS_Arms.blend --disable-autoexec --python tools/render-arms.py -- [--pose rifle] [--preview --scratch <dir>]
+Blender -b FPS_Arms.blend --disable-autoexec --python tools/render-arms.py -- [--pose shotgun] [--preview --scratch <dir>]
 ```
 
 `--preview` renders the gun in too, from the eye and from the side (`ARMS_COLOUR=1` colours the
-left arm blue and the right red), to pose by. To pose by hand instead, `--pose rifle --save
+left arm blue and the right red), to pose by. To pose by hand instead, `--pose shotgun --save
 <file>.blend` saves the posed rig with the gun and the eye's camera. Move the `R_IK` / `L_IK` hand
 controls, the `R_Pole` / `L_Pole` elbows and the finger bones in Blender, looking through the
 camera, and save. Running the script on that file renders its pose as it is. The gun bobs while
 walking, kicks with a 60 ms muzzle flash on each shot (one of three frames, at random, lighting
-the gun) and dips while reloading. R2 or OK fires (hold for 5 rounds a second), X or replay
-reloads (1.3 s; firing empty clicks, then reloads), 30 rounds a magazine. Each shot has a sound,
-kicks the view up a little and shakes it (more on a kill), and sprays: it goes a little off the aim,
-more the longer you hold fire. `GunEffects.bs` draws a short tracer from the muzzle to where it
+the gun) and dips while reloading. R2 or OK fires, X or replay reloads from the reserve (firing
+empty clicks, then reloads). Each shot has its gun's sound, kicks the view up a little and shakes
+it (the shotgun most, and any gun on a kill), and sprays: it goes a little off the aim, more the
+longer you keep firing. `GunEffects.bs` draws a short tracer from the muzzle to where it
 landed, then sparks and an impact sound there (none on a miss). Shots are hitscan from the eye: the
 nearest `ShotTarget` (the drones extend it and register with `Gun.addTarget()`) whose sphere the ray
 crosses before a wall, floor or ceiling (`ShipLevel.traceShot()`, a walk through the rooms the ray
 passes). The HUD (`src/source/Hud.bs`, drawn on the UI canvas inside the title-safe area) shows a
 crosshair (red with four diagonal ticks for a moment on a hit, longer ticks on a kill), the drones
-left, health and ammo.
+left, health, and the gun in hand with its magazine and reserve under a mark per gun slot (tall
+for the one in hand, low for the others carried).
 
 Aim assist is `BGE.AimAssist` (see `docs/controller-input.md`), set up in `Gun.bs` and attached to
 the player's `FirstPersonControls`. Each frame, before the player's controls update, the scene

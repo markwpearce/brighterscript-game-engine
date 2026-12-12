@@ -1,0 +1,207 @@
+' BrighterScript Game Engine example project.
+' Copyright (c) 2020-2026 Mark Pearce. Licensed under examples/LICENSE (not MIT):
+' learn from it and reuse snippets freely, but don't publish this example, or a
+' reskin of it, to the Roku Channel Store or any other game store.
+
+import "../Level/ShipLevel.bs"
+import "DroneModel.bs"
+import "Gun.bs"
+import "Player.bs"
+import "Weapons.bs"
+
+' Where a pickup tells the scene what was picked up (MainScene shows it, then clears it).
+interface PickupLog extends roAssociativeArray
+  text as string
+end interface
+
+' What MainScene hands a pickup when it adds it.
+interface PickupArgs extends roAssociativeArray
+  ' ShipLevel.pickups' entry: a gun, or ammo for one
+  spawn as ShipPickupSpawn
+  gun as Gun
+  player as Player
+  log as PickupLog
+  ' world units per metre
+  metre as float
+end interface
+
+' A gun or a box of ammo for one, floating and turning over the floor, taken by walking into
+' it. A gun is its own model; ammo is a small crate banded in its gun's colour
+' (buildAmmoModel()). Both draw from baked views (pickupSprites()) while small on screen, like the
+' drones. Ammo that wouldn't fit (a full reserve) stays where it is.
+class Pickup extends BGE.GameEntity
+
+  private gun as Gun
+  private player as Player
+  private log as PickupLog
+  private weapon = ""
+  ' its gun's slot in Gun.slots
+  private slotIndex = 0
+  private isAmmo = false
+  private body as BGE.DrawableModel
+  private baseY = 0.0
+  private bobPhase = 0.0
+  ' world units: how near the player's feet must come, across and up
+  private reach = 0.0
+  private reachUp = 0.0
+
+  sub new(game as BGE.Game)
+    super(game)
+    m.name = "Pickup"
+  end sub
+
+  override sub onCreate(args as roAssociativeArray)
+    setup = args as PickupArgs
+    spawn = setup.spawn
+    u = setup.metre
+    m.gun = setup.gun
+    m.player = setup.player
+    m.log = setup.log
+    m.weapon = spawn.weapon
+    m.slotIndex = weaponSlotIndex(m.gun.slots, m.weapon)
+    m.isAmmo = spawn.ammo
+    m.position.x = spawn.x
+    m.position.y = spawn.y
+    m.position.z = spawn.z
+    m.baseY = spawn.y
+    m.reach = 0.9 * u
+    m.reachUp = 1.4 * u
+    m.bobPhase = Rnd(0) * 2 * BGE.Math.PI
+    m.rotation.y = Rnd(0) * 2 * BGE.Math.PI
+    key = m.modelKey()
+    model = m.game.get3dModel(key)
+    def = m.gun.slots[m.slotIndex].def
+    ' a gun at about 0.6 of its held size; ammo is built in metres
+    size = 0.6 * def.scale * u
+    if m.isAmmo
+      size = u
+    end if
+    m.body = new BGE.DrawableModel(m, model, {isShaded: false, sprites: pickupSprites(m.game, key, model)})
+    m.body.scale = BGE.Math.createScaleVector(size)
+    m.addDrawable("body", m.body)
+  end sub
+
+  override sub onUpdate(dt as float)
+    m.rotation.y += dt * 1.6
+    if m.rotation.y > 2 * BGE.Math.PI
+      m.rotation.y -= 2 * BGE.Math.PI
+    end if
+    m.bobPhase += dt * 2.5
+    if m.bobPhase > 2 * BGE.Math.PI
+      m.bobPhase -= 2 * BGE.Math.PI
+    end if
+    m.position.y = m.baseY + sin(m.bobPhase) * m.reach * 0.08
+    who = m.player
+    if who.health <= 0 or not who.enabled
+      return
+    end if
+    dx = who.position.x - m.position.x
+    dz = who.position.z - m.position.z
+    if dx * dx + dz * dz > m.reach * m.reach or abs(m.baseY - who.position.y) > m.reachUp
+      return
+    end if
+    slot = m.gun.slots[m.slotIndex]
+    text = ""
+    if m.isAmmo
+      added = m.gun.giveAmmo(m.weapon, slot.def.magazineSize)
+      if added > 0
+        text = "+" + added.toStr() + " " + slot.def.label + " " + slot.def.ammoLabel
+      end if
+    else
+      owned = slot.owned
+      if m.gun.giveWeapon(m.weapon)
+        text = slot.def.label
+        if owned
+          text += " " + slot.def.ammoLabel
+        end if
+      end if
+    end if
+    if text = ""
+      return
+    end if
+    m.log.text = text
+    m.game.playSound("pickup", 100, 0)
+    m.game.destroyEntity(m)
+  end sub
+
+  ' the 3D model's key: the gun's own, or its ammo box (main.bs adds both)
+  private function modelKey() as string
+    if m.isAmmo
+      return "ammo_" + m.weapon
+    end if
+    return m.weapon
+  end function
+
+end class
+
+' A pickup model's baked views, made the first time a level needs them and kept for every level
+' after (like the drones'): 16 turns, seen from a little above, 64 px (48 on an HD canvas).
+'
+' @param {BGE.Game} game
+' @param {string} key the model's key
+' @param {BGE.Model3d} model
+' @return {BGE.ModelSprites} invalid when out of texture memory (the mesh draws instead)
+function pickupSprites(game as BGE.Game, key as string, model as BGE.Model3d) as BGE.ModelSprites
+  globals = GetGlobalAA()
+  if invalid = globals.pickupSprites
+    globals.pickupSprites = {}
+  end if
+  cache = globals.pickupSprites
+  sprites = cache[key]
+  if invalid <> sprites
+    return sprites
+  end if
+  cell = 64
+  if game.canvas.bitmap.GetHeight() <= 720
+    cell = 48
+  end if
+  baked = new BGE.ModelSprites(game, model, {cell: cell, elevations: [-30.0, -10.0]})
+  if not baked.ok
+    return invalid
+  end if
+  cache[key] = baked
+  return baked
+end function
+
+' A small ammo crate (metres: 0.36 x 0.2 x 0.24), dark with a band of `bandColor` round it.
+'
+' @param {integer} bandColor RGBA
+' @return {BGE.Model3d}
+function buildAmmoModel(bandColor as integer) as BGE.Model3d
+  topColor = &h5A6470FF
+  sideColor = &h3E464FFF
+  x = 0.18
+  z = 0.12
+  low = -0.1
+  bandLow = -0.03
+  bandHigh = 0.03
+  high = 0.1
+  faces = [] as BGE.Model3dFace[]
+  corners = [[-x, -z], [x, -z], [x, z], [-x, z]]
+  ' the sides in three strips: crate, band, crate
+  strips = [[low, bandLow, sideColor], [bandLow, bandHigh, bandColor], [bandHigh, high, sideColor]]
+  for i = 0 to 3
+    a = corners[i]
+    b = corners[(i + 1) mod 4]
+    ' outward: the side's middle, pushed away from the centre
+    ox = (a[0] + b[0]) / 2
+    oz = (a[1] + b[1]) / 2
+    for each strip in strips
+      p1 = BGE.Math.VectorOps.create(a[0], strip[0], a[1])
+      p2 = BGE.Math.VectorOps.create(b[0], strip[0], b[1])
+      p3 = BGE.Math.VectorOps.create(b[0], strip[1], b[1])
+      p4 = BGE.Math.VectorOps.create(a[0], strip[1], a[1])
+      faces.push(droneFace(p1, p2, p3, strip[2], ox, 0, oz))
+      faces.push(droneFace(p1, p3, p4, strip[2], ox, 0, oz))
+    end for
+  end for
+  t1 = BGE.Math.VectorOps.create(-x, high, -z)
+  t2 = BGE.Math.VectorOps.create(x, high, -z)
+  t3 = BGE.Math.VectorOps.create(x, high, z)
+  t4 = BGE.Math.VectorOps.create(-x, high, z)
+  faces.push(droneFace(t1, t2, t3, topColor, 0, 1, 0))
+  faces.push(droneFace(t1, t3, t4, topColor, 0, 1, 0))
+  model = new BGE.Model3d(faces)
+  model.name = "ammo"
+  return model
+end function

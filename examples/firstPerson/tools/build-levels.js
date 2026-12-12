@@ -37,6 +37,8 @@ const EXAMPLE_DIR = path.resolve(__dirname, '..');
 const LEVELS_SRC = path.join(__dirname, 'levels');
 const LEVELS_OUT = path.join(EXAMPLE_DIR, 'src', 'levels');
 const EPS = 1e-6;
+// the guns' names (weaponDefs() in src/source/Entities/Weapons.bs), for checking pickups
+const WEAPONS = ['pistol', 'shotgun', 'rifle', 'machinegun'];
 
 const round = (v) => Math.round(v * 1000) / 1000;
 const normRect = ([a, b, c, d]) => [Math.min(a, c), Math.min(b, d), Math.max(a, c), Math.max(b, d)];
@@ -356,6 +358,17 @@ function buildLevel(id) {
     if (!r) throw new Error(`${id}: drone at ${d.x}, ${d.y}, ${d.z} is in no room`);
     return { ...d, room: r.name };
   });
+  // a pickup's room likewise; weapon is a name from src/source/Entities/Weapons.bs
+  const pickups = (def.pickups || []).map((p) => {
+    if (!WEAPONS.includes(p.weapon)) throw new Error(`${id}: pickup weapon ${p.weapon} isn't one of ${WEAPONS.join(', ')}`);
+    if (p.room) {
+      if (!roomNames.has(p.room)) throw new Error(`${id}: pickup room ${p.room} doesn't exist`);
+      return p;
+    }
+    const r = roomAt(p.x, p.y, p.z);
+    if (!r) throw new Error(`${id}: pickup at ${p.x}, ${p.y}, ${p.z} is in no room`);
+    return { ...p, room: r.name };
+  });
   const start = roomAt(def.player.x, 1, def.player.z);
   if (!start) throw new Error(`${id}: the player starts in no room`);
   if (!roomNames.has(def.exit)) throw new Error(`${id}: exit room ${def.exit} doesn't exist`);
@@ -375,6 +388,7 @@ function buildLevel(id) {
     ambient: def.ambient,
     lights: def.lights,
     drones,
+    pickups: pickups.length ? pickups : undefined,
     tour: def.tour,
     rooms
   };
