@@ -243,3 +243,9 @@ test('a shape without an outline array is named in the error', () => {
   assert.throws(() => buildFromShapes({ shapes: [{ name: 'oops', room }] }), /oops: needs an outline array/);
   assert.throws(() => buildFromShapes({ shapes: [{ name: 'oops', outline: 'x', room }] }), /oops: needs an outline array/);
 });
+
+test('floors and ceilings snap to the millimetre', () => {
+  const { data } = buildFromShapes({ shapes: [{ name: 'a', outline: square, room: { floor: 0.12345, ceiling: 3.00049 } }] });
+  assert.equal(data.rooms[0].floor, 0.123);
+  assert.equal(data.rooms[0].ceiling, 3);
+});

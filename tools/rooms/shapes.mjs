@@ -176,7 +176,12 @@ export function buildFromShapes(level) {
       throw new Error(`${name}: an outline needs at least 3 points enclosing some area`);
     }
     const stretches = (shape.edges || []).map((e) => ({ a: snapPoint(e.a), b: snapPoint(e.b), options: e.options }));
-    const fields = shape.room || {};
+    const fields = { ...(shape.room || {}) };
+    for (const key of ['floor', 'ceiling']) {
+      if (isNumber(fields[key])) {
+        fields[key] = snap(fields[key]);
+      }
+    }
     if (holes.length === 0 && isConvex(outline)) {
       const carried = carryEdges(clockwise(outline), stretches);
       addRoom(name, carried.outline, carried.edges, fields);
