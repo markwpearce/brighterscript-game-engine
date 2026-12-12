@@ -5,14 +5,80 @@ import path from 'node:path';
 import { buildFromScript } from './build.mjs';
 import { parseLevel, formatLevel } from './format.mjs';
 import { validateLevel, isObject } from './validate.mjs';
+import { buildFromShapes } from './shapes.mjs';
+import { importTiled } from './import-tiled.mjs';
+import { readWad, readMap } from './wad.mjs';
+import { importDoom } from './import-doom.mjs';
 
 const USAGE = [
   'Usage:',
-  '  bge-rooms build <level.js|level.mjs> -o <out.rooms.json>',
+  '  bge-rooms build <level.js|level.mjs|map.tmj|maps.wad> -o <out.rooms.json> [--map <name>] [--mapping <file.doom.json>]',
   '  bge-rooms check <file.rooms.json>...'
 ].join('\n');
 
 const SCRIPT_TYPES = ['.js', '.mjs', '.cjs'];
+const VALUE_FLAGS = ['-o', '--map', '--mapping'];
+
+// The flags with their values and the other arguments, or null for an unknown flag or a flag
+// missing its value.
+function parseArgs(args) {
+  const flags = {};
+  const inputs = [];
+  for (let i = 0; i < args.length; i++) {
+    if (VALUE_FLAGS.includes(args[i])) {
+      if (i + 1 >= args.length) {
+        return null;
+      }
+      flags[args[i]] = args[++i];
+    } else if (args[i].startsWith('-')) {
+      return null;
+    } else {
+      inputs.push(args[i]);
+    }
+  }
+  return { flags, inputs };
+}
+
+function parseJsonText(text) {
+  try {
+    return JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+  } catch (e) {
+    throw new Error(`isn't valid JSON (${e.message})`);
+  }
+}
+
+// <MAP>.doom.json (as given, lower or upper case), then <wad name>.doom.json, next to the WAD.
+function findMapping(wadFile, mapName) {
+  const dir = path.dirname(wadFile);
+  const names = [mapName, mapName.toLowerCase(), mapName.toUpperCase(), path.basename(wadFile, path.extname(wadFile))];
+  return names.map((n) => path.join(dir, `${n}.doom.json`)).find((f) => fs.existsSync(f)) ?? null;
+}
+
+function importWad(input, flags, texturePathFrom) {
+  const notes = [];
+  const wad = readWad(new Uint8Array(fs.readFileSync(input)));
+  const name = flags['--map'] ?? (wad.maps.length === 1 ? wad.maps[0] : null);
+  if (!name) {
+    throw new Error(wad.maps.length ? `has maps ${wad.maps.join(', ')}: pick one with --map` : 'has no maps');
+  }
+  const map = readMap(wad, name);
+  const mappingFile = flags['--mapping'] ?? findMapping(input, name);
+  let mapping = {};
+  if (mappingFile) {
+    if (!fs.existsSync(mappingFile)) {
+      throw new Error(`mapping ${mappingFile} doesn't exist`);
+    }
+    try {
+      mapping = parseJsonText(fs.readFileSync(mappingFile, 'utf8'));
+    } catch (e) {
+      throw new Error(`mapping ${mappingFile}: ${e.message}`);
+    }
+  } else {
+    notes.push(`no mapping file (${name.toUpperCase()}.doom.json next to the WAD, or --mapping): no textures or objects`);
+  }
+  const { level, warnings } = importDoom(map, mapping, { texturePath: texturePathFrom(path.dirname(mappingFile || input)) });
+  return { level, warnings: [...notes, ...warnings] };
+}
 
 export async function main(argv, io = console) {
   const [command, ...rest] = argv;
@@ -27,23 +93,47 @@ export async function main(argv, io = console) {
 }
 
 async function build(args, io) {
-  const o = args.indexOf('-o');
-  const output = o >= 0 ? args[o + 1] : undefined;
-  const inputs = args.filter((_, i) => i !== o && i !== o + 1);
-  if (inputs.length !== 1 || !output) {
+  const parsed = parseArgs(args);
+  if (!parsed || parsed.inputs.length !== 1 || !parsed.flags['-o']) {
     io.error(USAGE);
     return 2;
   }
-  const input = inputs[0];
-  if (!SCRIPT_TYPES.includes(path.extname(input).toLowerCase())) {
-    io.error(`${input}: build takes a level script (${SCRIPT_TYPES.join(', ')})`);
+  const { flags } = parsed;
+  const input = parsed.inputs[0];
+  const output = flags['-o'];
+  const ext = path.extname(input).toLowerCase();
+  if (ext !== '.wad' && (flags['--map'] !== undefined || flags['--mapping'] !== undefined)) {
+    io.error(`${input}: --map and --mapping are for WAD files`);
     return 2;
   }
+  if (!SCRIPT_TYPES.includes(ext) && ext !== '.tmj' && ext !== '.wad') {
+    io.error(`${input}: build takes a level script (${SCRIPT_TYPES.join(', ')}), a Tiled map (.tmj) or a WAD (.wad)`);
+    return 2;
+  }
+  // a texture path relative to fromDir, made relative to the output's folder (paths with a
+  // scheme, pkg:/ or https:, or a drive, and absolute ones, are left as given)
+  const texturePathFrom = (fromDir) => (p) => {
+    if (/^[a-z][a-z0-9+.-]*:/i.test(p) || p.startsWith('/')) {
+      return p;
+    }
+    return path.relative(path.dirname(path.resolve(output)), path.resolve(fromDir, p)).split(path.sep).join('/');
+  };
   try {
-    const { data, warnings } = await buildFromScript(input);
-    for (const warning of warnings) {
+    let result;
+    const notes = [];
+    if (SCRIPT_TYPES.includes(ext)) {
+      result = await buildFromScript(input);
+    } else {
+      const imported = ext === '.tmj'
+        ? importTiled(parseJsonText(fs.readFileSync(input, 'utf8')), { texturePath: texturePathFrom(path.dirname(input)) })
+        : importWad(input, flags, texturePathFrom);
+      notes.push(...imported.warnings);
+      result = buildFromShapes(imported.level);
+    }
+    for (const warning of [...notes, ...result.warnings]) {
       io.warn(`${input}: ${warning}`);
     }
+    const { data } = result;
     fs.mkdirSync(path.dirname(path.resolve(output)), { recursive: true });
     fs.writeFileSync(output, formatLevel(data));
     io.log(`${input}: ${data.rooms.length} rooms, ${(data.objects || []).length} objects -> ${output}`);
@@ -53,7 +143,6 @@ async function build(args, io) {
     return 1;
   }
 }
-
 // The parsed file, or the engine's BGE.RoomLevels.fromFile message for a file that isn't
 // there, is empty, or isn't a JSON object.
 function readLevelFile(file) {
