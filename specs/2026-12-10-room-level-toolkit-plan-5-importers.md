@@ -47,7 +47,7 @@ validate). Roadmap: `specs/2026-12-10-room-level-toolkit-plan.md` (Plan 5). Plan
 - Snapping: points, object positions, floors and ceilings round to 0.001 m
   (`Math.round(v * 1000) / 1000`); headings round to 0.0001 rad.
   Exception: a point cut into the middle of a diagonal edge (where a stretch's options start or
-  end, not a stretch's own end) rounds to 1e-7 m instead, so it stays on the edge's line: the
+  end, not a stretch's own end) rounds to 1e-9 m instead, so it stays on the edge's line: the
   validator's convexity check allows almost no turn there, and a millimetre's offset fails it.
 - Errors are thrown `Error`s whose message names the thing at fault. `main.mjs` prints
   `<input>: <message>`. Warnings are strings returned beside the data.

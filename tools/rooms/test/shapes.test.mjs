@@ -153,9 +153,9 @@ test('a stretch over a split shape spans both pieces along the bottom', () => {
   assert.equal(total, 4);
 });
 
-const rounded7 = (v) => Math.round(v * 1e7) / 1e7;
+const rounded9 = (v) => Math.round(v * 1e9) / 1e9;
 
-test('points cut into a diagonal edge round to 1e-7 m; corners stay millimetre-snapped', () => {
+test('points cut into a diagonal edge round to 1e-9 m; corners stay millimetre-snapped', () => {
   const { data } = buildFromShapes({
     textures: { brick: 'b.png' },
     shapes: [{ name: 't', outline: [[0, 0], [3, 1], [0, 3]], room, edges: [{ a: [1, 1 / 3], b: [2, 2 / 3], options: { wallTexture: 'brick' } }] }]
@@ -163,13 +163,36 @@ test('points cut into a diagonal edge round to 1e-7 m; corners stay millimetre-s
   const pts = data.rooms[0].outline;
   assert.equal(pts.length, 5);
   for (const p of pts) {
-    assert.deepEqual(p, p.map(rounded7));
+    assert.deepEqual(p, p.map(rounded9));
   }
   for (const c of [[0, 0], [3, 1], [0, 3]]) {
     assert.ok(pts.some((p) => p[0] === c[0] && p[1] === c[1]));
   }
   assert.deepEqual(validateLevel(data).errors, []);
   assert.equal(data.rooms[0].edges.length, 1);
+  const r = data.rooms[0];
+  assert.ok(Math.abs(length(r, r.edges[0]) - Math.hypot(1, 1 / 3)) < 2e-3);
+});
+
+test('stretches starting 2.1-2.5 mm from a corner of a diagonal edge validate', () => {
+  for (let i = 0; i < 50; i++) {
+    const ang = 0.1 + i * 0.03;
+    const L = 3 + (i % 7);
+    const e = [snap(L * Math.cos(ang)), snap(L * Math.sin(ang))];
+    const len = Math.hypot(e[0], e[1]);
+    const d = 0.0021 + (i % 5) * 0.0001;
+    const at = (t) => [e[0] * t / len, e[1] * t / len];
+    const edges = [
+      { a: at(d), b: at(d + 0.0023), options: { wallTexture: 'w' } },
+      { a: at(d + 0.0023), b: at(1), options: { wallTexture: 'v' } }
+    ];
+    const outline = [[0, 0], e, [snap(e[0] / 2 - e[1] / 2), snap(e[1] / 2 + e[0] / 2)]];
+    const { data } = buildFromShapes({ textures: { w: 'w.png', v: 'v.png' }, shapes: [{ name: 's', outline, room, edges }] });
+    assert.deepEqual(validateLevel(data).errors, [], `i=${i}`);
+    for (const p of data.rooms[0].outline) {
+      assert.deepEqual(p, p.map(rounded9), `i=${i}`);
+    }
+  }
 });
 
 test('stretches in the middle of room-scale diagonal edges validate and carry no float noise', () => {
@@ -189,7 +212,7 @@ test('stretches in the middle of room-scale diagonal edges validate and carry no
       assert.deepEqual(validateLevel(data).errors, [], `i=${i} n=${n}`);
       for (const r of data.rooms) {
         for (const p of r.outline) {
-          assert.deepEqual(p, p.map(rounded7), `i=${i} n=${n}`);
+          assert.deepEqual(p, p.map(rounded9), `i=${i} n=${n}`);
         }
       }
     }

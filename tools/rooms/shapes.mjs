@@ -51,9 +51,8 @@ export function liesAlong(a, b, outline) {
   return outline.some((p, i) => overlap(p, outline[(i + 1) % outline.length], a, b) !== null);
 }
 
-// A cut point's coordinates to 0.1 micrometre: the validator allows almost no turn at a
-// collinear point, so it must stay on the edge's line rather than snap to the millimetre.
-const roundCut = (v) => Math.round(v * 1e7) / 1e7;
+// A cut point's coordinates to 1e-9 m: a turn at a cut as near as TOLERANCE to a corner or another cut must stay under the validator's collinear limit (~1e-5 rad).
+const roundCut = (v) => Math.round(v * 1e9) / 1e9;
 
 const optionsKey = (o) => JSON.stringify(Object.keys(o).sort().map((k) => [k, o[k]]));
 
