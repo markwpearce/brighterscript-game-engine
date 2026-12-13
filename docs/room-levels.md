@@ -378,7 +378,8 @@ m.position.z = result.z
 ```
 
 A walker's `y` is its feet, and it ignores `dy`. It moves in steps no longer than its radius,
-so a long move (knockback, a big `dt`) still ends flush against a wall. Each step tries the
+so a long move (knockback, a big `dt`) still ends flush against a wall, or against an opening
+it can't go through (into a blocked room, or under a lintel too low for it). Each step tries the
 whole step, then x alone, then z alone. `result.blocked` is true when a whole step didn't fit
 (walls only push it back: sliding along one isn't blocked). Steps up to `stepUp` are
 taken at once and reported in `result.stepHeight` (up is +, down is -), so a first-person
