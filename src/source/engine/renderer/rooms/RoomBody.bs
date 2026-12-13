@@ -4,6 +4,9 @@ import "RoomLevel.bs"
 
 namespace BGE
 
+  ' How close a flyer closes in on what stops it, in level units
+  const FLY_CONTACT_GAP = 0.01
+
   ' A body that moves through a `BGE.RoomLevel`'s rooms, going room to room only through
   ' openings it fits. A walker is a circle with feet: it climbs steps and sills up to `stepUp`,
   ' needs `height` of clearance under a lintel, slides along walls, and falls off bigger drops
@@ -160,7 +163,8 @@ namespace BGE
     end function
 
     ' The room (x, y, z) is in if a flyer fits there (clear of the floor, the ceiling unless
-    ' it's a sky room, and every wall at its height by its radius, in an unblocked room), else -1.
+    ' it's a sky room, and every wall and opening into a blocked room at its height by its
+    ' radius, in an unblocked room), else -1.
     ' In a sky room, a room over it is a ceiling too, checked on the centre column only.
     private function fitsFlying(level as BGE.RoomLevel, x as float, y as float, z as float) as integer
       r = m.radius
@@ -188,31 +192,43 @@ namespace BGE
       end if
       segments = level.segments
       portals = level.segmentPortal
+      openBottom = level.segmentOpenBottom
+      openTop = level.segmentOpenTop
+      blocked = m.blockedRooms
+      blockedCount = blocked.count()
       first = level.roomFirstSegment[found]
       limit = r * r
       for s = first to first + level.roomSegmentCount[found] - 1
-        if portals[s] < 0
-          seg = segments[s]
-          if seg.top > y - r and seg.bottom < y + r
-            qx = seg.bx - seg.ax
-            qz = seg.bz - seg.az
-            px = x - seg.ax
-            pz = z - seg.az
-            t = 0.0
-            len2 = qx * qx + qz * qz
-            if len2 > 0
-              t = (px * qx + pz * qz) / len2
-              if t < 0
-                t = 0
-              else if t > 1
-                t = 1
-              end if
+        target = portals[s]
+        seg = segments[s]
+        solid = false
+        if target < 0
+          solid = seg.top > y - r and seg.bottom < y + r
+        else if target < blockedCount
+          ' an opening into a blocked room is a wall too
+          if blocked[target]
+            solid = openTop[s] > y - r and openBottom[s] < y + r
+          end if
+        end if
+        if solid
+          qx = seg.bx - seg.ax
+          qz = seg.bz - seg.az
+          px = x - seg.ax
+          pz = z - seg.az
+          t = 0.0
+          len2 = qx * qx + qz * qz
+          if len2 > 0
+            t = (px * qx + pz * qz) / len2
+            if t < 0
+              t = 0
+            else if t > 1
+              t = 1
             end if
-            ex = px - qx * t
-            ez = pz - qz * t
-            if ex * ex + ez * ez < limit
-              return -1
-            end if
+          end if
+          ex = px - qx * t
+          ez = pz - qz * t
+          if ex * ex + ez * ez < limit
+            return -1
           end if
         end if
       end for
@@ -312,7 +328,7 @@ namespace BGE
     end function
 
     ' Moves a flyer in steps no longer than its radius (so it can't cross a wall); a step that
-    ' doesn't fit is tried along x, z and y alone.
+    ' doesn't fit closes in on what stopped it, then slides the rest along x, z and y alone.
     private sub fly(level as BGE.RoomLevel, dx as float, dy as float, dz as float)
       length = Sqr(dx * dx + dy * dy + dz * dz)
       if length = 0
@@ -328,18 +344,48 @@ namespace BGE
       for i = 1 to steps
         if not m.flyTo(level, m.x + sx, m.y + sy, m.z + sz)
           m.lastResult.blocked = true
-          if sx <> 0
-            m.flyTo(level, m.x + sx, m.y, m.z)
-          end if
-          if sz <> 0
-            m.flyTo(level, m.x, m.y, m.z + sz)
-          end if
-          if sy <> 0
-            m.flyTo(level, m.x, m.y + sy, m.z)
+          if not m.flyBlockedStep(level, sx, sy, sz, length / steps)
+            ' it didn't move: every later step would be the same
+            exit for
           end if
         end if
       end for
     end sub
+
+    ' A step of fly() that didn't fit: moves as far along it as fits (to within
+    ' FLY_CONTACT_GAP, by halving), then the rest along x, z and y alone. False if it didn't move.
+    private function flyBlockedStep(level as BGE.RoomLevel, sx as float, sy as float, sz as float, stepLength as float) as boolean
+      x = m.x
+      y = m.y
+      z = m.z
+      ' the share of the step known to fit, and known not to
+      fits = 0.0
+      stops = 1.0
+      gap = BGE.FLY_CONTACT_GAP
+      ' already against it (a flyer pressing on a wall, every frame): one try, no halving
+      if stepLength > gap and m.flyTo(level, x + sx * gap / stepLength, y + sy * gap / stepLength, z + sz * gap / stepLength)
+        fits = gap / stepLength
+        while (stops - fits) * stepLength > gap
+          half = (fits + stops) * 0.5
+          if m.flyTo(level, x + sx * half, y + sy * half, z + sz * half)
+            fits = half
+          else
+            stops = half
+          end if
+        end while
+      end if
+      left = 1 - fits
+      if sx <> 0
+        m.flyTo(level, m.x + sx * left, m.y, m.z)
+      end if
+      if sz <> 0
+        m.flyTo(level, m.x, m.y, m.z + sz * left)
+      end if
+      if sy <> 0
+        m.flyTo(level, m.x, m.y + sy * left, m.z)
+      end if
+      return m.x <> x or m.y <> y or m.z <> z
+    end function
 
     ' Moves the flyer to (x, y, z) if it fits there; true if it moved.
     private function flyTo(level as BGE.RoomLevel, x as float, y as float, z as float) as boolean

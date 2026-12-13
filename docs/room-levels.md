@@ -388,7 +388,9 @@ camera can ease the eye after them (the body doesn't). `result.landed` is true o
 its head (checked at its centre).
 
 A flyer (`flying: true`) moves by `dx`, `dy` and `dz`, in steps no longer than its radius so a
-fast move can't cross a wall. A step that doesn't fit is tried along each axis alone.
+fast move can't cross a wall. A step that doesn't fit closes in on what stopped it (to within
+`BGE.FLY_CONTACT_GAP`), then the rest is tried along each axis alone. An opening into a room
+in its `blockedRooms` stops it like a wall.
 
 `blockedRooms` (a boolean per room) keeps a body out of rooms. For example, a drone that keeps
 to its own rooms:
