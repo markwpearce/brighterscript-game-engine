@@ -80,6 +80,14 @@ The terrain draws after the ground planes and before [level walls](/drawables-an
 hills: one wholly behind a hill isn't drawn, and one partly behind it is drawn and then the
 nearer hillside is drawn back over it. This is exact to a screen column.
 
+A [room level](/room-levels) covers the terrain inside its footprint: its floors, walls and
+ceilings draw over any hill there. The only terrain still in view is above the walls of sky rooms,
+and that's outside the level, farther away than anything in its rooms. So on frames when a room
+level draws its rooms (once the camera has stood in one), objects aren't tested against the hills at all: nothing is skipped as hidden behind
+a hill and no hillside is drawn back over anything. An object outside the level that shows above
+a sky room's walls draws over any hill in front of it, so keep those few, or put them in front of
+the hills.
+
 Nothing is drawn above the terrain, so put a skybox or a backdrop behind it.
 
 ## Fog and fading
