@@ -377,8 +377,10 @@ m.position.y = result.y
 m.position.z = result.z
 ```
 
-A walker's `y` is its feet, and it ignores `dy`. It tries the whole move, then x alone, then
-z alone. `result.blocked` is true when the whole move didn't fit. Steps up to `stepUp` are
+A walker's `y` is its feet, and it ignores `dy`. It moves in steps no longer than its radius,
+so a long move (knockback, a big `dt`) still ends flush against a wall. Each step tries the
+whole step, then x alone, then z alone. `result.blocked` is true when a whole step didn't fit
+(walls only push it back: sliding along one isn't blocked). Steps up to `stepUp` are
 taken at once and reported in `result.stepHeight` (up is +, down is -), so a first-person
 camera can ease the eye after them (the body doesn't). `result.landed` is true on the move a fall ends. With
 `gravity` 0, every drop is a step. A walker won't go under a room over a sky room lower than
