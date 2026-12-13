@@ -379,15 +379,22 @@ m.position.y = result.y
 m.position.z = result.z
 ```
 
-A walker's `y` is its feet, and it ignores `dy`. It tries the whole move, then x alone, then
-z alone. `result.blocked` is true when the whole move didn't fit. Steps up to `stepUp` are
+A walker's `y` is its feet, and it ignores `dy`. It moves in steps no longer than its radius,
+so a long move (knockback, a big `dt`) still ends flush against a wall, or against an opening
+it can't go through (into a blocked room, or under a lintel too low for it). A step that
+still doesn't fit (going under a room too low over it, say) closes in on what stopped it, to
+within `BGE.ROOM_CONTACT_GAP`, then tries the rest along x alone, then z alone.
+`result.blocked` is true when a step was refused (walls only push it back: sliding along one
+isn't blocked). Steps up to `stepUp` are
 taken at once and reported in `result.stepHeight` (up is +, down is -), so a first-person
 camera can ease the eye after them (the body doesn't). `result.landed` is true on the move a fall ends. With
 `gravity` 0, every drop is a step. A walker won't go under a room over a sky room lower than
 its head (checked at its centre).
 
 A flyer (`flying: true`) moves by `dx`, `dy` and `dz`, in steps no longer than its radius so a
-fast move can't cross a wall. A step that doesn't fit is tried along each axis alone.
+fast move can't cross a wall. A step that doesn't fit closes in on what stopped it (to within
+`BGE.ROOM_CONTACT_GAP`), then the rest is tried along each axis alone. An opening into a room
+in its `blockedRooms` stops it like a wall.
 
 `blockedRooms` (a boolean per room) keeps a body out of rooms. For example, a drone that keeps
 to its own rooms:
