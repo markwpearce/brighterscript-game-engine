@@ -39,9 +39,10 @@ namespace BGE
     builds as integer = 0
     ' Depth mips (see updateLevels()): level L (1..levelCount) is the bitmap's far rows with
     ' their height halved L times (width kept), so a span far enough away that it skips rows
-    ' reads their average instead of one that changes as the eye moves. levelRows[L] is how
-    ' many rows of level L were built (from the far edge), levelRegion[L] a one-row region moved
-    ' about it, levelX/Y/W where that region is now.
+    ' reads their average (the nearest row when built off-screen, finishLevels) instead of one
+    ' that changes as the eye moves. levelRows[L] is how many rows of level L were built (from
+    ' the far edge), levelRegion[L] a one-row region moved about it, levelX/Y/W where that
+    ' region is now.
     levelCount as integer = 0
     levelRows = [0] as integer[]
     levelRegion = [invalid] as dynamic[]
@@ -51,7 +52,8 @@ namespace BGE
     ' smallest |surface height - eye height| drawn with it since the bitmap was last built
     ' (1e30: none yet)
     dhSeen as float = 1.0e30
-    ' whether to Finish() the levels as they're drawn (see build())
+    ' whether the levels are built off-screen (see build()): Finish()ed as they're drawn, and
+    ' taking the nearest row rather than averaging (#994)
     finishLevels as boolean = true
     ' BGE.RoomSurfaces' frame count when it last prepared this (see release())
     lastUsedFrame as integer = -1000000
@@ -61,9 +63,12 @@ namespace BGE
     private levelAllocated = [0] as integer[]
     private levelsForBuild as integer = -1
     private levelsAskedFor as integer = 0
+    ' finishLevels when the levels were built: nearest-row levels are redone once a swap follows
+    private levelsFinished as boolean = false
 
     private tile as roRegion
     private sheetRegion as roRegion
+    private sheetStrip as roBitmap
     ' world units one sheet covers (a whole number of tiles)
     private sheetUnits as float = 1
     private texelUnits as float = 1
@@ -126,11 +131,32 @@ namespace BGE
       if invalid = sheet
         return
       end if
-      for row = 0 to tilesY - 1
-        for col = 0 to tilesX - 1
-          sheet.DrawObject(col * tileW, row * tileH, tile)
+      m.sheetStrip = invalid
+      ' a draw per tile up to 256 (a 32 px tile): several sheets can be made in one frame, and
+      ' ~20k draws without a swap drops later ones for good (#1008)
+      if tilesY < 2 or tilesX * tilesY <= 256
+        for row = 0 to tilesY - 1
+          for col = 0 to tilesX - 1
+            sheet.DrawObject(col * tileW, row * tileH, tile)
+          end for
         end for
-      end for
+      else
+        ' a row of tiles, then that row down the sheet: a draw per tile was 65,536 for a 2 px
+        ' tile, and past ~13,000 a device drops the rest, leaving the sheet blank (#994). The
+        ' strip is kept: freed straight after, the sheet came out blank on an Express anyway.
+        strip = CreateObject("roBitmap", {width: tilesX * tileW, height: tileH, alphaEnable: false})
+        if invalid = strip
+          return
+        end if
+        for col = 0 to tilesX - 1
+          strip.DrawObject(col * tileW, 0, tile)
+        end for
+        strip.Finish()
+        m.sheetStrip = strip
+        for row = 0 to tilesY - 1
+          sheet.DrawObject(0, row * tileH, strip)
+        end for
+      end if
       sheet.Finish()
       m.sheetRegion = CreateObject("roRegion", sheet, 0, 0, tilesX * tileW, tilesY * tileH)
       m.sheetUnits = tilesX * tileW * m.texelUnits
@@ -352,7 +378,8 @@ namespace BGE
         return
       end if
       sameBuild = m.levelsForBuild = m.builds
-      if sameBuild and drawDh >= m.levelDh and maxLevels <= m.levelsAskedFor
+      sameFilter = m.levelsFinished = m.finishLevels
+      if sameBuild and sameFilter and drawDh >= m.levelDh and maxLevels <= m.levelsAskedFor
         return
       end if
       finish = m.finishLevels
@@ -388,7 +415,7 @@ namespace BGE
       end for
       count = need.count()
       m.levelsAskedFor = maxLevels
-      if m.levelsForBuild = m.builds and count <= m.levelCount
+      if sameBuild and sameFilter and count <= m.levelCount
         grew = false
         for level = 1 to count
           if (need[level - 1] >> level) > m.levelRows[level]
@@ -448,8 +475,12 @@ namespace BGE
           m.levelW[level] = 1
         end if
         source = CreateObject("roRegion", src, 0, 0, m.maxW, srcRows)
-        ' bilinear at exactly half height averages each pair of rows
-        source.SetScaleMode(1)
+        ' bilinear at exactly half height averages each pair of rows. Not off-screen (finish):
+        ' with no swap after, an Express never freed a bilinear draw's bitmaps, Finish() or not,
+        ' so it takes the nearest row there (#994)
+        if not finish
+          source.SetScaleMode(1)
+        end if
         dest = m.levelBmp[level]
         dest.DrawScaledObject(0, 0, 1.0, 0.5, source)
         if finish
@@ -461,6 +492,7 @@ namespace BGE
       end for
       m.levelCount = built
       m.levelDh = dh
+      m.levelsFinished = finish
       if not sameBuild
         ' from here, this bitmap's surfaces only, so a band once widened narrows again
         m.dhSeen = drawDh
@@ -472,6 +504,7 @@ namespace BGE
     ' even at a size that failed before.
     sub release()
       m.sheetRegion = invalid
+      m.sheetStrip = invalid
       m.bmp = invalid
       m.region = invalid
       m.clearLevels()

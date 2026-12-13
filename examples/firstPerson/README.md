@@ -70,25 +70,32 @@ holding the sound packs, see the script; without it, it only remakes the pistol 
 shots from the machine gun's takes; the rifle's shot is made by hand). Each gun's muzzle flash frames
 (`src/images/flash_<gun>_1-3.webp`): `node tools/make-muzzle-flashes.js`.
 
-Each level is `src/levels/<id>.json` (metres, 32 world units each), in the order
-`src/source/Level/Campaign.bs` lists them: rooms for `BGE.roomsFromData()`, plus the game's own
-`player`, `drones`, `pickups` (health packs, ammo crates, keycards, regen stations, guns and
-boxes of one gun's ammo), `doors`, `lights`, `ambient`, `exit` (the room that ends it),
-`title`, `objective` and `tour` keys (`src/source/Level/ShipLevel.bs`). Rooms marked `"space": true` are untextured sky
-rooms outside the hull, so the skybox shows past the launch pad's railing; `"sky": true` leaves
-a room's ceiling open (the hangar and the habitat's atrium).
+Each level is `src/levels/<id>.rooms.json`, a room level file (the engine's `docs/room-levels.md`;
+metres, 32 world units each), in the order `src/source/Level/Campaign.bs` lists them.
+`ShipLevel` (`src/source/Level/ShipLevel.bs`) loads it with `BGE.RoomLevels.fromFile()` and reads
+the game's data from it: the level's `title`, `objective` and `tour` properties, and its objects:
+the player's `spawn`, the `exit` (the room that ends it), the `light`s and `ambient` light, the
+enemies (`drone`, `rammer`, `heavy`), `pickup`s (health packs, ammo crates, keycards, regen
+stations, guns and boxes of one gun's ammo) and locked `door`s. Rooms whose properties say
+`"space": true` are untextured sky rooms outside the hull, so the skybox shows past the launch
+pad's railing; `"sky": true` leaves a room's ceiling open (the hangar and the habitat's atrium).
 
-All five are generated: `tools/levels/<id>.js` describes each in rectangles (rooms, areas with crates, consoles and pillars cut out of them,
-flights of stairs, windows and wall decals) and `node tools/build-levels.js [id]` writes its
-JSON (see the helpers at the top of the script). Props sit against walls where they can: one in
-the middle of a room cuts it into four rooms, and the walls stage pays for each room in view.
-Their textures are mutantleg's CC0 Zortch packs, converted by
+All five are built by the engine's `bge-rooms` tool: `npm run levels` runs
+`node ../../tools/rooms/cli.mjs build tools/levels/<id>.js -o src/levels/<id>.rooms.json` for each.
+`tools/levels/<id>.js` describes each in rectangles with the tool's level-script helpers (rooms,
+areas with crates, consoles and pillars cut out of them, flights of stairs, windows and wall
+decals) and ends with `shipLevel()` (`tools/ship-objects.js`), which turns the level's player
+start, lights, drones, pickups, doors and tour into the file's objects and properties.
+`npm run validate` checks each file is what its script builds. Props sit against walls where
+they can: one in the middle of a room cuts it into four rooms, and the walls stage pays for each
+room in view. Their textures are mutantleg's CC0 Zortch packs, converted by
 `ZORTCH_DIR=<folder> node tools/prepare-level-textures.js` (see [CREDITS.md](CREDITS.md)).
 
 You walk the ship as `Player` (`src/source/Entities/Player.bs`): 0.35 m radius, eye at 1.6 m,
-steps up to 0.6 m, gravity for bigger drops. It moves room to room only through openings it fits
-(sill no higher than a step, head clear), never into a space room, and slides along walls and
-round door jambs. Left stick or d-pad up/down walks, right stick or d-pad left/right turns.
+steps up to 0.6 m, gravity for bigger drops. Its body is a walking `BGE.RoomBody`: it moves room
+to room only through openings it fits (sill no higher than a step, head clear), never into a
+space room or a locked door, and slides along walls and round door jambs. Left stick or d-pad
+up/down walks, right stick or d-pad left/right turns.
 
 There are four guns, each a model from drummyfish's Oldschool AFPS Weapons (`src/models/`, see
 [CREDITS.md](CREDITS.md)), set out in `src/source/Entities/Weapons.bs`:
@@ -156,7 +163,7 @@ it (the shotgun most, and any gun on a kill), and sprays: it goes a little off t
 longer you keep firing. `GunEffects.bs` draws a short tracer from the muzzle to where it
 landed (orange, or blue ion for the rifle), then sparks and an impact sound there (none on a miss). Shots are hitscan from the eye: the
 nearest `ShotTarget` (the drones extend it and register with `Gun.addTarget()`) whose sphere the ray
-crosses before a wall, floor or ceiling (`ShipLevel.traceShot()`, a walk through the rooms the ray
+crosses before a wall, floor or ceiling (`BGE.RoomLevel.raycast()`, a walk through the rooms the ray
 passes). The HUD (`src/source/Hud.bs`, drawn on the UI canvas inside the title-safe area) shows a
 crosshair (red with four diagonal ticks for a moment on a hit, longer ticks on a kill), the drones
 left, health, and the gun in hand with its magazine and reserve under a mark per gun slot (tall
@@ -169,7 +176,7 @@ sticks, the view slows over a drone near the crosshair and follows it a little w
 Mouse look only gets a lighter slow-down, with no following.
 A shot within a few degrees of a drone bends onto it. With the remote, which has no look up or
 down, the shot also picks the pitch that hits it (DOOM-style vertical auto-aim), so drones above
-or below the eye can be hit. Walls block it by the same `ShipLevel.traceShot()` the shots use,
+or below the eye can be hit. Walls block it by the level's `hasLineOfSight()`, the shots' walk,
 passed as its `lineOfSight` callback: the drones have no colliders for its raycast to find.
 
 ## Pickups, regen stations and locked doors
@@ -190,8 +197,9 @@ Reloading draws from the reserve: the HUD shows the magazine big and the reserve
 0. Firing empty reloads if there's reserve, else only clicks.
 
 A level's `doors` (`{room, key}`) lock door rooms until you have that keycard: the room is
-`ShipLevel.locked`, so the player can't walk into it, shots and drones' sight stop at it, and
-drones don't fly through it (`roomsNear()`). `LockedDoor.bs` fills it with a grey slab banded in
+in `ShipLevel.locked` (rays' `blockedRooms`) and `ShipLevel.closed` (with the space rooms: the
+bodies' `blockedRooms`), so the player can't walk into it, shots and drones' sight stop at it,
+and drones don't fly through it. `LockedDoor.bs` fills it with a grey slab banded in
 the key's colour; walking up with the keycard rolls it up into the lintel and unlocks the room,
 without it you hear a buzz and see which keycard it needs. The HUD shows the keycards you hold,
 top right. The hangar's gantry needs the red keycard (in the cargo store), the habitat's north
@@ -200,14 +208,14 @@ door the blue (in the lab) and the command deck's bridge the yellow (in the armo
 The pickup, regen and door sounds are synthesised by `node tools/make-pickup-sounds.js` (`tools/synth.js` is the tiny synth both sound scripts share).
 
 Drones (`src/source/Entities/Drone.bs`, one shared 14-triangle mesh from `DroneModel.bs`, unlit:
-lighting them cost more than it gave) hover at the spawns in each level's JSON. The mesh is
+lighting them cost more than it gave) hover at the level's `drone` objects. The mesh is
 baked once into 48 views (`BGE.ModelSprites`, 96 px, 64 on an HD canvas), and a drone draws as
 the nearest one while it's small on screen (`modelSpriteMaxPixels`: always up to Medium, beyond
 about 8 m at High, further at Ultra), as a model only up close. While the player is in
 another part of the ship they don't move at all. Once the player is within two openings of a
 drone's room, it bobs while on screen; within 15 m and in sight, or once shot, it turns alert,
 closes to 6-8 m, strafes, and fires a slow phaser bolt (`DroneShot.bs`, 6 m/s, 10 damage) every
-1.5-2.5 s: a bright red-violet streak of two glows with a pink-white flash at its nose and a phaser sound, sparks where it hits a wall, and a hit sound when it hits you. A drone keeps to its room and the rooms joined to it, clear of the walls. Three hits bring one down in a burst of sparks. Down every drone to win; health 0 is death;
+1.5-2.5 s: a bright red-violet streak of two glows with a pink-white flash at its nose and a phaser sound, sparks where it hits a wall, and a hit sound when it hits you. A drone keeps to its room and the rooms joined to it, clear of the walls (a flying `BGE.RoomBody`). Three hits bring one down in a burst of sparks. Down every drone to win; health 0 is death;
 either way OK restarts. On the tour (`tour=1`) the player takes no damage.
 
 Two more kinds extend `Drone` (a level's drone entry takes `type: 'rammer'` or `'heavy'`; the

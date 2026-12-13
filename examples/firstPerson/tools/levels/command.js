@@ -2,7 +2,10 @@
 // briefing room either side, then the bridge: consoles down both sides, windows across its front
 // onto open space, and the helm, a low platform in the middle. Clear the deck and take the helm
 // to win.
-module.exports = ({ room, area }) => {
+const { shipLevel } = require('../ship-objects.js');
+
+module.exports = (lib) => {
+  const { room, area } = lib;
   const lift = { wall: 'liftWall', floorTex: 'pad', ceilingTex: 'lightCeil', tile: [1.3, 2.8] };
   const door = { wall: 'hazard', floorTex: 'grate', ceilingTex: 'ceil' };
 
@@ -61,7 +64,7 @@ module.exports = ({ room, area }) => {
   // open space past the windows (untextured, so the skybox shows)
   room('space north', [-30, -60, 32, -19], { floor: -20, ceiling: 20, sky: true, space: true });
 
-  return {
+  return shipLevel(lib, {
     title: 'COMMAND DECK',
     objective: 'Clear the command deck, then take the helm on the bridge',
     defaults: { wallTileWidth: 2.5, wallTileHeight: 2.5, floorTileSize: 2, ceilingTileSize: 2 },
@@ -115,5 +118,5 @@ module.exports = ({ room, area }) => {
       [1, -4.2, 0, 1], [1, -10, 0, 2.5], [-3.5, -12, 30, 2], [-3.5, -17.5, 0, 2.5], [-3.5, -17.5, -60, 1.5],
       [5.5, -17.5, -90, 3.5], [5.5, -11, 180, 2.5], [1, -10.5, 90, 2], [1, -13.4, 0, 1.5], [1, -13.4, 180, 2]
     ]
-  };
+  });
 };

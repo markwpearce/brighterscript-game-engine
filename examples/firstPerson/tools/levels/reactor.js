@@ -2,7 +2,10 @@
 // off it, then down steps into the sunken reactor chamber: the glowing core in the middle,
 // coolant tanks in the far corners, a raised control platform up a flight of stairs on the west
 // wall. The coolant tunnel behind the core leads to the maintenance lift (the exit).
-module.exports = ({ room, area, stairs }) => {
+const { shipLevel } = require('../ship-objects.js');
+
+module.exports = (lib) => {
+  const { room, area, stairs } = lib;
   const chamberFloor = -1;
   const lift = { wall: 'liftWall', floorTex: 'pad', ceilingTex: 'lightCeil', tile: [1.3, 2.8] };
   const door = { wall: 'hazard', floorTex: 'grate', ceilingTex: 'ceil' };
@@ -61,7 +64,7 @@ module.exports = ({ room, area, stairs }) => {
   });
   room('maintenance lift', [0, -33.6, 2, -31], { floor: chamberFloor, ceiling: chamberFloor + 2.8, ...lift });
 
-  return {
+  return shipLevel(lib, {
     title: 'REACTOR',
     objective: 'Clear the reactor, then reach the maintenance lift behind the core',
     defaults: { wallTileWidth: 2.5, wallTileHeight: 2.5, floorTileSize: 2, ceilingTileSize: 2 },
@@ -112,5 +115,5 @@ module.exports = ({ room, area, stairs }) => {
       [1, -22, -90, 2], [5, -19, 180, 2], [5, -12, 180, 2.5], [5, -12, 0, 2], [5, -19, 0, 2.5],
       [1, -22.6, 0, 2], [1, -32.3, 0, 4], [1, -32.3, 180, 2]
     ]
-  };
+  });
 };

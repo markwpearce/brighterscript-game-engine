@@ -2,7 +2,10 @@
 // garden open to the stars; the hydroponics bay (planter beds under grow lights) to the west,
 // the lab (a bench, a specimen tank) to the east, and north past the crew quarters to the
 // transit lift (the exit).
-module.exports = ({ room, area }) => {
+const { shipLevel } = require('../ship-objects.js');
+
+module.exports = (lib) => {
+  const { room, area } = lib;
   const lift = { wall: 'liftWall', floorTex: 'pad', ceilingTex: 'lightCeil', tile: [1.3, 2.8] };
   const door = { wall: 'hazard', floorTex: 'grate', ceilingTex: 'ceilGrid' };
 
@@ -65,7 +68,7 @@ module.exports = ({ room, area }) => {
   });
   room('transit lift', [0.2, -24.6, 2.2, -22], { floor: 0, ceiling: 2.8, ...lift });
 
-  return {
+  return shipLevel(lib, {
     title: 'HABITAT RING',
     objective: 'Clear the habitat, then take the transit lift north to command',
     defaults: { wallTileWidth: 2.5, wallTileHeight: 2.5, floorTileSize: 2, ceilingTileSize: 2 },
@@ -118,5 +121,5 @@ module.exports = ({ room, area }) => {
       [7, -10.6, 90, 1.5], [1, -14, 0, 2.5], [1, -18.8, 0, 2], [1, -18.8, -90, 1.5], [4.2, -19, -90, 1.5],
       [4.2, -19, 90, 2], [1, -18.8, 0, 1.5], [1.2, -23.3, 0, 2], [1.2, -23.3, 180, 2]
     ]
-  };
+  });
 };

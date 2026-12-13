@@ -30,11 +30,11 @@ end interface
 ' A hovering drone. Idle, it bobs on the spot, and only while the player is within two
 ' openings of its room and it's on screen (otherwise it doesn't move at all, so the renderer can
 ' leave it parked). It turns alert when the player is that near, within alertRange and in sight
-' (a ShipLevel.traceShot() from it to the eye, a few times a second), or when it's shot, then
+' (BGE.RoomLevel.hasLineOfSight() from it to the eye, a few times a second), or when it's shot, then
 ' closes to 6-8 m, strafes, and fires a slow DroneShot every 1.5-2.5 s while it can see the
 ' player; it goes idle once it has lost sight of a player no longer that near. It stays in its
 ' own room and the rooms joined to it by an opening it fits through, and never closer to a wall
-' than its radius. Three hits destroy it, with a spark burst.
+' than its radius (a flying BGE.RoomBody). Three hits destroy it, with a spark burst.
 class Drone extends ShotTarget
 
   ' metres; scaled in onCreate
@@ -65,9 +65,15 @@ class Drone extends ShotTarget
   protected bursts as BGE.ParticleBurstPool
   protected body as BGE.DrawableModel
   protected room = -1
-  ' per room: the player there can wake it; it may fly there
+  ' per room: the player there can wake it
   protected wakeRooms as boolean[]
-  protected moveRooms as boolean[]
+  ' its body in the rooms: a flyer kept out of every room but its own and those joined to it
+  ' (moveHops openings it fits through)
+  protected roomBody as BGE.RoomBody
+  ' sight: out through open space, stopped by locked doors; room set per look
+  protected query as BGE.RoomQueryOptions
+  ' what it looks at (the player's eye, or a rammer's blast point), reused
+  protected sightPoint as BGE.Math.Vector
   ' the height it hovers about (bob is added on top)
   protected baseY = 0.0
   protected bobPhase = 0.0
@@ -92,7 +98,7 @@ class Drone extends ShotTarget
   override sub onCreate(args as roAssociativeArray)
     setup = args as DroneArgs
     m.ship = setup.ship
-    m.level = setup.ship.level.level
+    m.level = setup.ship.roomLevel
     m.player = setup.player
     m.shots = setup.shots
     m.bursts = setup.bursts
@@ -115,8 +121,17 @@ class Drone extends ShotTarget
     if m.room < 0
       m.room = m.level.findRoom(setup.x, setup.y, setup.z)
     end if
-    m.wakeRooms = m.ship.roomsNear(m.room, 2, 0)
-    m.moveRooms = m.ship.roomsNear(m.room, m.moveHops, 2 * m.bodyRadius)
+    ' neither reaches into open space or a locked door (as they are now)
+    m.wakeRooms = m.level.findRoomsNear(m.room, 2, {blockedRooms: m.ship.closed} as BGE.RoomQueryOptions)
+    moveRooms = m.level.findRoomsNear(m.room, m.moveHops, {minOpening: 2 * m.bodyRadius, blockedRooms: m.ship.closed} as BGE.RoomQueryOptions)
+    blocked = [] as boolean[]
+    for each allowed in moveRooms
+      blocked.push(not allowed)
+    end for
+    m.roomBody = m.makeRoomBody(blocked)
+    m.placeRoomBody()
+    m.query = {room: -1, passRooms: m.ship.isSpace, blockedRooms: m.ship.locked} as BGE.RoomQueryOptions
+    m.sightPoint = BGE.Math.VectorOps.create()
     ' out of step with each other
     m.bobPhase = Rnd(0) * 2 * BGE.Math.PI
     m.sightSeconds = Rnd(0) * 0.3
@@ -266,13 +281,12 @@ class Drone extends ShotTarget
     wantY = eyeY + 0.5 * m.unit
     m.baseY += (wantY - m.baseY) * BGE.Math.Min(1, dt * 1.5)
     ny = m.baseY + bob
-    if not m.tryMove(m.position.x + vx * stepSize, ny, m.position.z + vz * stepSize)
-      ' blocked: turn the strafe round, and just keep the height this frame
+    if not m.moveBy(vx * stepSize, ny - m.position.y, vz * stepSize)
+      ' blocked: turn the strafe round; it slid along what stopped it, so hover from the height
+      ' it got to
       m.strafe = -m.strafe
       m.strafeSeconds = 1.5 + Rnd(0) * 1.5
-      if not m.tryMove(m.position.x, ny, m.position.z)
-        m.baseY = m.position.y - bob
-      end if
+      m.baseY = m.position.y - bob
     end if
 
     m.fireSeconds -= dt
@@ -282,71 +296,48 @@ class Drone extends ShotTarget
     end if
   end sub
 
-  ' Moves to (x, y, z) if that's in a room it may fly in, clear of the floor, ceiling and every
-  ' wall at its height by its radius. Steps are at most the radius, and a wall it can't fit past
-  ' is in the room it's in, so it can't cross a wall.
-  protected function tryMove(x as float, y as float, z as float) as boolean
-    found = m.fits(x, y, z)
-    if found < 0
-      return false
+  ' Its body: a flying sphere of bodyRadius, kept out of the `blocked` rooms.
+  '
+  ' @param {boolean[]} blocked per room: true where it may not go
+  ' @return {BGE.RoomBody}
+  protected function makeRoomBody(blocked as boolean[]) as BGE.RoomBody
+    return new BGE.RoomBody({radius: m.bodyRadius, flying: true, blockedRooms: blocked} as BGE.RoomBodyOptions)
+  end function
+
+  ' Puts the body where the drone is, in its spawn room (placeAt() looks the room up again, and
+  ' where rooms overlap it could find another, or a blocked one).
+  protected sub placeRoomBody()
+    m.roomBody.placeAt(m.level, m.position)
+    if m.room >= 0
+      m.roomBody.room = m.room
     end if
-    m.position.x = x
-    m.position.y = y
-    m.position.z = z
-    m.room = found
-    return true
+  end sub
+
+  ' Flies by (dx, dy, dz) through the rooms it may enter, clear of floors, ceilings and walls by
+  ' its radius, sliding along whatever is in the way (BGE.RoomLevel.moveAndSlide()).
+  '
+  ' @param {float} dx
+  ' @param {float} dy
+  ' @param {float} dz
+  ' @return {boolean} false if the whole move didn't fit (it slid, or stayed put)
+  protected function moveBy(dx as float, dy as float, dz as float) as boolean
+    result = m.level.moveAndSlide(m.roomBody, dx, dy, dz)
+    m.position.x = result.x
+    m.position.y = result.y
+    m.position.z = result.z
+    m.room = result.room
+    return not result.blocked
   end function
 
   ' The room (x, y, z) is in if the drone may fly there and fits there (clear of the floor,
   ' ceiling and every wall at its height by its radius), else -1.
+  '
+  ' @return {integer}
   protected function fits(x as float, y as float, z as float) as integer
-    level = m.level
-    r = m.bodyRadius
-    found = level.findRoom(x, y, z, m.room)
-    if found < 0
-      return -1
-    end if
-    if not m.moveRooms[found]
-      return -1
-    end if
-    if y - r < level.roomFloor[found]
-      return -1
-    end if
-    if y + r > level.roomCeiling[found] and not level.roomSky[found]
-      return -1
-    end if
-    first = level.roomFirstSegment[found]
-    for s = first to first + level.roomSegmentCount[found] - 1
-      if level.segmentPortal[s] < 0
-        seg = level.segments[s]
-        if seg.top > y - r and seg.bottom < y + r
-          ' distance from the point to the segment
-          qx = seg.bx - seg.ax
-          qz = seg.bz - seg.az
-          px = x - seg.ax
-          pz = z - seg.az
-          t = 0.0
-          len2 = qx * qx + qz * qz
-          if len2 > 0
-            t = (px * qx + pz * qz) / len2
-            if t < 0
-              t = 0
-            else if t > 1
-              t = 1
-            end if
-          end if
-          ex = px - qx * t
-          ez = pz - qz * t
-          if ex * ex + ez * ez < r * r
-            return -1
-          end if
-        end if
-      end if
-    end for
-    return found
+    return m.level.fits(m.roomBody, x, y, z)
   end function
 
-  ' Looks for the player a few times a second (a traceShot() from it to the eye): within
+  ' Looks for the player a few times a second (hasLineOfSight() from it to the eye): within
   ' alertRange, in sight and near enough to wake it, it turns alert; alert, it stays so until it
   ' has lost sight of a player who is no longer that near.
   '
@@ -360,14 +351,14 @@ class Drone extends ShotTarget
     who = m.player
     dx = who.position.x - m.position.x
     dz = who.position.z - m.position.z
-    dy = who.feetY + who.eyeHeight - m.position.y
     flat = sqr(dx * dx + dz * dz)
     m.seesPlayer = false
     if flat <= m.alertRange or m.alert
-      dist = sqr(flat * flat + dy * dy)
-      if dist > 0
-        m.seesPlayer = m.ship.traceShot(m.room, m.position.x, m.position.y, m.position.z, dx / dist, dy / dist, dz / dist, dist) >= dist - 1
-      end if
+      m.sightPoint.x = who.position.x
+      m.sightPoint.y = who.feetY + who.eyeHeight
+      m.sightPoint.z = who.position.z
+      m.query.room = m.room
+      m.seesPlayer = m.level.hasLineOfSight(m.position, m.sightPoint, m.query)
     end if
     near = m.wakeRooms[who.room]
     if m.seesPlayer and near and flat <= m.alertRange
@@ -392,6 +383,8 @@ class Drone extends ShotTarget
       end if
     end if
     m.position.y = m.baseY + bob * m.bobScale
+    ' the body follows the bob without a move (both ends were checked to fit)
+    m.roomBody.y = m.position.y
   end sub
 
   ' Turns alert; from idle it sounds (not again for 8 s, so dodging in and out of view doesn't

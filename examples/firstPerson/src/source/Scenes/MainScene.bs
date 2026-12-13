@@ -21,6 +21,7 @@ import "../Entities/Weapons.bs"
 import "../Hud.bs"
 import "../Level/Campaign.bs"
 import "../Level/ShipLevel.bs"
+import "../Level/SpriteBakes.bs"
 import "../ShipDebugPanel.bs"
 import "../ShipPauseMenu.bs"
 
@@ -128,8 +129,61 @@ class MainScene extends BGE.GameScene
     m.name = "MainScene"
   end sub
 
+  ' Builds the level and queues a bake, one a frame, of its enemies' and pickups' sprites not baked
+  ' yet (SpriteBakes.bs).
+  override sub onLoad(loader as BGE.AssetLoader, args as roAssociativeArray)
+    params = new BGE.LaunchParams(args)
+    levels = campaignLevels()
+    m.levelIndex = params.getInt("level", 1, 1, levels.count()) - 1
+    fit = {
+      verticalFit: BGE.WallTextureFit.repeat,
+      verticalAnchor: BGE.WallVerticalAnchor.world,
+      horizontalFit: BGE.WallTextureFit.repeat,
+      horizontalAnchor: BGE.WallHorizontalAnchor.world
+    } as BGE.WallTextureFitOptions
+    if params.getString("fit") = "stretch"
+      fit = {} as BGE.WallTextureFitOptions
+    end if
+    m.ship = new ShipLevel(m, fit, "pkg:/levels/" + levels[m.levelIndex] + ".rooms.json")
+    if not m.ship.ok
+      return
+    end if
+    queue = {game: m.game, bakes: [], next: 0} as SpriteBakeQueue
+    queued = {}
+    for each spawn in m.ship.droneSpawns
+      m.queueSpriteBake(queue, queued, "enemy", spawn.kind)
+    end for
+    for each spot in m.ship.pickups
+      ' WeaponPickup's model keys
+      if spot.kind = "weapon"
+        m.queueSpriteBake(queue, queued, "pickup", spot.weapon)
+      else if spot.kind = "ammo" and spot.weapon <> ""
+        m.queueSpriteBake(queue, queued, "pickup", "ammo_" + spot.weapon)
+      end if
+    end for
+    ' one step, one bake a call: all in one frame made a Roku Ultra drop every draw after (#1008)
+    if queue.bakes.count() > 0
+      loader.addStep(bakeSpritesStep, queue, queue.bakes.count(), true)
+    end if
+  end sub
+
+  ' Adds a model's sprites (SpriteBakes.bs) to the queue, unless they're baked or queued.
+  private sub queueSpriteBake(queue as SpriteBakeQueue, queued as roAssociativeArray, kind as string, model as string)
+    if queued.doesExist(model)
+      return
+    end if
+    queued[model] = true
+    if kind = "enemy" and invalid <> enemySprites(model)
+      return
+    end if
+    if kind = "pickup" and invalid <> pickupSprites(model)
+      return
+    end if
+    queue.bakes.push({kind: kind, model: model} as SpriteBake)
+  end sub
+
   override sub onCreate(args as roAssociativeArray)
-    ' entered again to restart: start clean
+    ' entered again to restart: start clean (onLoad() built the level)
     m.sceneArgs = args
     m.player = invalid
     m.droneCount = 0
@@ -145,8 +199,6 @@ class MainScene extends BGE.GameScene
     m.noticeSeconds = 99
     m.exitOpen = false
     params = new BGE.LaunchParams(args)
-    levels = campaignLevels()
-    m.levelIndex = params.getInt("level", 1, 1, levels.count()) - 1
     m.startHealth = params.getFloat("health", 100)
     m.startLoadout = params.getString("loadout")
     if m.startLoadout = ""
@@ -156,17 +208,7 @@ class MainScene extends BGE.GameScene
     skyRegion = CreateObject("roRegion", skyBmp, 0, 0, skyBmp.GetWidth(), skyBmp.GetHeight())
     m.addDrawable("sky", new BGE.DrawableSkybox(m, skyRegion))
 
-    fit = {
-      verticalFit: BGE.WallTextureFit.repeat,
-      verticalAnchor: BGE.WallVerticalAnchor.world,
-      horizontalFit: BGE.WallTextureFit.repeat,
-      horizontalAnchor: BGE.WallHorizontalAnchor.world
-    } as BGE.WallTextureFitOptions
-    if params.getString("fit") = "stretch"
-      fit = {} as BGE.WallTextureFitOptions
-    end if
-    m.ship = new ShipLevel(m, fit, "pkg:/levels/" + levels[m.levelIndex] + ".json")
-    if not m.ship.ok
+    if invalid = m.ship or not m.ship.ok
       return
     end if
     m.metre = m.ship.metre
@@ -198,9 +240,10 @@ class MainScene extends BGE.GameScene
     x = start.x
     z = start.z
     heading = start.heading
-    m.floorY = 0
+    m.floorY = start.y
     at = params.getString("at")
     if at <> ""
+      m.floorY = 0
       ' ":" too, for deep links that split on commas (brs-cli's -k)
       parts = at.replace(":", ",").split(",")
       if parts.count() >= 2
@@ -440,19 +483,13 @@ class MainScene extends BGE.GameScene
     end for
     spawns = m.ship.droneSpawns
     core = invalid as roRegion
-    ' per kind, its sprites; a failed bake isn't tried again until the next level
-    kindSprites = {}
-    tried = {}
     for i = 0 to spawns.count() - 1
       if (only < 0 and i < count) or i = only
         spawn = spawns[i]
         kind = spawn.kind
         model = m.game.get3dModel(kind)
-        if not tried.doesExist(kind)
-          tried[kind] = true
-          kindSprites[kind] = m.enemySprites(kind, model)
-        end if
-        args = {ship: m.ship, player: m.player, model: model, sprites: kindSprites[kind], x: spawn.x, y: spawn.y, z: spawn.z, room: spawn.room, shots: shots, bursts: m.bursts, flash: flash} as HeavyArgs
+        ' baked in onLoad()
+        args = {ship: m.ship, player: m.player, model: model, sprites: enemySprites(kind), x: spawn.x, y: spawn.y, z: spawn.z, room: spawn.room, shots: shots, bursts: m.bursts, flash: flash} as HeavyArgs
         if kind = "heavy"
           if invalid = core
             core = makeHeavyCoreGlow()
@@ -476,36 +513,6 @@ class MainScene extends BGE.GameScene
       return new Heavy(m.game)
     end if
     return new Drone(m.game)
-  end function
-
-  ' A kind of drone's baked views (the "drone", "rammer" or "heavy" model's), drawn instead of the
-  ' mesh while one is small on screen (always, up to Medium: see modelSpriteMaxPixels). Baked
-  ' the first time a level has one and kept for every level after: 48 views, ~1.8 MB each kind
-  ' at 96 px, or ~0.8 MB at 64 px on an HD canvas (a Roku Express has 64 MB in all). Drones
-  ' mostly float above the eye, so their rows lean toward looking up at them; the heavy drives on
-  ' the floor, so its rows look down. Out of texture
-  ' memory, invalid: they draw their mesh, and the next level tries again.
-  private function enemySprites(kind as string, model as BGE.Model3d) as BGE.ModelSprites
-    globals = GetGlobalAA()
-    key = "enemySprites_" + kind
-    sprites = globals[key]
-    if invalid <> sprites
-      return sprites
-    end if
-    cell = 96
-    if m.game.canvas.bitmap.GetHeight() <= 720
-      cell = 64
-    end if
-    elevations = [-40.0, -18.0, 6.0]
-    if kind = "heavy"
-      elevations = [0.0, 18.0, 40.0]
-    end if
-    baked = new BGE.ModelSprites(m.game, model, {cell: cell, elevations: elevations})
-    if not baked.ok
-      return invalid
-    end if
-    globals[key] = baked
-    return baked
   end function
 
   ' Watches for the exit opening (every drone down) and the end: the player in the open exit
