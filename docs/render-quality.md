@@ -133,7 +133,7 @@ so the skyline and far torches stay put. Between 1 and 2 they ramp in smoothly f
 distance, so nudging either setting just past 1 nudges the reach rather than doubling it: at
 half scale, a reach of 1.5 goes 2.5x the halved draw distance (1.25x the full one).
 A reach of 1 or less stays within the shorter distance. While the draw distance eases after a
-change of scale, they hold still rather than easing with it. On an Express, this takes a frame in thirdPerson's
+change of scale, a reach of 2 or more holds still rather than easing with it. On an Express, this takes a frame in thirdPerson's
 town from ~155 ms to ~130 ms.
 
 Change it with `game.setDrawDistanceScale()`, e.g. from a player's draw distance setting,
