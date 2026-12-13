@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Converts the Zortch textures the levels use (every src/levels/*.json "textures" map) to
-// src/textures/<name>.webp: 256 px for walls, 128 px for textures only used on floors and
+// Converts the Zortch textures the levels use (every src/levels/*.rooms.json "textures" map, each
+// "../textures/<name>.webp") to src/textures/<name>.webp: 256 px for walls, 128 px for textures only used on floors and
 // ceilings. One with no source in the packs is left as it is (it must already be there).
 //
 //   ZORTCH_DIR=.../textures node tools/prepare-level-textures.js
@@ -29,7 +29,7 @@ const OUT = path.join(EXAMPLE_DIR, 'src', 'textures');
 (async () => {
   // file -> whether any level uses it on a wall
   const files = new Map();
-  for (const f of fs.readdirSync(LEVELS).filter((n) => n.endsWith('.json'))) {
+  for (const f of fs.readdirSync(LEVELS).filter((n) => n.endsWith('.rooms.json'))) {
     const level = JSON.parse(fs.readFileSync(path.join(LEVELS, f), 'utf8'));
     const names = level.textures || {};
     const onWall = new Set();
@@ -39,7 +39,9 @@ const OUT = path.join(EXAMPLE_DIR, 'src', 'textures');
         if (e.wallTexture) onWall.add(e.wallTexture);
       }
     }
-    for (const [name, file] of Object.entries(names)) {
+    for (const [name, texturePath] of Object.entries(names)) {
+      // a path relative to the level file: ../textures/<file>.webp
+      const file = path.basename(texturePath, '.webp');
       files.set(file, (files.get(file) || false) || onWall.has(name));
     }
   }
