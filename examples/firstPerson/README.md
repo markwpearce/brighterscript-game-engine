@@ -1,7 +1,7 @@
 # First Person
 
-A first-person spaceship shooter on BGE room levels (#477): a five-level campaign (#939) from
-your ship through a docking hangar, a reactor, a habitat and a command deck. Shoot every drone
+A first-person spaceship shooter on BGE room levels (#477): a six-level campaign (#939) from
+your ship through a docking hangar, a habitat, the coolant tunnels, a reactor and a command deck. Shoot every drone
 (three hits each), rammer and tracked heavy to open a level's exit, a lift or hatch, then walk
 into it for the next level, keeping your health, guns and ammo; after the last the campaign is
 won. You start with a pistol and pick up a shotgun, a rifle and a machine gun on the way, and
@@ -44,7 +44,7 @@ title-safe area, and only exist while shown. It doesn't step while the pause men
 
 ## Launch params
 
-`level=<1-5>` starts at that level of the campaign (1 the ship); `health=<n>` starts with that
+`level=<1-6>` starts at that level of the campaign (1 the ship); `health=<n>` starts with that
 much, `weapons=all` with every gun and full ammo, `weapon=<pistol|shotgun|rifle|machinegun>`
 holding that one, and `ammo=<n>` (in the magazine) / `reserve=<n>` (carried) with that much for
 the held gun (a death replays the level with what it started with);
@@ -79,7 +79,7 @@ stations, guns and boxes of one gun's ammo) and locked `door`s. Rooms whose prop
 `"space": true` are untextured sky rooms outside the hull, so the skybox shows past the launch
 pad's railing; `"sky": true` leaves a room's ceiling open (the hangar and the habitat's atrium).
 
-All five are built by the engine's `bge-rooms` tool: `npm run levels` runs
+All six are built by the engine's `bge-rooms` tool: `npm run levels` runs
 `node ../../tools/rooms/cli.mjs build tools/levels/<id>.js -o src/levels/<id>.rooms.json` for each.
 `tools/levels/<id>.js` describes each in rectangles with the tool's level-script helpers (rooms,
 areas with crates, consoles and pillars cut out of them, flights of stairs, windows and wall
