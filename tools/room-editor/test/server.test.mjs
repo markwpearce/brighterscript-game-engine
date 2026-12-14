@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
 import { createEditorServer, listen } from '../server.mjs';
 
 async function start(t, options = {}) {
@@ -87,4 +88,28 @@ test('play without --roku says how to set it', async (t) => {
   const played = await fetch(`${base}/api/play`, { method: 'POST' });
   assert.equal(played.status, 400);
   assert.match(await played.text(), /--roku/);
+});
+
+// a request with headers fetch won't let a page set (Host)
+function raw(port, method, route, headers) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method, path: route, headers }, (res) => {
+      res.resume();
+      res.on('end', () => resolve(res.statusCode));
+    });
+    req.on('error', reject);
+    req.end('{}');
+  });
+}
+
+test('saves and plays only for the editor page: not another site, nor a rebound host name', async (t) => {
+  const { base, calls, port, file } = await start(t, { roku: '10.0.0.9' });
+  assert.equal(await raw(port, 'POST', '/api/play', { origin: 'http://evil.example' }), 403);
+  assert.equal(await raw(port, 'POST', '/api/play', { host: `evil.example:${port}` }), 403);
+  assert.equal(await raw(port, 'PUT', '/api/level', { host: `evil.example:${port}` }), 403);
+  assert.deepEqual(calls, []);
+  assert.equal(fs.existsSync(file), false);
+  assert.equal(await raw(port, 'POST', '/api/play', { host: `localhost:${port}`, origin: `http://localhost:${port}` }), 200);
+  // the level's full path isn't handed out
+  assert.equal('path' in (await (await fetch(`${base}/api/level`)).json()), false);
 });

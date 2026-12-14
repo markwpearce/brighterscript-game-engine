@@ -32,6 +32,23 @@ const TYPES = {
 // what /files/ serves (it's open to the LAN, for the Roku): levels and images only
 const FILE_TYPES = new Set(['.json', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp']);
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+const LOCAL_NAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+// Whether a request may save or play: from this computer, to a local host name (not a
+// rebound one), and from the editor's own page if from a page at all (another site's
+// page can post here too)
+function fromEditor(req) {
+  if (!LOOPBACK.has(req.socket.remoteAddress)) {
+    return false;
+  }
+  const host = req.headers.host || '';
+  const name = host.replace(/:\d+$/, '').toLowerCase();
+  if (!LOCAL_NAMES.has(name)) {
+    return false;
+  }
+  const origin = req.headers.origin;
+  return origin === undefined || origin.toLowerCase() === `http://${host.toLowerCase()}`;
+}
 
 // The first non-internal IPv4 address, for URLs the Roku can reach
 export function lanAddress() {
@@ -68,7 +85,7 @@ export function createEditorServer(options) {
     try {
       const url = new URL(req.url, 'http://localhost');
       const route = decodeURIComponent(url.pathname);
-      const local = LOOPBACK.has(req.socket.remoteAddress);
+      const local = fromEditor(req);
       if (req.method === 'GET' && (route === '/' || route === '/index.html')) {
         return sendFile(res, path.join(TOOLS_DIR, 'room-editor/app/index.html'));
       }
@@ -80,7 +97,7 @@ export function createEditorServer(options) {
       }
       if (route === '/api/level' && req.method === 'GET') {
         const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : formatLevel(newLevel());
-        return send(res, 200, JSON.stringify({ text, file: path.basename(file), path: file, levelPath, version: state.version, roku: !!options.roku, levelUrl: levelUrl() }), TYPES['.json']);
+        return send(res, 200, JSON.stringify({ text, file: path.basename(file), levelPath, version: state.version, roku: !!options.roku, levelUrl: levelUrl() }), TYPES['.json']);
       }
       if (route === '/api/level' && req.method === 'PUT') {
         if (!local) {
