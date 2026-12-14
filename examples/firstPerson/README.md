@@ -30,6 +30,12 @@ After the last level comes the epilogue, then the run's final stats: time, enemi
 deaths (counted from the level a Continue starts on). A retry after a death skips the briefing,
 and so do launch-param test runs; `briefing=<level>` opens one, and `briefing=end` the epilogue.
 
+Each level hides a crew log, a datapad (`type: 'log'` in a level's pickups, one at most): walking
+over it pauses the game and opens it to read (`src/source/Comms/CrewLogs.bs`). Logs found are
+saved (registry `driftProtocol`, kept by a new game; test runs don't count) and can be read again
+from Crew Logs on the title screen; the final stats count them. `foundLogs=1` marks them all
+found.
+
 ## Run it
 
 From the repo root, `npm run run-example -- firstPerson [key=value ...]` builds, sideloads and

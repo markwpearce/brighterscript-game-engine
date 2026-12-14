@@ -1,5 +1,5 @@
-# Renders the pickups' billboards: a health case, an open ammo can of brass rounds and a keycard
-# in each key colour, modelled here, lit and rendered with Cycles from a little above, then
+# Renders the pickups' billboards: a health case, an open ammo can of brass rounds, a keycard
+# in each key colour and a crew log's datapad, modelled here, lit and rendered with Cycles from a little above, then
 # trimmed and set on the bottom edge of a 128 px square (Pickup.bs anchors them there). Also the
 # shots' glows (a drone's plasma bolt, the guns' tracer, the rifle's ion tracer): 64 px, centred. Blender 5:
 #
@@ -154,6 +154,26 @@ def key(rgb):
     pivot.rotation_euler = (math.radians(-22), 0, math.radians(30))
 
 
+def log():
+    # a crew datapad stood on its short edge, its green screen lit with lines of text
+    case = mat("padCase", (0.16, 0.18, 0.2), rough=0.45, metal=0.3)
+    rim = mat("padRim", (0.95, 0.62, 0.1), rough=0.35, coat=0.4)
+    screen = mat("padScreen", (0.05, 0.3, 0.12), rough=0.2, emit=2.5)
+    text = mat("padText", (0.55, 1.0, 0.6), rough=0.2, emit=6.0)
+    w, h, t = 0.26, 0.34, 0.03
+    parts = [box((w, t, h), (0, 0, h / 2), case, bevel=0.015, segments=4)]
+    parts.append(box((w * 1.02, t * 0.6, 0.02), (0, 0, h * 0.97), rim, bevel=0.006))
+    parts.append(box((w * 0.8, 0.003, h * 0.68), (0, -t / 2 - 0.002, h * 0.56), screen))
+    for i, width in enumerate((0.7, 0.55, 0.65, 0.4, 0.6)):
+        parts.append(box((w * 0.8 * width * 0.9, 0.002, 0.012), (-w * 0.8 * (1 - width) * 0.45, -t / 2 - 0.004, h * (0.82 - i * 0.1)), text))
+    parts.append(box((0.04, 0.003, 0.02), (0, -t / 2 - 0.002, h * 0.1), rim, bevel=0.004))
+    pivot = bpy.data.objects.new("lean", None)
+    bpy.context.scene.collection.objects.link(pivot)
+    for o in parts:
+        o.parent = pivot
+    pivot.rotation_euler = (math.radians(-18), 0, math.radians(25))
+
+
 def glow(core_rgb, halo_rgb, seed):
     """A white-hot core in a wispy halo: two emissive spheres, the outer one fading out to its
     rim and broken up by noise."""
@@ -303,7 +323,7 @@ def render(name, build, size, is_glow=False):
 
 def main():
     a = args()
-    jobs = {"pickup_health": health, "pickup_ammo": ammo}
+    jobs = {"pickup_health": health, "pickup_ammo": ammo, "pickup_log": log}
     for color, rgb in KEY_COLORS.items():
         jobs["pickup_key_" + color] = (lambda rgb=rgb: key(rgb))
     glows = {
