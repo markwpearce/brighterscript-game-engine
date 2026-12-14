@@ -93,6 +93,8 @@ module.exports = (lib) => {
       { x: 11.3, y: 5.4, z: -16.6, radius: 6, color: '60FFB0', intensity: 1.3 }
     ],
     pickups: [
+      // the level's crew log (src/source/Comms/CrewLogs.bs)
+      { type: 'log', x: -2.2, z: -17.2, floor: 3 },
       { type: 'ammo', x: -1.4, z: -9 },
       { type: 'key', color: 'red', x: -9.6, z: -3.6 },
       { type: 'health', x: 9.8, z: -5.6 },

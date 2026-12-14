@@ -24,4 +24,5 @@
 | `tools/levels/*.js`, `tools/ship-objects.js`, `tools/test/*.test.mjs`, `tools/prepare-level-textures.js`, `src/levels/ship.rooms.json`, `hangar.rooms.json`, `reactor.rooms.json`, `habitat.rooms.json`, `command.rooms.json` (built by `bge-rooms` from `tools/levels/*.js`: `npm run levels`) | - | made for this repo | - |
 | `src/sounds/rammer_charge.wav`, `rammer_blast.wav`, `heavy_ping.wav`, `heavy_vent.wav` (synthesised by `tools/make-enemy-sounds.js`), `tools/make-enemy-sounds.js`, `tools/synth.js` | - | made for this repo | - |
 | `src/sounds/pickup_health.wav`, `pickup_ammo.wav`, `pickup_key.wav`, `regen.wav`, `door_open.wav`, `door_locked.wav` (synthesised by `tools/make-pickup-sounds.js`), `tools/make-pickup-sounds.js` | - | made for this repo | - |
+| `src/sounds/log_open.wav` (`beacon_5.wav`, mono 16 kHz) | dklon | CC-BY 3.0 | [Beacons](https://opengameart.org/content/beacons) |
 | `src/sounds/comms_open.wav`, `archon_static.wav` (synthesised by `tools/make-comms-sounds.js`), `tools/make-comms-sounds.js` | - | made for this repo | - |
