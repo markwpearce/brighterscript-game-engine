@@ -50,16 +50,27 @@ function fromEditor(req) {
   return origin === undefined || origin.toLowerCase() === `http://${host.toLowerCase()}`;
 }
 
-// The first non-internal IPv4 address, for URLs the Roku can reach
-export function lanAddress() {
-  for (const list of Object.values(os.networkInterfaces())) {
-    for (const entry of list || []) {
-      if (entry.family === 'IPv4' && !entry.internal) {
-        return entry.address;
-      }
+const ipv4 = (address) => {
+  const parts = String(address).split('.').map(Number);
+  return parts.length === 4 && parts.every((n) => Number.isInteger(n) && n >= 0 && n <= 255) ? ((parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]) >>> 0 : null;
+};
+
+// This computer's IPv4 address for URLs the Roku can reach: the one on the Roku's subnet when
+// `roku` is an IPv4 address (a computer on two networks has one per network), else the first
+// non-internal one
+export function lanAddress(roku = null, interfaces = os.networkInterfaces()) {
+  const entries = Object.values(interfaces).flatMap((list) => list || []).filter((e) => (e.family === 'IPv4' || e.family === 4) && !e.internal);
+  const target = ipv4(roku);
+  if (target !== null) {
+    const same = entries.find((e) => {
+      const mask = ipv4(e.netmask);
+      return mask !== null && ((ipv4(e.address) & mask) >>> 0) === ((target & mask) >>> 0);
+    });
+    if (same) {
+      return same.address;
     }
   }
-  return '127.0.0.1';
+  return entries.length ? entries[0].address : '127.0.0.1';
 }
 
 const inside = (dir, target) => target === dir || target.startsWith(dir + path.sep);
@@ -76,7 +87,7 @@ export function createEditorServer(options) {
   const cwd = process.cwd();
   const root = path.resolve(options.root || (inside(cwd, file) ? cwd : path.dirname(file)));
   const state = { version: 0, port: 0 };
-  const host = options.host || lanAddress();
+  const host = options.host || lanAddress(options.roku);
   const levelPath = filesPath(root, file);
   const levelUrl = () => `http://${host}:${state.port}${levelPath}`;
   const ecp = options.ecp || sendEcp;

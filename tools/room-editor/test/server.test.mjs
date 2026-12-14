@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { createEditorServer, listen } from '../server.mjs';
+import { createEditorServer, listen, lanAddress } from '../server.mjs';
 
 async function start(t, options = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'room-editor-'));
@@ -112,4 +112,16 @@ test('saves and plays only for the editor page: not another site, nor a rebound 
   assert.equal(await raw(port, 'POST', '/api/play', { host: `localhost:${port}`, origin: `http://localhost:${port}` }), 200);
   // the level's full path isn't handed out
   assert.equal('path' in (await (await fetch(`${base}/api/level`)).json()), false);
+});
+
+test('the address for the Roku is the one on its network', () => {
+  const interfaces = {
+    lo0: [{ family: 'IPv4', address: '127.0.0.1', netmask: '255.0.0.0', internal: true }],
+    en0: [{ family: 'IPv4', address: '10.0.5.2', netmask: '255.255.255.0', internal: false }],
+    en9: [{ family: 'IPv4', address: '10.0.41.9', netmask: '255.255.255.0', internal: false }]
+  };
+  assert.equal(lanAddress('10.0.41.20', interfaces), '10.0.41.9');
+  assert.equal(lanAddress('172.16.1.1', interfaces), '10.0.5.2');
+  assert.equal(lanAddress('my-roku.local', interfaces), '10.0.5.2');
+  assert.equal(lanAddress(null, interfaces), '10.0.5.2');
 });
