@@ -9,6 +9,7 @@ import * as ops from './ops.mjs';
 import { copySelection, parseClip, pasteClip, describeClip, clipCentre } from './clipboard.mjs';
 import { snapValue, storeyRooms } from './geometry.mjs';
 import { selectionOf, roomsOf, objectsOf } from './selection.mjs';
+import { setupSplitters } from './splitters.mjs';
 import { parseLevel, formatLevel } from '../../rooms/format.mjs';
 
 const TOOL_KEYS = { v: 'select', r: 'room', a: 'area', s: 'stairs', p: 'poly', e: 'edge', o: 'object', t: 'paint' };
@@ -22,6 +23,7 @@ async function boot() {
   const levelUrl = new URL(info.levelPath, location.href).href;
   document.title = `${info.file} - room editor`;
 
+  setupSplitters();
   const planCanvas = $('plan');
   planCanvas.tabIndex = 0;
   const plan = new PlanView(planCanvas, doc, ui);
