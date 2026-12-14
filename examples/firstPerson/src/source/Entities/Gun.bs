@@ -37,6 +37,8 @@ interface GunArgs extends roAssociativeArray
   room as integer
   ' print how long each bake took
   logBakes as boolean
+  ' seconds each muzzle flash shows (0.06 normally; longer to look at it)
+  flashHold as float
   ' help aim at the drones (BGE.AimAssist)
   aimAssist as boolean
   ' overrides for the assist's options, e.g. friction from a launch param
@@ -131,6 +133,7 @@ class Gun extends BGE.GameEntity
   private relight = false
   private showArms = true
   private logBakes = false
+  private flashHold = 0.06
   ' "model" look: the model, drawn live, and its offset at rest
   private model as BGE.DrawableModel = invalid
   ' "sprite" look: the model baked into an image, and whether that's lit
@@ -141,12 +144,11 @@ class Gun extends BGE.GameEntity
   ' shots' rays: out through open space, stopped by locked doors (the ship's own arrays, so an
   ' unlocked door lets them through); `room` is set before each shot
   private shotQuery as BGE.RoomQueryOptions
-  ' the flash frames (one shown a shot, at random), the one showing, and its spot at rest
+  ' the gun in hand's flash frames, a run of frames per muzzle (addFlashes()), the one showing at
+  ' each muzzle, and each muzzle at rest (camera space)
   private flashes = [] as BGE.Image[]
-  private muzzleFlash as BGE.Image = invalid
-  private flashOffsetX = 0.0
-  private flashOffsetY = 0.0
-  private flashOffsetZ = 0.0
+  private shownFlashes = [] as BGE.Image[]
+  private muzzles = [] as BGE.Math.Vector[]
   ' Medium quality and up: a warm light at the muzzle while the flash shows
   private flashLight as BGE.PointLight = invalid
   ' the arms' image, drawn over the gun, its bitmap's name and its offset at rest
@@ -174,8 +176,6 @@ class Gun extends BGE.GameEntity
   private range = 0.0
   ' the distance along the ray to the target nearestTarget() last returned
   private lastHitDistance = 0.0
-  ' the flash frames' width in pixels, for sizing them per gun
-  private flashPixels = 1
   private unit = 32.0
   ' seconds to lower the gun out of view, and as long to raise the next
   private switchHalf = 0.2
@@ -236,45 +236,65 @@ class Gun extends BGE.GameEntity
     ' not on the live model: it tips on recoil and reloading, which a flat image can't follow
     m.showArms = setup.arms and m.look <> "model"
     m.logBakes = setup.logBakes
+    if setup.flashHold > 0
+      m.flashHold = setup.flashHold
+    end if
     if m.lit
       m.roomZones = BGE.roomLightZones(m.ship.roomLevel, m.ship.lights, 1.6 * u)
     end if
     if m.look <> "none"
-      m.addFlashes()
+      m.addFlashLight()
     end if
     m.takeUp()
   end sub
 
-  ' The muzzle flash frames (sized per gun in takeUp()) and their light.
-  private sub addFlashes()
-    for i = 1 to 3
-      name = "muzzle_" + i.toStr()
-      bitmap = m.game.getBitmap(name, false)
-      if invalid = bitmap
-        m.game.loadBitmap(name, "pkg:/images/" + name + ".webp")
-        bitmap = m.game.getBitmap(name)
-      end if
-      if invalid <> bitmap
-        flash = new BGE.Image(invalid, CreateObject("roRegion", bitmap, 0, 0, bitmap.GetWidth(), bitmap.GetHeight()), {regionId: name})
-        flash.setAnchor(0.5, 0.5)
-        ' in front of the gun: the sprite stands at the gun's middle, nearer than the muzzle
-        flash.sortBias = m.unit
-        flash.isShaded = false
-        ' half see-through: the pixel art reads as light, not a solid shape
-        flash.alpha = 128
-        flash.enabled = false
-        flash.offset = BGE.Math.VectorOps.create()
-        m.flashPixels = bitmap.GetWidth()
-        m.game.getViewLayer().add(flash)
-        m.flashes.push(flash)
+  ' Medium quality and up: a warm light at the muzzle while a flash shows.
+  private sub addFlashLight()
+    ' off until a shot; changing it re-shades the walls in view, so only Medium and up use it
+    m.flashLight = new BGE.PointLight(BGE.Math.VectorOps.create(), 6 * m.unit, &hFFB060, 1.2)
+    m.flashLight.enabled = false
+    m.addLight(m.flashLight)
+  end sub
+
+  ' The gun in hand's flash frames (images/flash_<gun>_1-3.webp, each centred on its muzzle), the
+  ' three of them for each muzzle, sized to the gun's flashSize. Every other gun's flash bitmaps
+  ' are freed, as addArms() does: only the gun in hand's stay loaded.
+  private sub addFlashes(def as WeaponDef)
+    for each other in weaponDefs()
+      if other.name <> def.name
+        for i = 1 to 3
+          name = "flash_" + other.name + "_" + i.toStr()
+          if invalid <> m.game.getBitmap(name, false)
+            m.game.unloadBitmap(name)
+          end if
+        end for
       end if
     end for
-    if m.flashes.count() > 0
-      ' off until a shot; changing it re-shades the walls in view, so only Medium and up use it
-      m.flashLight = new BGE.PointLight(BGE.Math.VectorOps.create(), 6 * m.unit, &hFFB060, 1.2)
-      m.flashLight.enabled = false
-      m.addLight(m.flashLight)
-    end if
+    size = def.flashSize * m.unit
+    for each muzzle in m.muzzles
+      for i = 1 to 3
+        name = "flash_" + def.name + "_" + i.toStr()
+        bitmap = m.game.getBitmap(name, false)
+        if invalid = bitmap
+          m.game.loadBitmap(name, "pkg:/images/" + name + ".webp")
+          bitmap = m.game.getBitmap(name)
+        end if
+        if invalid <> bitmap
+          flash = new BGE.Image(invalid, CreateObject("roRegion", bitmap, 0, 0, bitmap.GetWidth(), bitmap.GetHeight()), {regionId: name})
+          flash.setAnchor(0.5, 0.5)
+          ' behind the gun (which stands nearer, at its middle) and the arms, so they draw over it
+          flash.sortBias = -m.unit
+          flash.isShaded = false
+          ' half see-through: it reads as light, not a solid shape
+          flash.alpha = 130
+          flash.enabled = false
+          flash.offset = BGE.Math.VectorOps.create(muzzle.x, muzzle.y, muzzle.z)
+          flash.scale = BGE.Math.createScaleVector(size / bitmap.GetWidth())
+          m.game.getViewLayer().add(flash)
+          m.flashes.push(flash)
+        end if
+      end for
+    end for
   end sub
 
   ' Sets the aim assist's strength, 0 (off) to 1 (the options' Aim assist). Nothing without one
@@ -299,25 +319,17 @@ class Gun extends BGE.GameEntity
     m.restX = def.restX * u
     m.restY = def.restY * u
     m.restZ = def.restZ * u
-    ' the muzzle through the model's turn (as tools/render-arms.py's gun_to_eye())
+    ' each muzzle through the model's turn (as tools/render-arms.py's gun_to_eye())
     cosYaw = cos(def.yaw)
     sinYaw = sin(def.yaw)
-    muzzleX = (def.muzzle[0] * cosYaw - def.muzzle[2] * sinYaw) * scale
-    muzzleY = def.muzzle[1] * scale
-    muzzleZ = (def.muzzle[0] * sinYaw + def.muzzle[2] * cosYaw) * scale
-    ' a frame's hot core sits ~0.2 of its size down and right of its centre, at the muzzle end:
-    ' the centre goes that far (and a little more) on toward the crosshair, up and left
-    flashSize = def.flashSize * u
-    shift = 0.2 * flashSize + 0.03 * u
-    m.flashOffsetX = m.restX + muzzleX - 0.67 * shift
-    m.flashOffsetY = m.restY + muzzleY + 0.74 * shift
-    m.flashOffsetZ = m.restZ + muzzleZ
-    for each flash in m.flashes
-      flash.scale = BGE.Math.createScaleVector(flashSize / m.flashPixels)
+    m.muzzles = [] as BGE.Math.Vector[]
+    for each muzzle in def.muzzles
+      m.muzzles.push(BGE.Math.VectorOps.create(m.restX + (muzzle[0] * cosYaw - muzzle[2] * sinYaw) * scale, m.restY + muzzle[1] * scale, m.restZ + (muzzle[0] * sinYaw + muzzle[2] * cosYaw) * scale))
     end for
     if m.look = "none"
       return
     end if
+    m.addFlashes(def)
     model = new BGE.DrawableModel(invalid, m.game.get3dModel(def.model))
     model.scale = BGE.Math.createScaleVector(scale)
     model.isShaded = m.shaded or m.lit
@@ -356,8 +368,7 @@ class Gun extends BGE.GameEntity
     m.pose(0)
   end sub
 
-  ' Lets go of the gun in hand's model or bake and its arms (not the flashes, which every gun
-  ' shares).
+  ' Lets go of the gun in hand's model or bake, its arms and its flash frames.
   private sub putDown()
     if invalid <> m.baked
       m.baked.destroy()
@@ -369,6 +380,11 @@ class Gun extends BGE.GameEntity
     if invalid <> m.arms
       m.game.getViewLayer().remove(m.arms)
     end if
+    for each flash in m.flashes
+      m.game.getViewLayer().remove(flash)
+    end for
+    m.flashes = [] as BGE.Image[]
+    m.shownFlashes = [] as BGE.Image[]
     m.arms = invalid
     m.baked = invalid
     m.model = invalid
@@ -407,11 +423,6 @@ class Gun extends BGE.GameEntity
   ' view layer.
   private sub releaseBake()
     m.putDown()
-    for each flash in m.flashes
-      m.game.getViewLayer().remove(flash)
-    end for
-    m.flashes = [] as BGE.Image[]
-    m.muzzleFlash = invalid
   end sub
 
   ' A lit, tinted bake swaps between flat (Basic, Low) and lit by the ship's lights (Medium up).
@@ -781,12 +792,22 @@ class Gun extends BGE.GameEntity
       m.cooldown = 0
     end if
     m.kick = def.recoil
-    m.flashSeconds = 0.06
-    if m.flashes.count() > 0
-      if invalid <> m.muzzleFlash
-        m.muzzleFlash.enabled = false
+    m.flashSeconds = m.flashHold
+    ' a frame at random at each muzzle
+    for each flash in m.shownFlashes
+      flash.enabled = false
+    end for
+    m.shownFlashes = [] as BGE.Image[]
+    if m.muzzles.count() > 0
+      frames = m.flashes.count() \ m.muzzles.count()
+      if frames > 0
+        for i = 0 to m.muzzles.count() - 1
+          flash = m.flashes[i * frames + Rnd(frames) - 1]
+          ' turned at random about its centre, so no two shots look alike
+          flash.rotation.z = Rnd(0) * 2 * BGE.Math.PI
+          m.shownFlashes.push(flash)
+        end for
       end if
-      m.muzzleFlash = m.flashes[Rnd(m.flashes.count()) - 1]
     end if
     m.effects.fired(def.fireSound)
 
@@ -860,6 +881,7 @@ class Gun extends BGE.GameEntity
     end if
     ' a tracer for the first four pellets (GunEffects keeps four), and the one that killed: a
     ' kill's marked on the first pellet that hit a drone
+    ion = def.ionTracer
     for i = 0 to kinds.count() - 1
       kind = kinds[i]
       marksKill = killed and kind = GunHitKind.drone
@@ -868,7 +890,7 @@ class Gun extends BGE.GameEntity
         killed = false
       end if
       if i < 4 or marksKill
-        m.effects.shot(muzzle, points[i], kind)
+        m.effects.shot(muzzle, points[i], kind, ion)
       end if
     end for
     if invalid <> m.flashLight
@@ -920,10 +942,17 @@ class Gun extends BGE.GameEntity
     x = 0.2 * u
     y = -0.22 * u
     z = -1.1 * u
-    if m.flashes.count() > 0
-      x = m.flashOffsetX
-      y = m.flashOffsetY
-      z = m.flashOffsetZ
+    count = m.muzzles.count()
+    if count > 0
+      ' between the muzzles (the shotgun's two barrels)
+      x = 0.0
+      y = 0.0
+      z = 0.0
+      for each muzzle in m.muzzles
+        x += muzzle.x / count
+        y += muzzle.y / count
+        z += muzzle.z / count
+      end for
     end if
     return gunCameraToWorld(eye, m.camera.orientation, m.camera.getRightVector(), m.camera.getUpVector(), x, y, z)
   end function
@@ -994,17 +1023,19 @@ class Gun extends BGE.GameEntity
       offset.z = m.restZ + dz
     end if
     ' counted down after it's shown, so it's drawn at least the frame it starts
-    if invalid <> m.muzzleFlash
+    for i = 0 to m.shownFlashes.count() - 1
+      flash = m.shownFlashes[i]
       if m.flashSeconds > 0
-        m.muzzleFlash.enabled = true
-        flashOffset = m.muzzleFlash.offset
-        flashOffset.x = m.flashOffsetX + dx
-        flashOffset.y = m.flashOffsetY + dy
-        flashOffset.z = m.flashOffsetZ + dz
-      else if m.muzzleFlash.enabled
-        m.muzzleFlash.enabled = false
+        flash.enabled = true
+        muzzle = m.muzzles[i]
+        flashOffset = flash.offset
+        flashOffset.x = muzzle.x + dx
+        flashOffset.y = muzzle.y + dy
+        flashOffset.z = muzzle.z + dz
+      else if flash.enabled
+        flash.enabled = false
       end if
-    end if
+    end for
     if m.flashSeconds > 0
       m.flashSeconds -= dt
     else if invalid <> m.flashLight
@@ -1062,7 +1093,7 @@ class Gun extends BGE.GameEntity
     ' rendered smaller than its box, for softer edges: stretched to fill it
     m.arms.scale = BGE.Math.createScaleVector(crop.width * toCanvas / bitmap.GetWidth() / perUnit)
     m.arms.isShaded = false
-    ' over the gun, at its depth; under the muzzle flash (sortBias u)
+    ' over the gun and the muzzle flash, at the gun's depth
     m.arms.sortBias = m.unit / 2
     m.arms.offset = BGE.Math.VectorOps.create(m.armsX, m.armsY, m.restZ)
     m.game.getViewLayer().add(m.arms)

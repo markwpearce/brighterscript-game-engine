@@ -3,6 +3,7 @@
 ' learn from it and reuse snippets freely, but don't publish this example, or a
 ' reskin of it, to the Roku Channel Store or any other game store.
 
+import "pkg:/source/engine/navigation/RoomNav.bs"
 import "../Entities/Weapons.bs"
 
 ' Where the player starts: world units (y the floor it starts on), heading its
@@ -46,6 +47,19 @@ interface ShipPickupSpot
   weapon as string
 end interface
 
+' A still model standing in the level (y the floor under it, in world units).
+interface ShipProp
+  model as string
+  x as float
+  y as float
+  z as float
+  ' degrees, FirstPersonControls' yaw: where its nose faces
+  yaw as float
+  scale as float
+  ' metres to raise it, so its lowest point stands on the floor
+  lift as float
+end interface
+
 ' A locked door: the door room that stays shut until the player brings the matching keycard.
 interface ShipDoor
   room as integer
@@ -66,9 +80,11 @@ end interface
 ' - "pickup" objects: properties kind ("health", "ammo", "key", "regen" or "weapon"), color (a
 '   key's: "red", "blue" or "yellow") and weapon (a gun's weaponDefs() name: the gun, or with
 '   kind "ammo" a box of its ammo); y is the floor it's on, room the room it's in
+' - "prop" objects: a still model (properties model, yaw, scale, lift); y is the floor it's on
 ' - "door" objects: a door room (room) locked until the player has the keycard (properties key)
 ' A room whose properties say "space": true is open space outside the hull (no textures, so the
-' skybox shows through it); game code shouldn't walk into one.
+' skybox shows through it); game code shouldn't walk into one. One saying "solid": true (a low
+' block under a parked ship) is closed the same way, so nothing walks or flies through the ship.
 '
 ' Any problem in the file is printed and stops in the debugger; `ok` is false after one.
 class ShipLevel
@@ -82,13 +98,16 @@ class ShipLevel
   playerStart as ShipPlayerStart
   droneSpawns = [] as ShipDroneSpawn[]
   pickups = [] as ShipPickupSpot[]
+  props = [] as ShipProp[]
   doors = [] as ShipDoor[]
   ' per room: a locked door (unlock() opens it). Nothing walks, flies or shoots into one.
   locked = [] as boolean[]
   lights = [] as BGE.Light[]
   ' per room: open space outside the ship
   isSpace = [] as boolean[]
-  ' per room: open space or a locked door, where nothing walks or flies (bodies' blockedRooms,
+  ' per room: a "solid" block (under a parked ship)
+  isSolid = [] as boolean[]
+  ' per room: open space, a solid block or a locked door, where nothing walks or flies (bodies' blockedRooms,
   ' findRoomsNear()'s blockedRooms); unlock() keeps it in step
   closed = [] as boolean[]
   title = ""
@@ -98,6 +117,8 @@ class ShipLevel
   tour = [] as ShipTourStop[]
   ok = false
 
+  ' the rooms as a path graph, made on first use (heavies chase through it)
+  private roomNav as BGE.RoomNav = invalid
   private colorPattern as roRegex = CreateObject("roRegex", "^[0-9A-Fa-f]{6}$", "")
 
   ' @param {BGE.GameEntity} owner the scene or entity the level drawable belongs to
@@ -116,18 +137,12 @@ class ShipLevel
     errors = [] as string[]
     for r = 0 to level.rooms.count() - 1
       roomProperties = level.getRoomProperties(r)
-      space = false
-      if roomProperties.doesExist("space")
-        ' a string or number compared with true is a Type Mismatch, so check the type first
-        if type(roomProperties.space) = "Boolean" or type(roomProperties.space) = "roBoolean"
-          space = roomProperties.space
-        else
-          errors.push("room " + level.getRoomName(r) + ": space must be true or false")
-        end if
-      end if
+      space = m.flagOf(roomProperties, "space", level.getRoomName(r), errors)
+      solid = m.flagOf(roomProperties, "solid", level.getRoomName(r), errors)
       m.isSpace.push(space)
+      m.isSolid.push(solid)
       m.locked.push(false)
-      m.closed.push(space)
+      m.closed.push(space or solid)
     end for
     m.lights = level.getLights()
     m.readGameData(errors)
@@ -151,9 +166,20 @@ class ShipLevel
       m.roomLevel.textures.Clear()
     end if
     m.roomLevel = invalid
+    m.roomNav = invalid
     m.lights = [] as BGE.Light[]
     m.ok = false
   end sub
+
+  ' The level's path graph, shared by everything that finds paths through it.
+  '
+  ' @return {BGE.RoomNav}
+  function getRoomNav() as BGE.RoomNav
+    if invalid = m.roomNav
+      m.roomNav = new BGE.RoomNav(m.roomLevel)
+    end if
+    return m.roomNav
+  end function
 
   ' Opens a locked door room: from now on it's walked, flown and shot through like any other.
   '
@@ -161,11 +187,11 @@ class ShipLevel
   sub unlock(room as integer)
     if room >= 0 and room < m.locked.count()
       m.locked[room] = false
-      m.closed[room] = m.isSpace[room]
+      m.closed[room] = m.isSpace[room] or m.isSolid[room]
     end if
   end sub
 
-  ' Reads the title, objective, tour, player start, exit, enemies, pickups and doors, and checks
+  ' Reads the title, objective, tour, player start, exit, enemies, pickups, props and doors, and checks
   ' the lights, adding an error per problem.
   private sub readGameData(errors as string[])
     level = m.roomLevel
@@ -211,6 +237,7 @@ class ShipLevel
     end for
 
     m.readPickups(errors)
+    m.readProps(errors)
     m.checkLights(errors)
   end sub
 
@@ -262,6 +289,21 @@ class ShipLevel
     end for
   end sub
 
+  ' Reads the "prop" objects, adding an error per problem.
+  private sub readProps(errors as string[])
+    for each obj in m.roomLevel.getObjects("prop")
+      props = obj.properties
+      model = m.stringOf(props.model)
+      if model = ""
+        errors.push("prop " + obj.id.toStr() + ": needs a model")
+      else if not (BGE.RoomLevelData.isNumber(props.yaw) and BGE.RoomLevelData.isNumber(props.scale) and BGE.RoomLevelData.isNumber(props.lift))
+        errors.push("prop " + obj.id.toStr() + ": yaw, scale and lift must be numbers")
+      else
+        m.props.push({model: model, x: obj.position.x, y: obj.position.y, z: obj.position.z, yaw: props.yaw * 1.0, scale: props.scale * 1.0, lift: props.lift * 1.0})
+      end if
+    end for
+  end sub
+
   ' Adds an error per light without a range above 0, an intensity and a "RRGGBB" color, and per
   ' ambient without an intensity and a color (getLights() would quietly fill them in).
   private sub checkLights(errors as string[])
@@ -282,6 +324,20 @@ class ShipLevel
       end if
     end for
   end sub
+
+  ' A room's true/false property (false if it hasn't one), adding an error if it's anything else.
+  private function flagOf(roomProperties as roAssociativeArray, key as string, roomName as string, errors as string[]) as boolean
+    if not roomProperties.doesExist(key)
+      return false
+    end if
+    value = roomProperties[key]
+    ' a string or number compared with true is a Type Mismatch, so check the type first
+    if type(value) = "Boolean" or type(value) = "roBoolean"
+      return value
+    end if
+    errors.push("room " + roomName + ": " + key + " must be true or false")
+    return false
+  end function
 
   ' value if it's a string, else ""
   private function stringOf(value as dynamic) as string

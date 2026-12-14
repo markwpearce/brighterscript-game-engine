@@ -1,7 +1,8 @@
 # DRIFT PROTOCOL
 
-A first-person spaceship shooter on BGE room levels (#477): a five-level campaign (#939) from
-your ship through a docking hangar, a reactor, a habitat and a command deck. Shoot every drone
+A first-person spaceship shooter on BGE room levels (#477): a six-level campaign (#939) from
+a drone-held freighter, where your shuttle waits on the launch pad, to the Meridian: its
+docking hangar, a habitat, the coolant tunnels, a reactor and a command deck. Shoot every drone
 (three hits each), rammer and tracked heavy to open a level's exit, a lift or hatch, then walk
 into it for the next level, keeping your health, guns and ammo; after the last the campaign is
 won. You start with a pistol and pick up a shotgun, a rifle and a machine gun on the way, and
@@ -55,7 +56,7 @@ title-safe area, and only exist while shown. It doesn't step while the pause men
 
 ## Launch params
 
-`level=<1-5>` starts at that level of the campaign (1 the ship); `health=<n>` starts with that
+`level=<1-6>` starts at that level of the campaign (1 the ship); `health=<n>` starts with that
 much, `weapons=all` with every gun and full ammo, `weapon=<pistol|shotgun|rifle|machinegun>`
 holding that one, and `ammo=<n>` (in the magazine) / `reserve=<n>` (carried) with that much for
 the held gun (a death replays the level with what it started with);
@@ -67,7 +68,7 @@ free camera with no collision (fast-forward/rewind or R1/L1 raise and lower it, 
 resets, and replay also reloads); `where=1` prints the room and position each second and starts the debug cycle at its last level;
 `drones=<n>` places only the first n drones (0 for none) and `drone=<i>` only drone i (from 0); `assist=0` turns aim assist off; `gun=0` hides the gun and `gun=model` draws the live model instead of
 the baked sprite; `gunShade=1` / `gunLight=0` light it with the ship's lights / bake it unlit;
-`gunTint=0` stops tinting it each frame by the light at the eye; `gunRelight=1` also draws it again within a room after a turn or move (Medium and up); `gunArms=0` hides the arms holding it (not drawn with `gun=model` either);
+`gunTint=0` stops tinting it each frame by the light at the eye; `gunRelight=1` also draws it again within a room after a turn or move (Medium and up); `gunArms=0` hides the arms holding it (not drawn with `gun=model` either); `flashHold=<s>` keeps each muzzle flash up that long (to look at it);
 `quality=<0-4>` (overrides the Quality option; default by device: its seeded level capped at High, so High on a recent Roku Ultra and Low on an Express); `debug=1` starts the debug cycle at its panels and `aimDebug=1` at its aim assist level; `perf=1` PERF console lines and gun
 bake times; `restart=<s>` restarts every s seconds (to check a restart frees the last visit's
 bitmaps, with `rokubot textures`); `fit=stretch`; `splash=0`.
@@ -75,10 +76,11 @@ bitmaps, with `rokubot textures`); `fit=stretch`; `splash=0`.
 ## How it works
 
 The guns' textures and the skybox are rebuilt with `tools/prepare-assets.sh` (needs ImageMagick; set
-`GUNS_DIR` to the downloaded pack). The skybox alone: `tools/make-skybox.sh`. The guns' sounds, the
-pickup chime and the muzzle flash frames: `node tools/prepare-gun-feel.js` (needs ffmpeg; set
-`SHOOTER_DIR` to the folder holding the sound and muzzle packs, see the script; without it, it
-only remakes the pistol, shotgun and rifle shots from the machine gun's takes).
+`GUNS_DIR` to the downloaded pack). The skybox alone: `tools/make-skybox.sh`. The guns' sounds and the
+pickup chime: `node tools/prepare-gun-feel.js` (needs ffmpeg; set `SHOOTER_DIR` to the folder
+holding the sound packs, see the script; without it, it only remakes the pistol and shotgun
+shots from the machine gun's takes; the rifle's shot is made by hand). Each gun's muzzle flash frames
+(`src/images/flash_<gun>_1-3.webp`): `node tools/make-muzzle-flashes.js`.
 
 Each level is `src/levels/<id>.rooms.json`, a room level file (the engine's `docs/room-levels.md`;
 metres, 32 world units each), in the order `src/source/Level/Campaign.bs` lists them.
@@ -86,11 +88,13 @@ metres, 32 world units each), in the order `src/source/Level/Campaign.bs` lists 
 the game's data from it: the level's `title`, `objective` and `tour` properties, and its objects:
 the player's `spawn`, the `exit` (the room that ends it), the `light`s and `ambient` light, the
 enemies (`drone`, `rammer`, `heavy`), `pickup`s (health packs, ammo crates, keycards, regen
-stations, guns and boxes of one gun's ammo) and locked `door`s. Rooms whose properties say
-`"space": true` are untextured sky rooms outside the hull, so the skybox shows past the launch
-pad's railing; `"sky": true` leaves a room's ceiling open (the hangar and the habitat's atrium).
+stations, guns and boxes of one gun's ammo), locked `door`s and `prop`s (a still model, `Prop`:
+your shuttle, `src/models/starfighter.obj`). Rooms whose properties say `"space": true` are
+untextured sky rooms outside the hull, so the skybox shows past the launch pad's railing;
+`"solid": true` closes a room like one (the low plinth under the hangar's shuttle, so nothing
+walks through the model); `"sky": true` leaves a room's ceiling open (the hangar and the habitat's atrium).
 
-All five are built by the engine's `bge-rooms` tool: `npm run levels` runs
+All six are built by the engine's `bge-rooms` tool: `npm run levels` runs
 `node ../../tools/rooms/cli.mjs build tools/levels/<id>.js -o src/levels/<id>.rooms.json` for each.
 `tools/levels/<id>.js` describes each in rectangles with the tool's level-script helpers (rooms,
 areas with crates, consoles and pillars cut out of them, flights of stairs, windows and wall
@@ -115,10 +119,10 @@ There are four guns, each a model from drummyfish's Oldschool AFPS Weapons (`src
 | Pistol (`pistol.obj`, 58 faces) | a press | 1 | 12 / endless | 1 s |
 | Shotgun (`shotgun.obj`, 46) | a press, 8 pellets in a 4° cone, 25 m | 1 a pellet | 6 / 30 | 1.3 s |
 | Rifle (`rifle.obj`, 50) | a press, every 0.6 s, no spray | 3 (a drone in one) | 8 / 40 | 1.6 s |
-| Machine gun (`machinegun.obj`, 88) | held, 10 a second, spraying wide | 1 | 50 / 200 | 2 s |
+| Machine gun (`machinegun.obj`, 78) | held, 10 a second, spraying wide | 1 | 50 / 200 | 2 s |
 
 You start with the pistol and find the others on the way (the shotgun in the ship's cargo bay,
-the rifle in the hangar, the machine gun in the reactor), each with a magazine and some spare,
+the rifle in the hangar, the machine gun in the habitat), each with a magazine and some spare,
 then boxes of ammo for them (`Pickup.bs`: walk into one; a full reserve leaves it lying). A gun
 picked up comes straight to hand. Fast-forward / rewind, R1 / L1 or, on the browser page, E / Q
 step through the guns carried, and its 1-4 pick one; the gun drops out of view and the next comes
@@ -160,13 +164,18 @@ Blender -b FPS_Arms.blend --disable-autoexec --python tools/render-arms.py -- [-
 left arm blue and the right red), to pose by. To pose by hand instead, `--pose shotgun --save
 <file>.blend` saves the posed rig with the gun and the eye's camera. Move the `R_IK` / `L_IK` hand
 controls, the `R_Pole` / `L_Pole` elbows and the finger bones in Blender, looking through the
-camera, and save. Running the script on that file renders its pose as it is. The gun bobs while
-walking, kicks with a 60 ms muzzle flash on each shot (one of three frames, at random, lighting
-the gun) and dips while reloading. R2 or OK fires, X or replay reloads from the reserve (firing
+camera, and save. Running the script on that file renders its pose as it is; `--print-pose` on it
+prints the pose as a `POSES` entry to paste in, so a later render from `POSES` keeps it (and the
+gun's new rest, if you moved the `Gun`, for `GUNS` and `Weapons.bs`). The saved file has an Empty at each muzzle (`Muzzle`,
+`Muzzle.001`, on the `Gun`): move them to where the flashes should go and `--print-pose` prints
+the `muzzles` for `GUNS` and `Weapons.bs` too. The gun bobs while
+walking, kicks with a 60 ms muzzle flash on each shot (its own frames, one of three at random at
+each of its `muzzles`, so the shotgun flashes at both barrels; lighting the gun) and dips while
+reloading. R2 or OK fires, X or replay reloads from the reserve (firing
 empty clicks, then reloads). Each shot has its gun's sound, kicks the view up a little and shakes
 it (the shotgun most, and any gun on a kill), and sprays: it goes a little off the aim, more the
 longer you keep firing. `GunEffects.bs` draws a short tracer from the muzzle to where it
-landed, then sparks and an impact sound there (none on a miss). Shots are hitscan from the eye: the
+landed (orange, or blue ion for the rifle), then sparks and an impact sound there (none on a miss). Shots are hitscan from the eye: the
 nearest `ShotTarget` (the drones extend it and register with `Gun.addTarget()`) whose sphere the ray
 crosses before a wall, floor or ceiling (`BGE.RoomLevel.raycast()`, a walk through the rooms the ray
 passes). The HUD (`src/source/Hud.bs`, drawn on the UI canvas inside the title-safe area) shows a
@@ -208,7 +217,8 @@ and drones don't fly through it. `LockedDoor.bs` fills it with a grey slab bande
 the key's colour; walking up with the keycard rolls it up into the lintel and unlocks the room,
 without it you hear a buzz and see which keycard it needs. The HUD shows the keycards you hold,
 top right. The hangar's gantry needs the red keycard (in the cargo store), the habitat's north
-door the blue (in the lab) and the command deck's bridge the yellow (in the armory).
+door the blue (in the lab), the coolant tunnels' turbine hall the red (in the vent gallery) and the
+command deck's bridge the yellow (in the armory).
 
 The pickup, regen and door sounds are synthesised by `node tools/make-pickup-sounds.js` (`tools/synth.js` is the tiny synth both sound scripts share).
 

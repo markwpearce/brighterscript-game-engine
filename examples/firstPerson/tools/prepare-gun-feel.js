@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Builds firstPerson's gun sounds and muzzle flash frames from the source downloads (#944), then
+// Builds firstPerson's gun sounds from the source downloads (#944), then
 // the other guns' fire sounds and the pickup sound from those (#945). Needs ffmpeg on PATH. Plain
 // Node (runs on Windows).
 //
@@ -8,14 +8,13 @@
 // Without SHOOTER_DIR only the second step runs (from the machine gun's takes in src/sounds).
 //
 // SHOOTER_DIR holds: q009/ (Sauerbraten weapon sounds), reloads/ (Gun reload sounds),
-// kenney_impact-sounds/, kenney_sci-fi-sounds/, qubodup-rts_warsounds_v2/ and
-// "RC Art - Muzzle Effects/".
+// kenney_impact-sounds/, kenney_sci-fi-sounds/ and qubodup-rts_warsounds_v2/. (The muzzle flash
+// frames are drawn by make-muzzle-flashes.js.)
 // All sounds together stay under 300 KB (the script prints what it built).
 
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const sharp = require('sharp');
 const { requireFfmpeg, buildSfx } = require('../../../scripts/audio.js');
 
 const SRC = process.env.SHOOTER_DIR;
@@ -26,9 +25,6 @@ const RATE = 16000;
 const RELOAD_SECONDS = 1.5;
 // fire takes are cut short: at 5 rounds a second the next shot cuts the tail anyway
 const FIRE_SECONDS = 0.35;
-// the flash's direction on screen, degrees counterclockwise from pointing right: from the
-// muzzle at rest (camera space x 0.198, y -0.219 units per metre) toward the crosshair
-const FLASH_DEGREES = 132;
 
 const SOUNDS = [
   ['q009/minigun.ogg', 'gun_fire_1.wav', { end: FIRE_SECONDS }],
@@ -47,12 +43,11 @@ const SOUNDS = [
 ];
 
 // The other guns' shots, reshaped from the machine gun's takes (built above, in src/sounds): the
-// pistol higher and drier, the shotgun two takes together, low and boomy, the rifle lower with
-// an echo. [inputs, output, buildSfx options]
+// pistol higher and drier, the shotgun two takes together, low and boomy. (rifle_fire.wav is
+// made by hand, not here.) [inputs, output, buildSfx options]
 const DERIVED = [
   [['gun_fire_1.wav'], 'pistol_fire.wav', { filter: `asetrate=${RATE}*1.35,aresample=${RATE},highpass=f=350,atrim=0:0.22,afade=t=out:st=0.12:d=0.1` }],
   [['gun_fire_1.wav', 'gun_fire_2.wav'], 'shotgun_fire.wav', { filter: `asetrate=${RATE}*0.62,aresample=${RATE},lowpass=f=3200,aecho=0.8:0.6:70:0.35,atrim=0:0.6,afade=t=out:st=0.35:d=0.25` }],
-  [['gun_fire_3.wav'], 'rifle_fire.wav', { filter: `asetrate=${RATE}*0.85,aresample=${RATE},aecho=0.8:0.7:90|200:0.3|0.15,atrim=0:0.55,afade=t=out:st=0.3:d=0.25` }],
 ];
 // Made here: a rising two-note chime for a pickup (0.25 s)
 const PICKUP_TONE = 'aevalsrc=0.5*sin(2*PI*(if(lt(t\\,0.09)\\,880\\,1320))*t)*exp(-6*t):s=16000:d=0.25';
@@ -71,19 +66,6 @@ function derivedSounds() {
   return total;
 }
 
-async function muzzleFrames() {
-  for (let i = 1; i <= 3; i++) {
-    const from = path.join(SRC, 'RC Art - Muzzle Effects', 'Sprites', 'Muzzle Large Fire', `Muzzle Large Fire_${i}.png`);
-    const to = path.join(OUT, 'images', `muzzle_${i}.webp`);
-    // sharp turns clockwise for a positive angle; the sprites point right
-    await sharp(from)
-      .rotate(-FLASH_DEGREES, { background: { r: 0, g: 0, b: 0, alpha: 0 } })
-      .webp({ lossless: true, effort: 6, exact: true })
-      .toFile(to);
-    console.log(to);
-  }
-}
-
 (async () => {
   requireFfmpeg();
   let total = 0;
@@ -93,7 +75,6 @@ async function muzzleFrames() {
       total += size;
       console.log(`${to}: ${(size / 1024).toFixed(1)} KB`);
     }
-    await muzzleFrames();
   } else {
     console.log('SHOOTER_DIR not set: only the derived sounds');
   }
