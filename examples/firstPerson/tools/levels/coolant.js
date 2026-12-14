@@ -100,7 +100,7 @@ module.exports = (lib) => {
     ],
     pickups: [
       // the level's crew log (src/source/Comms/CrewLogs.bs)
-      { type: 'log', x: -9.2, z: -9.8 },
+      { type: 'log', x: -9.2, z: -12 },
       { type: 'ammo', x: -2.4, z: -14.4 },
       { type: 'key', color: 'red', x: -9.5, z: -10 },
       { type: 'regen', x: -11.5, z: -12.5 },
