@@ -11,6 +11,9 @@ order: 12
 grid of open and blocked cells, runs A* across it, and smooths the result into
 a short list of waypoints.
 
+For a [room level](/room-levels), `BGE.RoomNav` finds paths room to room
+through the openings instead: see [Room levels](#room-levels) below.
+
 `examples/navigation` shows it working: four agents chase a flag through a
 maze with doors, re-planning when the doors open or close.
 
@@ -219,6 +222,85 @@ for each point in path
 end for
 ```
 
+## Room levels
+
+A room level (see [Room Levels](/room-levels)) needs no grid: its rooms are
+convex and joined by openings, so `BGE.RoomNav` searches the openings and
+pulls the path tight through them. Build one per level, once it's loaded:
+
+```brighterscript
+m.roomNav = new BGE.RoomNav(level)
+```
+
+Searches start from a `BGE.RoomBody`, the agent's body, and go only through
+openings that body fits, judged as `moveAndSlide()` judges them:
+
+- a walker climbs sills and steps up to its `stepUp`, needs `height` under a
+  lintel, and may drop down a step it couldn't climb back (so a path down
+  isn't always a path back up);
+- a flyer needs an opening at least its diameter tall, with room at both
+  sides' floors and ceilings;
+- either needs the opening wide enough. Each end of an opening narrows it by
+  the radius, unless the room's edge carries on there as another opening the
+  body fits, so a big area split into convex pieces isn't full of narrow gaps;
+- rooms in the body's `blockedRooms` are never entered.
+
+```brighterscript
+path = m.roomNav.findPath(m.body, player.position, {targetRoom: player.room})
+```
+
+`path` is `BGE.Math.Vector`s: `path[0]` is the body's position and the last is
+the target. A straight line between waypoints crosses only openings the body
+fits, but it can run close past a door frame, where `moveAndSlide()` slides the
+body round it. A walker's waypoints are on the floor, only at corners, so one leg
+can cross several rooms; a flyer gets one wherever it crosses an opening (each
+leg stays in one room), at a height that fits there, running from its own height
+toward the target's.
+
+The target's room is `targetRoom` when you give it (e.g. the player's tracked
+room), else `level.findRoom()` at the target. Other options:
+
+| Option | Meaning |
+| --- | --- |
+| `allowPartial` (true) | When the target can't be reached (a blocked room, an opening too low, no room at all), head for the point nearest it in the nearest room reached. Just the start when the body is already there. False: `[]` |
+| `smooth` (true) | False: through the middle of each opening instead of the shortest line |
+| `maxExpandedOpenings` (5000) | Give up after this many openings, with a partial path |
+
+`startSearch()` runs a search over frames, as `NavGrid.startSearch()` does,
+with the same `step(budgetMs)`, `status` (`BGE.NavPathStatus`) and `cancel()`;
+its `rooms` gives each waypoint's room. A search starting in no room fails.
+
+### Following a target through rooms
+
+`BGE.RoomNavFollower` is `NavFollower` for room levels: in sight, `steer()`
+returns invalid; out of sight it follows a path, searched on a timer. It
+takes the same timing options (`sightInterval`, `repathInterval`,
+`repathDistance`, `arriveRadius` (default the body's radius),
+`searchBudgetMs`, ...), plus:
+
+```brighterscript
+m.follower = new BGE.RoomNavFollower(m.roomNav, m.body, {
+  eyeHeight: 1.5 * u,                                    ' raises both ends for sight
+  sightOptions: {passRooms: space, blockedRooms: doors}, ' for level.hasLineOfSight()
+  searchOptions: {smooth: true}                          ' passed to every search
+})
+
+override sub onUpdate(dt as float)
+  m.follower.targetRoom = m.player.room   ' saves a lookup; -1 finds it
+  way = m.follower.steer(m.position, m.player.position, dt)
+  if invalid <> way
+    m.level.moveAndSlide(m.body, way.x * m.speed * dt, 0, way.z * m.speed * dt, dt)
+  end if
+end sub
+```
+
+Searches start from the body, so keep it where the agent is. A walker's
+directions lie on the ground (`y` 0); a flyer's are 3D. Both followers extend
+`BGE.PathFollower`, which holds the timers and waypoint following; subclass
+it for another kind of map. firstPerson's heavies (`Entities/Heavy.bs`) chase
+the player with one, passing their own sight check in by overriding
+`checkSight()`.
+
 ## Sizing the grid
 
 The grid costs one byte per cell, so even a 512 × 512 m map at 1 m cells is
@@ -258,3 +340,22 @@ gaps allow, cap `maxExpandedCells`, and spread searches over frames.
 | `minRepathInterval` (0.25) | with `repathDistance`, the least time between two searches. A target that moved far enough still waits this long after the last search |
 | `searchOptions` | a `BGE.NavSearchOptions`, passed to every `startSearch()` the follower makes |
 | `sightSnapRings` (2) | passed to `hasLineOfSight()` by the default `checkSight()`, as how far an end in a blocked cell is moved out |
+
+### RoomNav
+
+| Member | What it does |
+|---|---|
+| `findPath(body, target, options)` | the waypoints at once, as `BGE.Math.Vector`s, or `[]` |
+| `startSearch(body, target, options)` | a `BGE.RoomPathSearch` to `step(budgetMs)` over frames |
+| `fitsOpening(body, o)` | whether the body fits through opening `o` (heights, width, blocked rooms) |
+| `getOpeningCount()` | the openings: each doorway counts once from each side |
+| `maxPooledSearches` (4) | finished searches' memory kept for reuse; `releaseSearchMemory()` frees it |
+
+### RoomNavFollower
+
+| Member | What it does |
+|---|---|
+| `eyeHeight` (0) | added to both ends' y for the sight check |
+| `sightOptions` | `BGE.RoomQueryOptions` for `level.hasLineOfSight()` |
+| `searchOptions` | `BGE.RoomPathOptions` passed to every search |
+| `targetRoom` (-1) | the target's room, passed to each search; -1 looks it up |

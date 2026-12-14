@@ -1,0 +1,228 @@
+import "pkg:/source/math/vector.bs"
+import "pkg:/source/engine/navigation/NavTypes.bs"
+
+namespace BGE
+
+  ' Steers an agent to a target along paths searched on a timer, and straight at it once in
+  ' sight: the shared part of `BGE.NavFollower` (a `NavGrid`) and `BGE.RoomNavFollower` (a room
+  ' level). While the agent can see the target, `steer()` returns invalid and the game moves
+  ' it however it likes. Otherwise it follows a path.
+  '
+  ' Subclasses say how to search, see and head for a waypoint (`beginSearch()`,
+  ' `checkSight()`, `directionTo()`, `goalDistanceSquared()`, `firstWaypoint()`).
+  class PathFollower
+
+    ' Seconds between line-of-sight checks
+    sightInterval as float = 0.25
+    ' Seconds between searches while the target is out of sight
+    repathInterval as float = 0.5
+    ' Search again early once the target is this far from the last search's goal (0: off)
+    repathDistance as float = 0.0
+    ' With repathDistance, the least time between two searches
+    minRepathInterval as float = 0.25
+    ' A waypoint is reached within this distance
+    arriveRadius as float = 0.0
+    ' Milliseconds of search per `steer()` (0: each search finishes at once)
+    searchBudgetMs as integer = 0
+    ' Keep searching while the target is in sight, so a path is ready the moment it's lost
+    pathWhileVisible as boolean = false
+
+    ' The last line-of-sight result
+    canSeeTarget as boolean = false
+    ' The path being followed and the waypoint it's heading for
+    path as roArray
+    pathIndex as integer = 0
+    ' The last search to finish, and how many steer() calls it took; for a debug display
+    lastSearch as dynamic = invalid
+    lastSearchFrames as integer = 0
+
+    protected search as dynamic = invalid
+    protected searchFrames as integer = 0
+    protected sightIn as float = 0.0
+    protected repathIn as float = 0.0
+    protected hasGoal as boolean = false
+    protected goalX as float = 0.0
+    protected goalY as float = 0.0
+    protected goalZ as float = 0.0
+
+    sub new()
+      m.path = []
+    end sub
+
+    ' Which way to go: a unit vector along the path, or invalid when the agent can see the
+    ' target (check `canSeeTarget`) or has no path yet or left.
+    '
+    ' @param {BGE.Math.Vector} from - the agent's position
+    ' @param {BGE.Math.Vector} target - where it's going
+    ' @param {float} dt - seconds since the last call
+    ' @return {dynamic} a BGE.Math.Vector, or invalid
+    function steer(from as BGE.Math.Vector, target as BGE.Math.Vector, dt as float) as dynamic
+      if m.canSee(from, target, dt)
+        if m.pathWhileVisible
+          m.updatePath(from, target, dt)
+        else if m.path.count() > 0 or m.search <> invalid
+          m.clearPath()
+        else
+          m.repathIn = 0.0
+        end if
+        return invalid
+      end if
+      m.updatePath(from, target, dt)
+      return m.alongPath(from)
+    end function
+
+    ' Whether the agent can see the target, checked every `sightInterval` seconds. Calls share
+    ' `steer()`'s timer, so call one or the other once per frame.
+    '
+    ' @param {BGE.Math.Vector} from
+    ' @param {BGE.Math.Vector} target
+    ' @param {float} dt - seconds since the last call
+    ' @return {boolean}
+    function canSee(from as BGE.Math.Vector, target as BGE.Math.Vector, dt as float) as boolean
+      m.sightIn -= dt
+      if m.sightIn <= 0
+        m.sightIn = m.sightInterval
+        m.canSeeTarget = m.checkSight(from, target)
+      end if
+      return m.canSeeTarget
+    end function
+
+    ' Searches again on the next `steer()` and checks sight again, e.g. after a door opened.
+    ' The current path is kept until the new one is found.
+    sub forceRepath()
+      m.cancelSearch()
+      m.repathIn = 0.0
+      m.sightIn = 0.0
+    end sub
+
+    ' Waits this long before the next search, e.g. to spread several agents' first searches
+    ' over different frames.
+    '
+    ' @param {float} seconds
+    sub repathAfter(seconds as float)
+      m.repathIn = seconds
+    end sub
+
+    ' Drops the path (and any running search); the next `steer()` out of sight searches at once.
+    sub clearPath()
+      m.cancelSearch()
+      m.path = []
+      m.pathIndex = 0
+      m.repathIn = 0.0
+    end sub
+
+    ' Starts a search from `from` to `target`: an object with `step(budgetMs)`, `status`,
+    ' `path` and `cancel()`.
+    protected function beginSearch(from as BGE.Math.Vector, target as BGE.Math.Vector) as dynamic
+      return invalid
+    end function
+
+    ' The line-of-sight test.
+    protected function checkSight(from as BGE.Math.Vector, target as BGE.Math.Vector) as boolean
+      return false
+    end function
+
+    ' The unit direction from `from` to waypoint `point`, or invalid within arriveRadius.
+    protected function directionTo(from as BGE.Math.Vector, point as dynamic) as dynamic
+      return invalid
+    end function
+
+    ' The squared distance from the last search's goal (goalX, goalY, goalZ) to `target`.
+    protected function goalDistanceSquared(target as BGE.Math.Vector) as float
+      dx = target.x - m.goalX
+      dy = target.y - m.goalY
+      return dx * dx + dy * dy
+    end function
+
+    ' The waypoint to head for first in a new path (path[0] is usually the start).
+    protected function firstWaypoint(from as BGE.Math.Vector) as integer
+      return 1
+    end function
+
+    ' Copies option values by name onto the follower
+    protected sub applyOptions(options as roAssociativeArray)
+      if invalid = options
+        return
+      end if
+      for each key in options.Keys()
+        m[key] = options[key]
+      end for
+    end sub
+
+    ' Starts a search when it's due, and runs any search in progress
+    private sub updatePath(from as BGE.Math.Vector, target as BGE.Math.Vector, dt as float)
+      if m.search = invalid
+        m.repathIn -= dt
+        if m.repathIn <= 0 or m.targetMoved(target)
+          m.search = m.beginSearch(from, target)
+          m.searchFrames = 0
+          m.hasGoal = true
+          m.goalX = target.x
+          m.goalY = target.y
+          z = target.z
+          if invalid = z
+            z = 0.0
+          end if
+          m.goalZ = z
+          m.repathIn = m.repathInterval
+        end if
+      end if
+      if m.search = invalid
+        return
+      end if
+      m.searchFrames++
+      search = m.search
+      budget = m.searchBudgetMs
+      if budget <= 0
+        budget = 1000000
+      end if
+      if not search.step(budget)
+        return
+      end if
+      m.search = invalid
+      m.lastSearch = search
+      m.lastSearchFrames = m.searchFrames
+      if search.status = BGE.NavPathStatus.failed
+        ' Don't keep walking an old route
+        m.path = []
+        m.pathIndex = 0
+        return
+      end if
+      m.path = search.path
+      m.pathIndex = m.firstWaypoint(from)
+    end sub
+
+    ' Whether the target has moved far enough from the last search's goal to search early
+    private function targetMoved(target as BGE.Math.Vector) as boolean
+      if m.repathDistance <= 0 or m.repathInterval - m.repathIn <= m.minRepathInterval
+        return false
+      end if
+      if not m.hasGoal
+        return true
+      end if
+      return m.goalDistanceSquared(target) > m.repathDistance * m.repathDistance
+    end function
+
+    ' Skips waypoints within arriveRadius; the unit direction to the next, or invalid
+    private function alongPath(from as BGE.Math.Vector) as dynamic
+      while m.pathIndex < m.path.count()
+        way = m.directionTo(from, m.path[m.pathIndex])
+        if invalid <> way
+          return way
+        end if
+        m.pathIndex++
+      end while
+      return invalid
+    end function
+
+    private sub cancelSearch()
+      if m.search <> invalid
+        search = m.search
+        search.cancel()
+        m.search = invalid
+      end if
+    end sub
+
+  end class
+
+end namespace
