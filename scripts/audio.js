@@ -80,9 +80,14 @@ function buildMusic(inputs, out, { start, end, bitrate = '96k', fadeOut } = {}) 
   fs.mkdirSync(path.dirname(out), { recursive: true });
   const mix = mixFilter(inputs.length);
   let filter = mix ? ['-filter_complex', mix] : [];
-  if (fadeOut && end !== undefined && !mix) {
+  if (fadeOut) {
+    // fail rather than quietly build a track with no fade
+    if (end === undefined || mix) {
+      throw new Error(`buildMusic: fadeOut needs one input and an end (${out})`);
+    }
     const length = end - (start || 0);
-    filter = ['-af', `afade=t=out:st=${length - fadeOut}:d=${fadeOut}`];
+    const fade = Math.min(fadeOut, length);
+    filter = ['-af', `afade=t=out:st=${length - fade}:d=${fade}`];
   }
   ffmpeg([...inputArgs(inputs, start, end), ...filter, '-ac', '2', '-ar', '44100', '-c:a', 'libmp3lame', '-b:a', bitrate, out]);
   return fs.statSync(out).size;
