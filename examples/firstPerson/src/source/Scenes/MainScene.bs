@@ -17,6 +17,7 @@ import "../Entities/Pickup.bs"
 import "../Entities/Rammer.bs"
 import "../Entities/RegenStation.bs"
 import "../Entities/WeaponPickup.bs"
+import "../Entities/Prop.bs"
 import "../Entities/Weapons.bs"
 import "../Hud.bs"
 import "../Level/Campaign.bs"
@@ -24,6 +25,11 @@ import "../Level/ShipLevel.bs"
 import "../Level/SpriteBakes.bs"
 import "../ShipDebugPanel.bs"
 import "../ShipPauseMenu.bs"
+import "../Menus/ShipStore.bs"
+import "../Menus/CrewLogPanel.bs"
+import "../ShipMusic.bs"
+import "../ShipFonts.bs"
+import "../Comms/CrewLogs.bs"
 
 ' One level of the campaign (Campaign.bs), walked by the Player.
 '
@@ -41,7 +47,8 @@ import "../ShipPauseMenu.bs"
 ' instead of its baked image and gunShade=1 then lights it with the ship's lights, gunLight=0
 ' bakes it unlit, gunTint=0 stops tinting the lit bake each frame by the light at the eye,
 ' gunRelight=1 also bakes it again within a room after a turn or move (Medium and up); gunArms=0
-' hides the arms holding it (they're never drawn with gun=model);
+' hides the arms holding it (they're never drawn with gun=model); flashHold=<s> keeps each
+' muzzle flash up that long, to look at it;
 ' perf=1 prints each gun bake's ms; restart=<s> restarts the scene every s
 ' seconds (for checking a restart frees the last visit's bitmaps);
 ' keys=<colour>[:<colour>...] starts holding those keycards (red, blue, yellow);
@@ -55,7 +62,8 @@ import "../ShipPauseMenu.bs"
 ' Health packs, ammo crates, keycards and regen stations lie about (Pickup, RegenStation); a
 ' keycard opens the LockedDoors of its colour. Shoot every drone to open the level's exit, then walk into it for the next level; after the
 ' last, the campaign is won. Health 0 is death: OK (fire) plays the level again, from how it
-' started. On the win screen OK starts the campaign again.
+' started. A campaign win goes on to the epilogue; any other win screen's OK starts the
+' campaign again.
 '
 ' Controls: FirstPersonControls (left stick / WASD / d-pad walk, right stick / mouse look /
 ' left-right turn). Back
@@ -91,6 +99,14 @@ class MainScene extends BGE.GameScene
   ' drones placed; "" while playing, else "next" (walked into the exit), "won" (the last
   ' level's) or "dead", and seconds since
   private droneCount = 0
+  ' the campaign run so far (the epilogue's final stats), and the targets this level started with
+  private runSeconds = 0.0
+  private runKills = 0
+  private runDeaths = 0
+  private startTargets = 0
+  ' started from the title screen (campaign=1, carried by goToLevel): only these save progress
+  ' and show briefings and the epilogue
+  private campaignRun = false
   private endState = ""
   private endSeconds = 0.0
   private titleFont as roFont
@@ -120,6 +136,12 @@ class MainScene extends BGE.GameScene
   private tourX = 0.0
   private tourZ = 0.0
   private tourYaw = 0.0
+  ' the look speeds before the options' sensitivity scales them, and the options' revision applied
+  private baseTurnSpeed = 0.0
+  private basePitchSpeed = 0.0
+  private baseEdgeTurnSpeed = 0.0
+  private baseMouseSensitivity = 0.0
+  private settingsRevision = -1
   ' debug: seconds between restarts (0: never), and seconds into this visit
   private restartSeconds = 0.0
   private visitSeconds = 0.0
@@ -128,7 +150,7 @@ class MainScene extends BGE.GameScene
     m.name = "MainScene"
   end sub
 
-  ' Builds the level and queues a bake, one a frame, of its enemies' and pickups' sprites not baked
+  ' Builds the level and queues a bake, one a frame, of its enemies', pickups' and props' sprites not baked
   ' yet (SpriteBakes.bs).
   override sub onLoad(loader as BGE.AssetLoader, args as roAssociativeArray)
     params = new BGE.LaunchParams(args)
@@ -160,6 +182,9 @@ class MainScene extends BGE.GameScene
         m.queueSpriteBake(queue, queued, "pickup", "ammo_" + spot.weapon)
       end if
     end for
+    for each propSpot in m.ship.props
+      m.queueSpriteBake(queue, queued, "prop", propSpot.model)
+    end for
     ' one step, one bake a call: all in one frame made a Roku Ultra drop every draw after (#1008)
     if queue.bakes.count() > 0
       loader.addStep(bakeSpritesStep, queue, queue.bakes.count(), true)
@@ -176,6 +201,9 @@ class MainScene extends BGE.GameScene
       return
     end if
     if kind = "pickup" and invalid <> pickupSprites(model)
+      return
+    end if
+    if kind = "prop" and invalid <> propSprites(model)
       return
     end if
     queue.bakes.push({kind: kind, model: model} as SpriteBake)
@@ -207,6 +235,9 @@ class MainScene extends BGE.GameScene
     skyRegion = CreateObject("roRegion", skyBmp, 0, 0, skyBmp.GetWidth(), skyBmp.GetHeight())
     m.addDrawable("sky", new BGE.DrawableSkybox(m, skyRegion))
 
+    ' before the early return, so a level that fails to load doesn't keep the briefing's track;
+    ' a retry keeps the track going
+    playShipMusic(m.game, shipLevelMusic(m.levelIndex))
     if invalid = m.ship or not m.ship.ok
       return
     end if
@@ -221,6 +252,11 @@ class MainScene extends BGE.GameScene
     m.camera.maxDrawDistance = 40 * m.metre
     m.fps = new BGE.FirstPersonControls(m.game.controls, m.lookTuning(params))
     m.fps.bindDefaults()
+    m.baseTurnSpeed = m.fps.turnSpeed
+    m.basePitchSpeed = m.fps.pitchSpeed
+    m.baseEdgeTurnSpeed = m.fps.edgeTurnSpeed
+    m.baseMouseSensitivity = m.fps.mouseSensitivity
+    m.settingsRevision = -1
     m.game.controls.bindAction("flyUp", "fastforward", "r1")
     m.game.controls.bindAction("flyDown", "rewind", "l1")
     m.game.controls.bindAction("flyReset", "replay", "y")
@@ -230,8 +266,8 @@ class MainScene extends BGE.GameScene
     for slotNumber = 1 to 4
       m.game.controls.bindAction("weapon" + slotNumber.toStr(), invalid, "w" + slotNumber.toStr())
     end for
-    ' Back pauses, as on the phone controller
-    m.game.controls.bindAction("menu", "back", "back")
+    ' Back pauses, as on the phone controller, and P on its keyboard
+    m.game.controls.bindAction("menu", "back", ["back", "pause"])
     pause = new ShipPauseMenu(m.game)
     m.game.addEntity(pause)
 
@@ -295,24 +331,33 @@ class MainScene extends BGE.GameScene
     if invalid <> m.player
       eyeRoom = m.player.room
     end if
-    m.game.addEntity(weapon, {ship: m.ship, controls: m.fps, camera: m.camera, look: m.gunLook(params.getString("gun")), shaded: params.getString("gunShade") = "1", lit: params.getString("gunLight") <> "0", tint: params.getString("gunTint") <> "0", relight: params.getString("gunRelight") = "1", arms: params.getString("gunArms") <> "0", loadout: m.startLoadout, room: eyeRoom, logBakes: params.getString("perf") = "1", aimAssist: params.getString("assist") <> "0", assistTuning: m.assistTuning(params), effects: effects, kick: m.viewKick} as GunArgs)
+    m.game.addEntity(weapon, {ship: m.ship, controls: m.fps, camera: m.camera, look: m.gunLook(params.getString("gun")), shaded: params.getString("gunShade") = "1", lit: params.getString("gunLight") <> "0", tint: params.getString("gunTint") <> "0", relight: params.getString("gunRelight") = "1", arms: params.getString("gunArms") <> "0", loadout: m.startLoadout, room: eyeRoom, logBakes: params.getString("perf") = "1", flashHold: params.getFloat("flashHold"), aimAssist: params.getString("assist") <> "0", assistTuning: m.assistTuning(params), effects: effects, kick: m.viewKick} as GunArgs)
     weapon.canSwitch = not m.flying
     ' what it's really carrying (a bad loadout falls back to the pistol): a death replays from it
     m.startLoadout = weapon.getLoadout()
     m.gun = weapon
+    m.addProps()
+    m.applySettings()
+    m.campaignRun = params.getString("campaign") = "1"
+    if m.campaignRun
+      ShipStore.progress().saveStart(m.levelIndex + 1, m.startHealth, m.startLoadout)
+    end if
+    m.runSeconds = params.getFloat("runSeconds", 0)
+    m.runKills = params.getInt("runKills", 0)
+    m.runDeaths = params.getInt("runDeaths", 0)
     if invalid <> m.player
       m.addPickups(weapon)
       m.addDrones(weapon, params.getInt("drones", m.ship.droneSpawns.count(), 0), params.getInt("drone", -1))
+      m.startTargets = weapon.targetsLeft()
     else
       ' no player to bring keycards (fly=1): no door slabs, so nothing may stay locked
       for each door in m.ship.doors
         m.ship.unlock(door.room)
       end for
     end if
-    fonts = CreateObject("roFontRegistry")
     uiScale = m.game.uiCanvas.getHeight() / 720
-    m.titleFont = fonts.GetDefaultFont(Int(56 * uiScale), true, false)
-    m.messageFont = fonts.GetDefaultFont(Int(24 * uiScale), false, false)
+    m.titleFont = shipFont(m.game, Int(56 * uiScale))
+    m.messageFont = shipFont(m.game, Int(24 * uiScale))
     m.hud = new Hud(m.game)
     m.hudState = {health: 100, maxHealth: 100, weaponLabel: "", ammo: 0, magazineSize: 0, reserve: 0, slotsOwned: [] as boolean[], slot: 0, reloading: false, dronesLeft: 0, hitMarker: false, killMarker: false, regen: false, keys: [] as string[]} as HudState
     m.hudState.health = m.currentHealth()
@@ -375,6 +420,13 @@ class MainScene extends BGE.GameScene
     if invalid = m.fps
       return
     end if
+    if ShipStore.settings().revision <> m.settingsRevision
+      m.applySettings()
+    end if
+    if invalid <> m.player and m.player.foundLog
+      m.player.foundLog = false
+      m.readLog()
+    end if
     if m.restartSeconds > 0
       m.visitSeconds += dt
       if m.visitSeconds >= m.restartSeconds
@@ -430,6 +482,14 @@ class MainScene extends BGE.GameScene
       m.camera.setTarget(viewKickTarget(m.camera.position, m.fps.yaw, m.fps.pitch, m.viewKick))
     end if
     m.gun.room = m.roomHint
+  end sub
+
+  ' Adds the level's props (with or without a player: fly=1 shows them too).
+  private sub addProps()
+    for each propSpot in m.ship.props
+      propEntity = new Prop(m.game)
+      m.game.addEntity(propEntity, {spot: propSpot, metre: m.metre} as PropArgs)
+    end for
   end sub
 
   ' Adds the level's pickups and regen stations (one icon per kind, shared), its guns and boxes
@@ -518,6 +578,7 @@ class MainScene extends BGE.GameScene
   ' (the next level, or the win after the last) or dead. Then OK plays on.
   private sub updateEnd(dt as float)
     if m.endState = ""
+      m.runSeconds += dt
       if not m.exitOpen and m.gun.targetsLeft() = 0
         m.exitOpen = true
         if m.droneCount > 0
@@ -546,6 +607,12 @@ class MainScene extends BGE.GameScene
       return
     end if
     m.endSeconds += dt
+    if m.endState = "won" and m.campaignRun
+      if m.endSeconds > 2
+        m.game.changeScene("BriefingScene", {epilogue: true, seconds: m.runSeconds, kills: m.runKills + m.startTargets - m.gun.targetsLeft(), deaths: m.runDeaths})
+      end if
+      return
+    end if
     if m.endState = "next"
       if m.endSeconds > 2
         ' a reload under way (stopped with the gun) finishes on the way
@@ -553,9 +620,10 @@ class MainScene extends BGE.GameScene
       end if
       return
     end if
-    ' Back quits from the end screens (it pauses while playing), once the prompt shows
+    ' Back goes to the title screen from the end screens (it pauses while playing), once the
+    ' prompt shows
     if m.endSeconds > 1 and m.game.controls.isActionPressed("menu")
-      m.game.End()
+      m.game.changeScene("TitleScene")
       return
     end if
     if m.endSeconds > 1 and m.game.controls.isActionPressed("fire")
@@ -579,14 +647,28 @@ class MainScene extends BGE.GameScene
     args.level = index + 1
     args.health = health
     args.loadout = loadout
+    args.runSeconds = m.runSeconds
+    ' drones downed on a failed attempt count too
+    args.runKills = m.runKills + m.startTargets - m.gun.targetsLeft()
+    args.runDeaths = m.runDeaths
+    if index = m.levelIndex
+      args.runDeaths = m.runDeaths + 1
+    end if
     if loadout = ""
       ' a fresh campaign: not the debug guns either
       args.Delete("weapons")
       args.Delete("weapon")
       args.Delete("ammo")
       args.Delete("reserve")
+      args.runSeconds = 0
+      args.runKills = 0
+      args.runDeaths = 0
     end if
-    m.game.changeScene(m.name, args)
+    if index <> m.levelIndex and m.campaignRun
+      m.game.changeScene("BriefingScene", {level: index + 1, play: args})
+    else
+      m.game.changeScene(m.name, args)
+    end if
   end sub
 
   ' Shows a line of text under the crosshair for a few seconds.
@@ -699,7 +781,7 @@ class MainScene extends BGE.GameScene
     m.hud.draw(uiRenderObj, m.hudState)
     if m.endState <> ""
       m.drawEndMessage(uiRenderObj)
-    else if m.levelSeconds < 4
+    else if m.levelSeconds < 4 and not m.game.isPaused()
       m.drawLevelTitle(uiRenderObj)
     end if
     if m.noticeSeconds < 3 and m.endState = ""
@@ -710,15 +792,18 @@ class MainScene extends BGE.GameScene
   ' The win or death message, centred (well inside the title-safe area).
   private sub drawEndMessage(ui as BGE.Renderer)
     center = ui.getCanvasCenter()
-    title = "STATION RECLAIMED"
+    title = "MISSION ACCOMPLISHED"
     titleColor = &h9CE8FFFF
-    prompt = "Press OK to play again, Back to quit"
+    prompt = "Press OK to play again, Back for the title screen"
     if m.endState = "dead"
       title = "YOU DIED"
       titleColor = &hFF5040FF
-      prompt = "Press OK to try again, Back to quit"
-    else if m.endState = "next"
-      title = m.ship.title + " CLEARED"
+      prompt = "Press OK to try again, Back for the title screen"
+    else if m.endState = "next" or m.campaignRun
+      ' leaving for the next level or the epilogue: no buttons to press
+      if m.endState = "next"
+        title = m.ship.title + " CLEARED"
+      end if
       prompt = ""
     end if
     titleHeight = m.titleFont.GetOneLineHeight()
@@ -823,6 +908,34 @@ class MainScene extends BGE.GameScene
       t -= tourStop.seconds
       prev = tourStop
     end for
+  end sub
+
+  ' Opens this level's crew log, just picked up, paused, and notes it found.
+  private sub readLog()
+    logs = crewLogs()
+    if m.levelIndex >= logs.count()
+      return
+    end if
+    if m.campaignRun
+      ShipStore.logs().mark(m.levelIndex + 1)
+    end if
+    panel = new CrewLogPanel(m.game, logs[m.levelIndex], true)
+    panel.show(invalid)
+  end sub
+
+  ' Puts the options' look sensitivity, invert and aim assist into effect.
+  private sub applySettings()
+    prefs = ShipStore.settings()
+    m.settingsRevision = prefs.revision
+    scale = prefs.lookScale()
+    m.fps.turnSpeed = m.baseTurnSpeed * scale
+    m.fps.pitchSpeed = m.basePitchSpeed * scale
+    m.fps.edgeTurnSpeed = m.baseEdgeTurnSpeed * scale
+    m.fps.mouseSensitivity = m.baseMouseSensitivity * scale
+    m.fps.invertLook = prefs.invertLook()
+    if invalid <> m.gun
+      m.gun.setAssistStrength(prefs.assistStrength())
+    end if
   end sub
 
   ' FirstPersonControls options from the look tuning launch params given as numbers

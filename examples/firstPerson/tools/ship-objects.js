@@ -17,11 +17,14 @@
 // - ambient: {color, intensity}; lights: [{x, y, z, radius, color, intensity}] (color "RRGGBB")
 // - drones: [{x, y, z, room?, type?}]: type 'drone' (the default), 'rammer' or 'heavy'; y is the
 //   height above the ship's base; room the room it keeps to (default the one holding it)
-// - pickups: [{type, x, z, floor?, room?, color?, weapon?}]: type 'health', 'ammo', 'key'
+// - pickups: [{type, x, z, floor?, room?, color?, weapon?}]: type 'health', 'ammo', 'key', 'log'
 //   (color 'red', 'blue' or 'yellow'), 'regen' (a regen station: stand it against a wall) or
 //   'weapon' (weapon a gun's name); an 'ammo' with a weapon is a box of that gun's ammo. It sits
 //   on the floor of the room holding (x, floor + 0.5, z) (floor default 0), or the named room's.
 // - doors: [{room, key}]: door rooms that stay locked until the player has that keycard
+// - props: [{model, x, z, floor?, yaw?, scale?, lift?}]: a still model (src/models/<model>.obj)
+//   standing on the floor of the room holding (x, z) (floor default 0), its nose facing yaw
+//   degrees, scale times its size in metres, lift metres up (to stand its lowest point on the floor)
 // - textures: {name: file}: each src/textures/<file>.webp
 // - defaults: the level's defaults (tile sizes)
 'use strict';
@@ -29,8 +32,10 @@
 // the guns' names (weaponDefs() in src/source/Entities/Weapons.bs), for checking pickups
 const WEAPONS = ['pistol', 'shotgun', 'rifle', 'machinegun'];
 const ENEMIES = ['drone', 'rammer', 'heavy'];
-const PICKUPS = ['health', 'ammo', 'key', 'regen', 'weapon'];
+const PICKUPS = ['health', 'ammo', 'key', 'regen', 'weapon', 'log'];
 const COLORS = ['red', 'blue', 'yellow'];
+// the still models main.bs loads for props
+const PROPS = ['starfighter'];
 
 function shipLevel(lib, level) {
   const { object, properties } = lib;
@@ -103,6 +108,9 @@ function shipLevel(lib, level) {
   }
 
   const pickups = level.pickups || [];
+  if (pickups.filter((p) => p.type === 'log').length > 1) {
+    throw new Error('a level has one crew log at most');
+  }
   pickups.forEach((p, i) => {
     if (!PICKUPS.includes(p.type)) {
       throw new Error(`pickup ${i} has unknown type ${p.type}`);
@@ -146,6 +154,17 @@ function shipLevel(lib, level) {
     }
     object('door', { room: d.room, properties: { key: d.key } });
   }
+
+  (level.props || []).forEach((p, i) => {
+    if (!PROPS.includes(p.model)) {
+      throw new Error(`prop ${i} model ${p.model} isn't one of ${PROPS.join(', ')}`);
+    }
+    const r = roomAt(p.x, (p.floor ?? 0) + 0.5, p.z);
+    if (!r) {
+      throw new Error(`prop ${i} at ${p.x}, ${p.z} is in no room`);
+    }
+    object('prop', { x: p.x, y: r.floor, z: p.z, room: r.name, properties: { model: p.model, yaw: p.yaw ?? 0, scale: p.scale ?? 1, lift: p.lift ?? 0 } });
+  });
 
   const textures = {};
   for (const [name, file] of Object.entries(level.textures)) {

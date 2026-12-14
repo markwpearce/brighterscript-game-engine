@@ -1,0 +1,343 @@
+' BrighterScript Game Engine example project.
+' Copyright (c) 2020-2026 Mark Pearce. Licensed under examples/LICENSE (not MIT):
+' learn from it and reuse snippets freely, but don't publish this example, or a
+' reskin of it, to the Roku Channel Store or any other game store.
+
+import "pkg:/source/engine/GameScene.bs"
+import "pkg:/source/engine/ui/TextWrap.bs"
+import "pkg:/source/math/math.bs"
+import "../Comms/Briefings.bs"
+import "../Level/Campaign.bs"
+import "../Comms/CrewLogs.bs"
+import "../Menus/ShipStore.bs"
+import "../ShipMusic.bs"
+import "../ShipFonts.bs"
+
+' A block of typed-out text: who's talking, in what colour, glitched or not.
+interface CommsBlock extends roAssociativeArray
+  label as string
+  labelColor as integer
+  color as integer
+  lines as string[]
+  ' characters typed so far, and in all
+  shown as float
+  total as integer
+  ' characters a second
+  speed as float
+  glitch as boolean
+  sound as string
+end interface
+
+' BriefingScene's args: a level's briefing (`level`, `play`) or the epilogue (the rest).
+interface BriefingArgs extends roAssociativeArray
+  ' the level (from 1), and MainScene's args for it
+  optional level as integer
+  optional play as roAssociativeArray
+  ' the epilogue instead, then these final stats
+  optional epilogue as boolean
+  optional seconds as float
+  optional kills as integer
+  optional deaths as integer
+end interface
+
+' The comms screen between levels: Commander Vance's briefing typed out over the radio, then
+' ARCHON cutting in, glitched; OK deploys. Args: `level` (from 1) and `play`, MainScene's args
+' for it. With `epilogue: true` it's the campaign's end instead: the epilogue in terminal green,
+' then the run's final stats (`seconds`, `kills`, `deaths`), then the title screen.
+class BriefingScene extends BGE.GameScene
+
+  private blocks = [] as CommsBlock[]
+  ' the block being typed, and seconds to wait before the next one starts
+  private current = 0
+  private pause = 0.0
+  private seconds = 0.0
+  private glitchSeconds = 0.0
+  private glitchSeed = 0
+  private epilogue = false
+  private showingStats = false
+  private stats = {} as BriefingArgs
+  private playArgs = {} as roAssociativeArray
+  ' the final stats' "found / total" crew logs (read once, not per frame)
+  private logsText = ""
+  private heading = ""
+  private subheading = ""
+  private uiScale = 1.0
+  private headFont as roFont
+  private textFont as roFont
+  private labelFont as roFont
+
+  sub new(game as BGE.Game)
+    super(game)
+    m.name = "BriefingScene"
+  end sub
+
+  override sub onLoad(loader as BGE.AssetLoader, args as roAssociativeArray)
+    m.loadSceneBitmap(loader, "titleArt", "pkg:/images/title_bg.jpg")
+  end sub
+
+  override sub onCreate(sceneArgs as roAssociativeArray)
+    args = sceneArgs as BriefingArgs
+    playShipMusic(m.game, SHIP_MUSIC_AMBIENT)
+    m.uiScale = m.game.uiCanvas.getHeight() / 720
+    m.headFont = shipFont(m.game, Int(40 * m.uiScale))
+    m.labelFont = shipFont(m.game, Int(20 * m.uiScale))
+    m.textFont = shipFont(m.game, Int(24 * m.uiScale))
+    m.blocks = []
+    m.current = 0
+    m.pause = 0.4
+    m.seconds = 0
+    m.showingStats = false
+    m.epilogue = args.DoesExist("epilogue")
+    width = m.game.uiCanvas.getWidth() * 0.76
+    if m.epilogue
+      m.stats = args
+      total = crewLogs().count()
+      m.logsText = ShipStore.logs().count(total).toStr() + " / " + total.toStr()
+      m.heading = "USV MERIDIAN - FINAL TRANSMISSION"
+      m.subheading = ""
+      for each paragraph in campaignEpilogue()
+        m.blocks.push(m.makeBlock("", 0, &h5CFF7AFF, paragraph, width, 40, false, ""))
+      end for
+    else
+      number = 1
+      level = args.level
+      if invalid <> level
+        number = Int(BGE.Math.Clamp(level, 1, campaignLevels().count()))
+      end if
+      m.playArgs = args.play
+      names = campaignLevelNames()
+      m.heading = "LEVEL " + number.toStr() + " - " + UCase(names[number - 1])
+      m.subheading = "INCOMING TRANSMISSION"
+      ' so the level's track is cached by the time it starts, rather than silence while it downloads
+      prefetchShipMusic(m.game, shipLevelMusic(number - 1))
+      briefing = levelBriefing(number)
+      m.blocks.push(m.makeBlock("CMDR. VANCE  //  MERIDIAN TASK FORCE", &h9CE8FFFF, &hE6EEF4FF, briefing.vance, width, 55, false, "commsOpen"))
+      m.blocks.push(m.makeBlock("ARCHON  //  SIGNAL INTRUSION", &hFF4A3AFF, &hFF6A55FF, briefing.archon, width, 32, true, "archonStatic"))
+    end if
+  end sub
+
+  override sub onUpdate(dt as float)
+    m.seconds += dt
+    m.glitchSeconds += dt
+    if m.glitchSeconds > 0.08
+      m.glitchSeconds = 0
+      m.glitchSeed = Rnd(100000)
+    end if
+    if m.current >= m.blocks.count()
+      return
+    end if
+    if m.pause > 0
+      m.pause -= dt
+      if m.pause <= 0
+        m.playBlockSound(m.blocks[m.current])
+      end if
+      return
+    end if
+    block = m.blocks[m.current]
+    block.shown += block.speed * dt
+    if block.shown >= block.total
+      block.shown = block.total
+      m.current++
+      m.pause = 0.9
+    end if
+  end sub
+
+  override sub onInput(input as BGE.GameInput)
+    ' a moment's grace, so a fire tap carried over from the level doesn't skip the text
+    if not input.press or input.consumed or m.seconds < 0.5
+      return
+    end if
+    if input.isButton("OK") or input.isButton("play")
+      input.consumed = true
+      if m.current < m.blocks.count()
+        ' the rest at once
+        for each block in m.blocks
+          block.shown = block.total
+        end for
+        m.current = m.blocks.count()
+      else
+        m.advance()
+      end if
+    else if input.isButton("back")
+      input.consumed = true
+      if m.epilogue
+        m.game.changeScene("TitleScene")
+      else
+        m.deploy()
+      end if
+    end if
+  end sub
+
+  override sub onDrawEnd(renderObj as BGE.Renderer, uiRenderObj as BGE.Renderer)
+    art = m.game.getBitmap("titleArt", false)
+    if invalid <> art
+      canvas = m.game.canvas.bitmap
+      renderObj.drawScaledObject(0, 0, canvas.GetWidth() / art.GetWidth(), canvas.GetHeight() / art.GetHeight(), art, &h5A5A5AFF)
+    end if
+    ui = uiRenderObj
+    width = m.game.uiCanvas.getWidth()
+    height = m.game.uiCanvas.getHeight()
+    ui.drawRectangle(0, 0, width, height, &h03060ACC)
+    textLeft = Int(width * 0.12)
+    top = Int(height * 0.12)
+    if m.showingStats
+      m.drawStats(ui, textLeft, top, width)
+      return
+    end if
+    if m.subheading <> ""
+      ui.drawText(m.subheading, textLeft, top, m.blinkColor(&hF2B233FF), m.labelFont)
+      top += m.labelFont.GetOneLineHeight() + Int(2 * m.uiScale)
+    end if
+    ui.drawText(m.heading, textLeft, top, &hF2B233FF, m.headFont)
+    top += m.headFont.GetOneLineHeight() + Int(4 * m.uiScale)
+    ui.drawRectangle(textLeft, top, width * 0.76, Int(2 * m.uiScale), &hF2B23380)
+    top += Int(22 * m.uiScale)
+    lineHeight = m.textFont.GetOneLineHeight()
+    for i = 0 to m.blocks.count() - 1
+      block = m.blocks[i]
+      if i > m.current or (i = m.current and m.pause > 0)
+        exit for
+      end if
+      if block.label <> ""
+        m.drawLabel(ui, block, textLeft, top, i = m.current)
+        top += m.labelFont.GetOneLineHeight() + Int(6 * m.uiScale)
+      end if
+      remaining = Int(block.shown)
+      for each line in block.lines
+        if remaining <= 0
+          exit for
+        end if
+        text = line
+        if remaining < Len(line)
+          text = Left(line, remaining)
+        end if
+        remaining -= Len(line) + 1
+        x = textLeft
+        if block.glitch
+          text = m.glitchText(text)
+          if (m.glitchSeed mod 7) = 0
+            x += (m.glitchSeed mod 13) - 6
+          end if
+        end if
+        ui.drawText(text, x, top, block.color, m.textFont)
+        top += lineHeight
+      end for
+      top += Int(18 * m.uiScale)
+    end for
+    if m.current >= m.blocks.count()
+      prompt = "OK: deploy      Back: skip"
+      if m.epilogue
+        prompt = "PRESS OK TO VIEW FINAL STATS"
+      end if
+      ui.drawText(prompt, textLeft, Int(height * 0.88) - m.labelFont.GetOneLineHeight(), m.blinkColor(&hFFFFFFE0), m.labelFont)
+    end if
+  end sub
+
+  private function makeBlock(label as string, labelColor as integer, color as integer, text as string, width as float, speed as float, glitch as boolean, sound as string) as CommsBlock
+    lines = BGE.UI.wrapText(text, m.textFont, width)
+    total = Len(text)
+    return {label: label, labelColor: labelColor, color: color, lines: lines, shown: 0.0, total: total, speed: speed, glitch: glitch, sound: sound} as CommsBlock
+  end function
+
+  private sub playBlockSound(block as CommsBlock)
+    if block.sound <> ""
+      m.game.playSound(block.sound, 80)
+    end if
+  end sub
+
+  ' The speaker's label, with a signal meter beside it that bounces while they're talking
+  private sub drawLabel(ui as BGE.Renderer, block as CommsBlock, textLeft as integer, top as integer, talking as boolean)
+    ui.drawText(block.label, textLeft, top, block.labelColor, m.labelFont)
+    x = textLeft + m.labelFont.GetOneLineWidth(block.label, 2000) + Int(16 * m.uiScale)
+    barHeight = m.labelFont.GetOneLineHeight() * 0.7
+    bottom = top + m.labelFont.GetOneLineHeight() * 0.85
+    for bar = 0 to 9
+      level = 0.15
+      if talking
+        level = 0.25 + 0.75 * Abs(Sin(m.seconds * (7 + bar * 1.3) + bar))
+      end if
+      h = Int(barHeight * level)
+      ui.drawRectangle(x + bar * Int(7 * m.uiScale), bottom - h, Int(4 * m.uiScale), h, block.labelColor)
+    end for
+  end sub
+
+  ' ARCHON's text with a few characters corrupted, changing each glitch tick
+  private function glitchText(text as string) as string
+    ' corrupted on about a third of the ticks, so it flickers
+    if text = "" or (m.glitchSeed mod 3) <> 0
+      return text
+    end if
+    noise = "#%&@$/\<>01"
+    seed = m.glitchSeed
+    result = text
+    for n = 1 to 2
+      seed = (seed * 1103 + 12345) mod 65536
+      at = (seed mod Len(result)) + 1
+      if Mid(result, at, 1) <> " "
+        result = Left(result, at - 1) + Mid(noise, (seed mod Len(noise)) + 1, 1) + Mid(result, at + 1)
+      end if
+    end for
+    return result
+  end function
+
+  private function blinkColor(color as integer) as integer
+    if Int(m.seconds * 2) mod 2 = 0
+      return color
+    end if
+    return (color and &hFFFFFF00) + &h70
+  end function
+
+  private sub drawStats(ui as BGE.Renderer, textLeft as integer, top as integer, width as float)
+    ui.drawText("FINAL STATS", textLeft, top, &h5CFF7AFF, m.headFont)
+    top += m.headFont.GetOneLineHeight() + Int(24 * m.uiScale)
+    total = 0
+    if invalid <> m.stats.seconds
+      total = Int(m.stats.seconds)
+    end if
+    minutes = total \ 60
+    secs = total mod 60
+    secsText = secs.toStr()
+    if secs < 10
+      secsText = "0" + secsText
+    end if
+    rows = [
+      ["TIME", minutes.toStr() + ":" + secsText],
+      ["ENEMIES DESTROYED", m.statText("kills")],
+      ["DEATHS", m.statText("deaths")],
+      ["CREW LOGS FOUND", m.logsText]
+    ]
+    valueX = textLeft + Int(width * 0.4)
+    lineHeight = m.textFont.GetOneLineHeight() + Int(10 * m.uiScale)
+    for each row in rows
+      ui.drawText(row[0], textLeft, top, &h5CFF7AC0, m.textFont)
+      ui.drawText(row[1], valueX, top, &h5CFF7AFF, m.textFont)
+      top += lineHeight
+    end for
+    ui.drawText("PRESS OK FOR THE TITLE SCREEN", textLeft, Int(m.game.uiCanvas.getHeight() * 0.88) - m.labelFont.GetOneLineHeight(), m.blinkColor(&hFFFFFFE0), m.labelFont)
+  end sub
+
+  private function statText(key as string) as string
+    value = m.stats[key]
+    if invalid = value
+      return "0"
+    end if
+    return Int(value).toStr()
+  end function
+
+  private sub advance()
+    if not m.epilogue
+      m.deploy()
+    else if not m.showingStats
+      m.showingStats = true
+    else
+      m.game.changeScene("TitleScene")
+    end if
+  end sub
+
+  private sub deploy()
+    if not m.game.isTransitioning()
+      m.game.changeScene("MainScene", m.playArgs)
+    end if
+  end sub
+
+end class

@@ -1,7 +1,7 @@
-// Level 3: the reactor. Off the freight lift into a pipe-lined access corridor, with a pump room
+// Level 5: the reactor. Up the turbine access into a pipe-lined access corridor, with a pump room
 // off it, then down steps into the sunken reactor chamber: the glowing core in the middle,
 // coolant tanks in the far corners, a raised control platform up a flight of stairs on the west
-// wall. The coolant tunnel behind the core leads to the maintenance lift (the exit).
+// wall. The coolant tunnel behind the core leads to the transit lift (the exit), up to command.
 const { shipLevel } = require('../ship-objects.js');
 
 module.exports = (lib) => {
@@ -10,7 +10,7 @@ module.exports = (lib) => {
   const lift = { wall: 'liftWall', floorTex: 'pad', ceilingTex: 'lightCeil', tile: [1.3, 2.8] };
   const door = { wall: 'hazard', floorTex: 'grate', ceilingTex: 'ceil' };
 
-  room('freight lift', [0, 0, 2, 2.6], { floor: 0, ceiling: 2.8, ...lift });
+  room('turbine access', [0, 0, 2, 2.6], { floor: 0, ceiling: 2.8, ...lift });
   room('lift door', [0.2, -0.4, 1.8, 0], { floor: 0, ceiling: 2.5, ...door });
   room('access corridor', [-0.6, -8, 2.6, -0.4], {
     floor: 0, ceiling: 3, wall: 'pipes', floorTex: 'grate', ceilingTex: 'ceil', tile: [1.6, 3],
@@ -56,17 +56,17 @@ module.exports = (lib) => {
   });
   stairs('platform stairs', [-6, -14, -4.6, -11], 'n', chamberFloor, 3, { ceiling: 7, wall: 'rust', floorTex: 'grate', ceilingTex: 'ceil' });
 
-  // behind the core: the coolant tunnel to the maintenance lift
+  // behind the core: the coolant tunnel to the transit lift
   room('tunnel door', [0, -24, 2, -23.6], { floor: chamberFloor, ceiling: chamberFloor + 2.5, ...door });
   room('coolant tunnel', [-0.2, -31, 2.2, -24], {
     floor: chamberFloor, ceiling: chamberFloor + 2.8, wall: 'pipesH', floorTex: 'grate', ceilingTex: 'ceil', tile: [2.4, 2.8],
     deco: [{ side: 'w', from: -28, to: -27.4, tex: 'warn', h: 2.8 }]
   });
-  room('maintenance lift', [0, -33.6, 2, -31], { floor: chamberFloor, ceiling: chamberFloor + 2.8, ...lift });
+  room('transit lift', [0, -33.6, 2, -31], { floor: chamberFloor, ceiling: chamberFloor + 2.8, ...lift });
 
   return shipLevel(lib, {
     title: 'REACTOR',
-    objective: 'Clear the reactor, then reach the maintenance lift behind the core',
+    objective: 'Clear the reactor, then reach the transit lift behind the core',
     defaults: { wallTileWidth: 2.5, wallTileHeight: 2.5, floorTileSize: 2, ceilingTileSize: 2 },
     textures: {
       rust: 'tile304', pipes: 'tile505', pipesH: 'tile510', pump: 'tile504', tank: 'tile503',
@@ -76,7 +76,7 @@ module.exports = (lib) => {
       liftWall: 'tile339', pad: 'teleport_light'
     },
     player: { x: 1, z: 1.6, heading: 0 },
-    exit: 'maintenance lift',
+    exit: 'transit lift',
     ambient: { color: '806858', intensity: 0.4 },
     lights: [
       { x: 1, y: 2.6, z: -4, radius: 9, color: 'FFB060', intensity: 1.1 },
@@ -88,13 +88,15 @@ module.exports = (lib) => {
       { x: 1, y: 1.4, z: -32.3, radius: 6, color: '60FFB0', intensity: 1.4 }
     ],
     pickups: [
+      // the level's crew log (src/source/Comms/CrewLogs.bs)
+      { type: 'log', x: 7.8, z: -5.8 },
       { type: 'ammo', x: -0.2, z: -2 },
       { type: 'health', x: 5, z: -3.6 },
       { type: 'regen', x: -5.2, z: -17.8, floor: 0.5 },
       { type: 'ammo', x: 6.5, z: -20, floor: -1 },
       { type: 'health', x: 1, z: -26, floor: -1 },
-      // guns, and boxes of one gun's ammo
-      { type: 'weapon', weapon: 'machinegun', x: 1, z: -5 },
+      // boxes of one gun's ammo
+      { type: 'ammo', weapon: 'machinegun', x: 1, z: -5 },
       { type: 'ammo', weapon: 'rifle', x: -3, z: -12, floor: -1 },
       { type: 'ammo', weapon: 'shotgun', x: 5, z: -4 }
     ],

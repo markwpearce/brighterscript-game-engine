@@ -75,10 +75,20 @@ function buildSfx(inputs, out, { start, end, sampleRate = 22050, filter: extra }
 // Builds a Roku music track: stereo 44.1 kHz MP3.
 // @param {string[]} inputs - one file, or several to mix together
 // @return {number} the output's size in bytes
-function buildMusic(inputs, out, { start, end, bitrate = '96k' } = {}) {
+// fadeOut: seconds faded out at the end (needs end), e.g. to loop a cut-short track
+function buildMusic(inputs, out, { start, end, bitrate = '96k', fadeOut } = {}) {
   fs.mkdirSync(path.dirname(out), { recursive: true });
   const mix = mixFilter(inputs.length);
-  const filter = mix ? ['-filter_complex', mix] : [];
+  let filter = mix ? ['-filter_complex', mix] : [];
+  if (fadeOut) {
+    // fail rather than quietly build a track with no fade
+    if (end === undefined || mix) {
+      throw new Error(`buildMusic: fadeOut needs one input and an end (${out})`);
+    }
+    const length = end - (start || 0);
+    const fade = Math.min(fadeOut, length);
+    filter = ['-af', `afade=t=out:st=${length - fade}:d=${fade}`];
+  }
   ffmpeg([...inputArgs(inputs, start, end), ...filter, '-ac', '2', '-ar', '44100', '-c:a', 'libmp3lame', '-b:a', bitrate, out]);
   return fs.statSync(out).size;
 }
