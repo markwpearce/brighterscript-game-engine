@@ -34,7 +34,8 @@ end interface
 
 ' The rifle's shot effects: a tracer from the muzzle to the hit point in ~80 ms, then sparks and
 ' a sound where it landed; and the fire, empty and reload sounds. Everything is made once:
-' 4 tracers of 3 glows each (camera-facing images, drawn after the rooms like DroneShot), two
+' 4 orange tracers and 4 blue ion ones (the rifle's) of 3 glows each (camera-facing images,
+' drawn after the rooms like DroneShot), two
 ' burst styles for the shared ParticleBurstPool, and the sound keys main.bs
 ' loads. Sounds: fire and reload on channel 0 (each shot cutting the last one's tail), impacts
 ' on channel 1 where the device has one; with one channel impacts are skipped, never the shot.
@@ -44,8 +45,10 @@ class GunEffects extends BGE.GameEntity
 
   private bursts as BGE.ParticleBurstPool
   private tracers = [] as GunTracer[]
-  ' the next tracer to use when all are busy (the oldest)
+  private ionTracers = [] as GunTracer[]
+  ' each pool's next tracer to use when all are busy (the oldest)
   private nextTracer = 0
+  private nextIonTracer = 0
   private wallStyle as BGE.ParticleBurstStyle
   private droneStyle as BGE.ParticleBurstStyle
   private impactChannel = -1
@@ -71,22 +74,8 @@ class GunEffects extends BGE.GameEntity
     if m.game.getSoundChannelCount() > 1
       m.impactChannel = 1
     end if
-    glow = makeTracerGlow()
-    size = 0.32 * u
-    for i = 0 to 3
-      tracer = {glows: [] as BGE.Image[], start: BGE.Math.VectorOps.create(), finish: BGE.Math.VectorOps.create(), trail: 0, elapsed: 0, active: false, fresh: false, fades: false, kind: GunHitKind.none, direction: BGE.Math.VectorOps.create()} as GunTracer
-      for j = 0 to m.glowAlpha.count() - 1
-        image = new BGE.Image(m, glow, {drawMode: BGE.SceneObjectDrawMode.directScaled, isShaded: false, room: BGE.NO_ROOM})
-        ' each glow behind the head a little smaller
-        image.scale = BGE.Math.createScaleVector(size * (1 - j * 0.2) / glow.GetWidth())
-        image.setAnchor(0.5, 0.5)
-        image.offset = BGE.Math.VectorOps.create()
-        image.enabled = false
-        m.addDrawable("tracer" + i.toStr() + "_" + j.toStr(), image)
-        tracer.glows.push(image)
-      end for
-      m.tracers.push(tracer)
-    end for
+    m.tracers = m.makeTracers("tracer", loadImageRegion("shot_tracer"), 0.16 * u)
+    m.ionTracers = m.makeTracers("ion", loadImageRegion("shot_ion"), 0.16 * u)
     options = {unitsPerMetre: u} as BGE.ParticlePresetOptions
     m.wallStyle = BGE.ParticlePresets.inUnits({
       shape: BGE.ParticleShape.Line,
@@ -124,13 +113,34 @@ class GunEffects extends BGE.GameEntity
     }, options)
   end sub
 
+  ' Four tracers of glows (rendered by tools/render-pickups.py, 64 px) `size` across.
+  private function makeTracers(prefix as string, glow as roRegion, size as float) as GunTracer[]
+    tracers = [] as GunTracer[]
+    for i = 0 to 3
+      tracer = {glows: [] as BGE.Image[], start: BGE.Math.VectorOps.create(), finish: BGE.Math.VectorOps.create(), trail: 0, elapsed: 0, active: false, fresh: false, fades: false, kind: GunHitKind.none, direction: BGE.Math.VectorOps.create()} as GunTracer
+      for j = 0 to m.glowAlpha.count() - 1
+        image = new BGE.Image(m, glow, {drawMode: BGE.SceneObjectDrawMode.directScaled, isShaded: false, room: BGE.NO_ROOM})
+        ' each glow behind the head a little smaller
+        image.scale = BGE.Math.createScaleVector(size * (1 - j * 0.2) / glow.GetWidth())
+        image.setAnchor(0.5, 0.5)
+        image.offset = BGE.Math.VectorOps.create()
+        image.enabled = false
+        m.addDrawable(prefix + i.toStr() + "_" + j.toStr(), image)
+        tracer.glows.push(image)
+      end for
+      tracers.push(tracer)
+    end for
+    return tracers
+  end function
+
   ' A shot from `muzzle` that landed at `hit` (or ran out at the range: GunHitKind.none).
   '
   ' @param {BGE.Math.Vector} muzzle world space
   ' @param {BGE.Math.Vector} hit world space
   ' @param {GunHitKind} kind
-  sub shot(muzzle as BGE.Math.Vector, hit as BGE.Math.Vector, kind as GunHitKind)
-    tracer = m.freeTracer()
+  ' @param {boolean} ion a blue ion tracer (the rifle's) instead of an orange one
+  sub shot(muzzle as BGE.Math.Vector, hit as BGE.Math.Vector, kind as GunHitKind, ion = false as boolean)
+    tracer = m.freeTracer(ion)
     tracer.finish.x = hit.x
     tracer.finish.y = hit.y
     tracer.finish.z = hit.z
@@ -177,7 +187,12 @@ class GunEffects extends BGE.GameEntity
   end sub
 
   override sub onUpdate(dt as float)
-    for each tracer in m.tracers
+    m.updateTracers(m.tracers, dt)
+    m.updateTracers(m.ionTracers, dt)
+  end sub
+
+  private sub updateTracers(tracers as GunTracer[], dt as float)
+    for each tracer in tracers
       if tracer.active
         if tracer.fresh
           ' fired this frame (the gun updates before this): drawn at the muzzle once before it moves
@@ -242,25 +257,27 @@ class GunEffects extends BGE.GameEntity
     end if
   end sub
 
-  ' An idle tracer, else the oldest (its impact plays now, early).
-  private function freeTracer() as GunTracer
-    for each tracer in m.tracers
+  ' An idle tracer from the ion or orange pool, else that pool's oldest (its impact plays now,
+  ' early).
+  private function freeTracer(ion as boolean) as GunTracer
+    tracers = m.tracers
+    if ion
+      tracers = m.ionTracers
+    end if
+    for each tracer in tracers
       if not tracer.active
         return tracer
       end if
     end for
-    tracer = m.tracers[m.nextTracer]
-    m.nextTracer = (m.nextTracer + 1) mod m.tracers.count()
+    if ion
+      tracer = tracers[m.nextIonTracer]
+      m.nextIonTracer = (m.nextIonTracer + 1) mod tracers.count()
+    else
+      tracer = tracers[m.nextTracer]
+      m.nextTracer = (m.nextTracer + 1) mod tracers.count()
+    end if
     m.endTracer(tracer)
     return tracer
   end function
 
 end class
-
-' The tracers' glow (rendered by tools/render-pickups.py): a white-hot core in an orange halo,
-' 64 px.
-'
-' @return {roRegion}
-function makeTracerGlow() as roRegion
-  return loadImageRegion("shot_tracer")
-end function

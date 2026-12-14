@@ -1,4 +1,5 @@
-// Level 2: the docking hangar. From the ship's docking tube into the hangar: a parked shuttle,
+// Level 2: the Meridian's docking hangar. From your shuttle's docking tube into the hangar: your
+// shuttle (the starfighter model) parked on a low plinth by the west wall,
 // a crate stack, a gantry along the north wall up a stairwell, the control room behind it
 // looking down through its windows, a cargo store off the west side, and a corridor to the
 // freight lift (the exit). Props sit against the walls: one in the middle of a room cuts it into
@@ -19,7 +20,8 @@ module.exports = (lib) => {
     floor: 0, ceiling: hangarCeiling, sky: true, wall: 'wall', floorTex: 'deck', tile: [2.5, 2.5],
     blocks: [
       { name: 'gantry', rect: [-8, -14.4, 8, -12], top: gantryTop, wall: 'hazard', w: 2, topTex: 'deck' },
-      { name: 'shuttle', rect: [-8, -9, -3.5, -4], top: 2.8, wall: 'hull', w: 2.25, topTex: 'deck' },
+      // under your shuttle: solid, so nothing walks or flies through the model
+      { name: 'shuttle plinth', rect: [-8, -9.8, -2.2, -3.2], top: 0.2, wall: 'hazard', w: 2, h: 0.2, topTex: 'crateTop', properties: { solid: true } },
       { name: 'crates', rect: [6.8, -1.6, 8, -0.4], top: 1.2, wall: 'crateG', topTex: 'crateTop' },
       { name: 'crate stack', rect: [6.8, -2.8, 8, -1.6], top: 2.4, wall: 'crateY', w: 1.2, h: 1.2, topTex: 'crateTop' }
     ],
@@ -70,11 +72,13 @@ module.exports = (lib) => {
     defaults: { wallTileWidth: 2.5, wallTileHeight: 2.5, floorTileSize: 2, ceilingTileSize: 2 },
     textures: {
       wall: 'tile186', trim: 'tile197', ribs: 'tile154', hazard: 'tile30', stairSide: 'tile181',
-      hull: 'tile319', hatch: 'bigdoor22', crateG: 'bigdoor5', crateY: 'bigdoor7', crateTop: 'tile164',
+      hatch: 'bigdoor22', crateG: 'bigdoor5', crateY: 'bigdoor7', crateTop: 'tile164',
       deck: 'tile189', floor: 'tile1510', grate: 'tile105', ceilGrid: 'tile167', lightCeil: 'lightile15',
       comp1: 'tile210', comp2: 'tile211', console: 'tile214', shelf: 'tile217',
       liftWall: 'tile339', pad: 'teleport_light', strip: 'lightstripe2'
     },
+    // your shuttle, nose east, on its plinth
+    props: [{ model: 'starfighter', x: -5.2, z: -6.5, yaw: -90, lift: 0.45 }],
     player: { x: 1.2, z: 5.5, heading: 0 },
     exit: 'freight lift',
     ambient: { color: '8090B0', intensity: 0.42 },
@@ -89,7 +93,7 @@ module.exports = (lib) => {
       { x: 11.3, y: 5.4, z: -16.6, radius: 6, color: '60FFB0', intensity: 1.3 }
     ],
     pickups: [
-      { type: 'ammo', x: -3, z: -6.5 },
+      { type: 'ammo', x: -1.4, z: -9 },
       { type: 'key', color: 'red', x: -9.6, z: -3.6 },
       { type: 'health', x: 9.8, z: -5.6 },
       { type: 'regen', x: 6.5, z: -17.2, floor: 3 },
@@ -112,7 +116,7 @@ module.exports = (lib) => {
     ],
     tour: [
       [1.2, 5.5, 0, 0], [1.2, -1.5, 0, 3], [1.2, -1.5, 60, 1.5], [-6, -2.2, 90, 3], [-10.4, -2.2, 90, 2],
-      [-10.4, -2.2, -90, 2], [-2, -2.2, -90, 2.5], [-2, -10, 0, 3], [-2, -10, -90, 1.5], [6, -6, -90, 2.5],
+      [-10.4, -2.2, -90, 2], [-1.4, -2.2, -90, 2.5], [-1.4, -10.4, 0, 3], [-1.4, -10.4, -90, 1.5], [6, -6, -90, 2.5],
       [9.4, -6, -90, 1.5], [9.4, -6, 0, 1], [9.4, -13.2, 0, 3], [9.4, -13.2, 90, 1.5], [0, -13.2, 90, 3.5], [0, -13.2, 0, 1],
       [0, -16.5, 0, 2], [0, -16.5, -90, 1.5], [6.5, -16.6, -90, 2.5], [11.3, -16.6, -90, 2], [11.3, -16.6, 90, 2]
     ]

@@ -1,7 +1,7 @@
-// Level 4: the habitat ring. Off the maintenance lift along a concourse into the atrium, a
+// Level 3: the habitat ring. Off the freight lift along a concourse into the atrium, a
 // garden open to the stars; the hydroponics bay (planter beds under grow lights) to the west,
 // the lab (a bench, a specimen tank) to the east, and north past the crew quarters to the
-// transit lift (the exit).
+// service shaft (the exit), down to the coolant tunnels.
 const { shipLevel } = require('../ship-objects.js');
 
 module.exports = (lib) => {
@@ -9,7 +9,7 @@ module.exports = (lib) => {
   const lift = { wall: 'liftWall', floorTex: 'pad', ceilingTex: 'lightCeil', tile: [1.3, 2.8] };
   const door = { wall: 'hazard', floorTex: 'grate', ceilingTex: 'ceilGrid' };
 
-  room('maintenance lift', [0, 0, 2, 2.6], { floor: 0, ceiling: 2.8, ...lift });
+  room('freight lift', [0, 0, 2, 2.6], { floor: 0, ceiling: 2.8, ...lift });
   room('lift door', [0.2, -0.4, 1.8, 0], { floor: 0, ceiling: 2.5, ...door });
   room('concourse', [-0.6, -6, 2.6, -0.4], {
     floor: 0, ceiling: 3, wall: 'wall', floorTex: 'floor', ceilingTex: 'lightCeil', tile: [2, 3],
@@ -56,7 +56,7 @@ module.exports = (lib) => {
     ]
   });
 
-  // north: the crew corridor, the quarters off it, and the transit lift
+  // north: the crew corridor, the quarters off it, and the service shaft
   room('north door', [0, -15.4, 2, -15], { floor: 0, ceiling: 2.6, ...door });
   room('crew corridor', [-0.2, -22, 2.2, -15.4], { floor: 0, ceiling: 2.8, wall: 'wall', floorTex: 'floor', ceilingTex: 'lightCeil', tile: [2, 2.8] });
   room('quarters door', [2.2, -20, 2.6, -18.4], { floor: 0, ceiling: 2.5, ...door });
@@ -66,11 +66,11 @@ module.exports = (lib) => {
       { name: 'bunk', rect: [5.8, -22, 7, -19.6], top: 0.6, wall: 'bunk', w: 1.2, topTex: 'benchTop' }
     ]
   });
-  room('transit lift', [0.2, -24.6, 2.2, -22], { floor: 0, ceiling: 2.8, ...lift });
+  room('service shaft', [0.2, -24.6, 2.2, -22], { floor: 0, ceiling: 2.8, ...lift });
 
   return shipLevel(lib, {
     title: 'HABITAT RING',
-    objective: 'Clear the habitat, then take the transit lift north to command',
+    objective: 'Clear the habitat, then take the service shaft down to the coolant tunnels',
     defaults: { wallTileWidth: 2.5, wallTileHeight: 2.5, floorTileSize: 2, ceilingTileSize: 2 },
     textures: {
       wall: 'tile192', trim: 'tile187', hazard: 'tile30', planter: 'tile176', grow: 'lightstripe6',
@@ -79,7 +79,7 @@ module.exports = (lib) => {
       leaves: 'alienpipe', benchTop: 'tile1510', liftWall: 'tile339', pad: 'teleport_light'
     },
     player: { x: 1, z: 1.6, heading: 0 },
-    exit: 'transit lift',
+    exit: 'service shaft',
     ambient: { color: '8098A0', intensity: 0.43 },
     lights: [
       { x: 1, y: 2.6, z: -3, radius: 9, color: 'E0F0FF', intensity: 1.1 },
@@ -96,12 +96,12 @@ module.exports = (lib) => {
       { type: 'regen', x: -11.5, z: -12.4 },
       { type: 'key', color: 'blue', x: 11.8, z: -11 },
       { type: 'ammo', x: 4, z: -17 },
-      // boxes of one gun's ammo
-      { type: 'ammo', weapon: 'machinegun', x: 1, z: -4 },
+      // a gun, and boxes of one gun's ammo
+      { type: 'weapon', weapon: 'machinegun', x: 1, z: -4 },
       { type: 'ammo', weapon: 'shotgun', x: 4.4, z: -18 },
       { type: 'ammo', weapon: 'rifle', x: 9, z: -9 }
     ],
-    // north to the crew deck and the transit lift needs the blue keycard, from the lab
+    // north to the crew deck and the service shaft needs the blue keycard, from the lab
     doors: [{ room: 'north door', key: 'blue' }],
     drones: [
       { x: 1, y: 1.8, z: -4 },

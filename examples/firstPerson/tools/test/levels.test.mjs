@@ -11,7 +11,7 @@ import { formatLevel } from '../../../../tools/rooms/format.mjs';
 const EXAMPLE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const LEVELS_DIR = path.join(EXAMPLE_DIR, 'src', 'levels');
 // campaignLevels() in src/source/Level/Campaign.bs
-const LEVELS = ['ship', 'hangar', 'reactor', 'habitat', 'command'];
+const LEVELS = ['ship', 'hangar', 'habitat', 'coolant', 'reactor', 'command'];
 
 // a checkout with Windows line endings still matches
 const readText = (file) => fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
