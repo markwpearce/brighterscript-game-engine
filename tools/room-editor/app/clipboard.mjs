@@ -1,8 +1,9 @@
-// Copy and paste: a room (with the rest of its area or stairs group) or an object, as plain
-// JSON, so it pastes into another level too (bringing the textures it names).
+// Copy and paste: the selected rooms (each with the rest of its area or stairs group) or
+// objects, as plain JSON, so they paste into another level too (bringing the textures they name).
 
 import { takeId, groupOf } from './ops.mjs';
 import { outlineOf, boundsOf, roomAt } from './geometry.mjs';
+import { roomsOf, objectsOf, selectionOf } from './selection.mjs';
 
 export const CLIP_FORMAT = 'bge-rooms-clipboard';
 const TEXTURE_FIELDS = ['wallTexture', 'floorTexture', 'ceilingTexture'];
@@ -10,21 +11,33 @@ const round = (v) => Math.round(v * 1000) / 1000;
 const copyOf = (value) => JSON.parse(JSON.stringify(value));
 const floorOf = (room) => (typeof room.floor === 'number' ? room.floor : 0);
 
-// The clip for a selection ({kind: 'room' | 'object', ...}), or null when there's nothing to copy
+// The clip for a selection, or null when there's nothing to copy (edges aren't copied)
 export function copySelection(data, selection) {
-  if (selection?.kind === 'room' && data.rooms?.[selection.room]) {
-    const room = data.rooms[selection.room];
-    const g = groupOf(data, room.id);
-    const group = g >= 0 ? data.editor.groups[g] : null;
-    const rooms = group ? data.rooms.filter((r) => group.rooms.includes(r.id)) : [room];
-    return withTextures(data, { format: CLIP_FORMAT, rooms: copyOf(rooms), group: group ? copyOf(group) : null, objects: [] });
+  const roomIndexes = roomsOf(selection).filter((i) => data.rooms?.[i]);
+  if (roomIndexes.length) {
+    const groups = [];
+    const ids = new Set();
+    for (const i of roomIndexes) {
+      const g = groupOf(data, data.rooms[i].id);
+      if (g >= 0 && !groups.includes(data.editor.groups[g])) {
+        groups.push(data.editor.groups[g]);
+        data.editor.groups[g].rooms.forEach((id) => ids.add(id));
+      }
+      ids.add(data.rooms[i].id);
+    }
+    // in level order
+    const rooms = data.rooms.filter((r) => ids.has(r.id));
+    return withTextures(data, { format: CLIP_FORMAT, rooms: copyOf(rooms), groups: copyOf(groups), objects: [] });
   }
-  if (selection?.kind === 'object' && data.objects?.[selection.object]) {
-    const object = data.objects[selection.object];
-    // the floor it stood on, so a paste onto another floor keeps its height over the floor
-    const under = roomAt(data, object.x, object.z, (data.rooms || []).map((_, i) => i));
-    const clip = { format: CLIP_FORMAT, rooms: [], group: null, objects: [copyOf(object)], objectFloors: [under >= 0 ? floorOf(data.rooms[under]) : null] };
-    return withTextures(data, clip);
+  const objectIndexes = objectsOf(selection).filter((i) => data.objects?.[i]);
+  if (objectIndexes.length) {
+    const all = (data.rooms || []).map((_, i) => i);
+    // the floor each stood on, so a paste onto another floor keeps its height over the floor
+    const objectFloors = objectIndexes.map((i) => {
+      const under = roomAt(data, data.objects[i].x, data.objects[i].z, all);
+      return under >= 0 ? floorOf(data.rooms[under]) : null;
+    });
+    return withTextures(data, { format: CLIP_FORMAT, rooms: [], groups: [], objects: copyOf(objectIndexes.map((i) => data.objects[i])), objectFloors });
   }
   return null;
 }
@@ -56,22 +69,29 @@ function withTextures(data, clip) {
 export function parseClip(text) {
   try {
     const clip = JSON.parse(text);
-    return clip && clip.format === CLIP_FORMAT && Array.isArray(clip.rooms) && Array.isArray(clip.objects) ? clip : null;
+    return clip && clip.format === CLIP_FORMAT && Array.isArray(clip.rooms) && Array.isArray(clip.objects) && Array.isArray(clip.groups) ? clip : null;
   } catch (e) {
     return null;
   }
 }
 
-// What a clip holds, for messages: 'room "hall"', 'stairs "stairs 1" (6 rooms)', 'spawn "start"'
+// What a clip holds, for messages: 'room "hall"', 'stairs "stairs 1" (6 rooms)', '3 objects'
 export function describeClip(clip) {
-  if (clip.group) {
-    return `${clip.group.kind} "${clip.group.name}" (${clip.rooms.length} room${clip.rooms.length === 1 ? '' : 's'})`;
+  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  if (clip.groups.length === 1 && clip.groups[0].rooms.length === clip.rooms.length) {
+    return `${clip.groups[0].kind} "${clip.groups[0].name}" (${plural(clip.rooms.length, 'room')})`;
   }
-  if (clip.rooms.length) {
+  if (clip.rooms.length === 1) {
     return `room "${clip.rooms[0].name ?? clip.rooms[0].id}"`;
   }
-  const object = clip.objects[0];
-  return object.name ? `${object.type} "${object.name}"` : String(object.type);
+  if (clip.rooms.length) {
+    return plural(clip.rooms.length, 'room');
+  }
+  if (clip.objects.length === 1) {
+    const object = clip.objects[0];
+    return object.name ? `${object.type} "${object.name}"` : String(object.type);
+  }
+  return plural(clip.objects.length, 'object');
 }
 
 // The middle of what a clip holds (x, z)
@@ -95,24 +115,30 @@ export function pasteClip(data, clip, offset, options = {}) {
   if (clip.rooms.length) {
     return pasteRooms(data, clip, dx, dz, options);
   }
-  return pasteObject(data, clip, dx, dz, options);
+  return pasteObjects(data, clip, dx, dz, options);
 }
 
 function pasteRooms(data, clip, dx, dz, options) {
   const base = Math.min(...clip.rooms.map(floorOf));
   const dy = typeof options.floor === 'number' ? options.floor - base : 0;
-  const oldGroupName = clip.group?.name;
-  const groupName = typeof oldGroupName === 'string' ? nextName(data, oldGroupName) : null;
+  // each group's new name, before any room takes one
+  const taken = clip.groups.map((g) => g.name);
+  const renames = clip.groups.map((group) => {
+    const to = typeof group.name === 'string' ? nextName(data, group.name, taken) : group.name;
+    taken.push(to);
+    return { group, from: group.name, to };
+  });
   data.rooms = data.rooms || [];
   const first = data.rooms.length;
-  const ids = [];
+  const idMap = new Map();
   for (const source of clip.rooms) {
     const room = copyOf(source);
     room.id = takeId(data, 'room');
-    ids.push(room.id);
+    idMap.set(source.id, room.id);
     if (typeof room.name === 'string') {
       // a group's rooms are named from the group's name ("stairs 1 step2"): keep that pattern
-      room.name = groupName && room.name.startsWith(oldGroupName) ? groupName + room.name.slice(oldGroupName.length) : nextName(data, room.name);
+      const rename = renames.find((r) => r.group.rooms.includes(source.id) && typeof r.from === 'string' && room.name.startsWith(r.from));
+      room.name = rename ? rename.to + room.name.slice(rename.from.length) : nextName(data, room.name);
     }
     room.outline = outlineOf(room).map(([x, z]) => [round(x + dx), round(z + dz)]);
     room.floor = round(floorOf(room) + dy);
@@ -121,8 +147,8 @@ function pasteRooms(data, clip, dx, dz, options) {
     }
     data.rooms.push(room);
   }
-  if (clip.group) {
-    const group = { ...copyOf(clip.group), name: groupName ?? clip.group.name, rooms: ids };
+  for (const { group: source, to } of renames) {
+    const group = { ...copyOf(source), name: to, rooms: source.rooms.map((id) => idMap.get(id)).filter((id) => id !== undefined) };
     if (Array.isArray(group.rect)) {
       group.rect = shiftRect(group.rect, dx, dz);
     }
@@ -140,40 +166,43 @@ function pasteRooms(data, clip, dx, dz, options) {
     data.editor.groups = data.editor.groups || [];
     data.editor.groups.push(group);
   }
-  return { kind: 'room', room: first };
+  return selectionOf(clip.rooms.map((_, i) => ({ kind: 'room', room: first + i })));
 }
 
-function pasteObject(data, clip, dx, dz, options) {
-  const object = copyOf(clip.objects[0]);
-  const sourceFloor = clip.objectFloors?.[0];
-  object.id = takeId(data, 'object');
-  object.x = round(object.x + dx);
-  object.z = round(object.z + dz);
+function pasteObjects(data, clip, dx, dz, options) {
   const among = options.among || (data.rooms || []).map((_, i) => i);
-  const under = roomAt(data, object.x, object.z, among);
-  if (under >= 0 && typeof sourceFloor === 'number' && typeof object.y === 'number') {
-    object.y = round(object.y + floorOf(data.rooms[under]) - sourceFloor);
-  }
-  if (object.room !== undefined) {
-    // name the room it landed in, the same way the original named its own
-    const room = under >= 0 ? data.rooms[under] : null;
-    if (!room) {
-      delete object.room;
-    } else {
-      object.room = typeof object.room === 'string' && typeof room.name === 'string' ? room.name : room.id;
-    }
-  }
   data.objects = data.objects || [];
-  data.objects.push(object);
-  return { kind: 'object', object: data.objects.length - 1 };
+  const first = data.objects.length;
+  clip.objects.forEach((source, i) => {
+    const object = copyOf(source);
+    const sourceFloor = clip.objectFloors?.[i];
+    object.id = takeId(data, 'object');
+    object.x = round(object.x + dx);
+    object.z = round(object.z + dz);
+    const under = roomAt(data, object.x, object.z, among);
+    if (under >= 0 && typeof sourceFloor === 'number' && typeof object.y === 'number') {
+      object.y = round(object.y + floorOf(data.rooms[under]) - sourceFloor);
+    }
+    if (object.room !== undefined) {
+      // name the room it landed in, the same way the original named its own
+      const room = under >= 0 ? data.rooms[under] : null;
+      if (!room) {
+        delete object.room;
+      } else {
+        object.room = typeof object.room === 'string' && typeof room.name === 'string' ? room.name : room.id;
+      }
+    }
+    data.objects.push(object);
+  });
+  return selectionOf(clip.objects.map((_, i) => ({ kind: 'object', object: first + i })));
 }
 
 const shiftRect = ([a, b, c, d], dx, dz) => [round(a + dx), round(b + dz), round(c + dx), round(d + dz)];
 
 // "hall" -> "hall 2", "room 3" -> "room 4": the first free name, clear of names made from it
 // ("stairs 2 step1") and of group names
-function nextName(data, name) {
-  const taken = (data.rooms || []).map((r) => (r && typeof r.name === 'string' ? r.name : '')).concat((data.editor?.groups || []).map((g) => g.name));
+function nextName(data, name, alsoTaken = []) {
+  const taken = (data.rooms || []).map((r) => (r && typeof r.name === 'string' ? r.name : '')).concat((data.editor?.groups || []).map((g) => g.name), alsoTaken);
   const match = / (\d+)$/.exec(name);
   const base = match ? name.slice(0, match.index) : name;
   let n = match ? Number(match[1]) + 1 : 2;

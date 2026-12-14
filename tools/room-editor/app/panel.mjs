@@ -3,6 +3,11 @@
 
 import * as ops from './ops.mjs';
 import { outlineOf } from './geometry.mjs';
+import { isMany, itemsOf, roomsOf, objectsOf } from './selection.mjs';
+
+// The value every one of `values` has, or MIXED
+const MIXED = Symbol('mixed');
+const shared = (values) => (values.every((v) => v === values[0]) ? values[0] : MIXED);
 
 const ROOM_TEXTURES = ['wallTexture', 'floorTexture', 'ceilingTexture'];
 
@@ -13,6 +18,7 @@ export class Panel {
     this.ui = ui;
     this.onError = () => {};
     this.onDuplicate = () => {};
+    this.onDelete = () => {};
   }
 
   render() {
@@ -20,7 +26,15 @@ export class Panel {
     const sel = doc.selection;
     const data = doc.data;
     this.el.replaceChildren();
-    if (sel?.kind === 'room' && data.rooms?.[sel.room]) {
+    if (isMany(sel)) {
+      if (sel.kind === 'room') {
+        this.roomsForm(roomsOf(sel).filter((i) => data.rooms?.[i]));
+      } else if (sel.kind === 'edge') {
+        this.edgesForm(itemsOf(sel).filter((e) => data.rooms?.[e.room]));
+      } else {
+        this.objectsForm(objectsOf(sel).filter((i) => data.objects?.[i]));
+      }
+    } else if (sel?.kind === 'room' && data.rooms?.[sel.room]) {
       this.roomForm(sel.room);
     } else if (sel?.kind === 'edge' && data.rooms?.[sel.room]) {
       this.edgeForm(sel.room, sel.edge);
@@ -72,12 +86,13 @@ export class Panel {
   }
 
   // A number field: blank removes the value (when optional)
+  // (value MIXED: the items differ; blank shows "mixed")
   number(label, value, set, { optional = true, step = 0.1 } = {}) {
     const input = document.createElement('input');
     input.type = 'number';
     input.step = String(step);
     input.value = typeof value === 'number' ? String(value) : '';
-    input.placeholder = optional ? 'default' : '';
+    input.placeholder = value === MIXED ? 'mixed' : optional ? 'default' : '';
     input.addEventListener('change', () => {
       if (input.value === '' && optional) {
         set(undefined);
@@ -94,6 +109,7 @@ export class Panel {
     const input = document.createElement('input');
     input.type = 'text';
     input.value = typeof value === 'string' ? value : '';
+    input.placeholder = value === MIXED ? 'mixed' : '';
     if (list) {
       const id = `list-${label.replace(/\W/g, '')}`;
       const datalist = document.createElement('datalist');
@@ -113,7 +129,8 @@ export class Panel {
   check(label, value, set) {
     const input = document.createElement('input');
     input.type = 'checkbox';
-    input.checked = !!value;
+    input.checked = value !== MIXED && !!value;
+    input.indeterminate = value === MIXED;
     input.addEventListener('change', () => set(input.checked));
     return this.row(label, input);
   }
@@ -126,14 +143,22 @@ export class Panel {
     if (typeof value === 'string' && value !== '' && !names.includes(value)) {
       options.push([value, `${value} (missing)`]);
     }
+    if (value === MIXED) {
+      // picking it again changes nothing
+      options.unshift(['\u0000mixed', '(mixed)']);
+    }
     for (const [v, t] of options) {
       const o = document.createElement('option');
       o.value = v;
       o.textContent = t;
       select.append(o);
     }
-    select.value = typeof value === 'string' ? value : '';
-    select.addEventListener('change', () => set(select.value === '' ? undefined : select.value));
+    select.value = value === MIXED ? '\u0000mixed' : typeof value === 'string' ? value : '';
+    select.addEventListener('change', () => {
+      if (select.value !== '\u0000mixed') {
+        set(select.value === '' ? undefined : select.value);
+      }
+    });
     return this.row(label, select);
   }
 
@@ -373,6 +398,77 @@ export class Panel {
     });
   }
 
+  // --- several items: the fields they can share; a change sets it on every one
+
+  roomsForm(indexes) {
+    const data = this.doc.data;
+    const rooms = indexes.map((i) => data.rooms[i]);
+    const value = (field) => shared(rooms.map((r) => r[field]));
+    const set = (field) => (v) => this.edit(`room ${field} (${indexes.length} rooms)`, (d) => {
+      for (const i of indexes) {
+        ops.setFields(d.rooms[i], { [field]: v });
+      }
+    });
+    this.heading(`${indexes.length} rooms`);
+    this.note(names(rooms.map((r, k) => r.name ?? `room ${indexes[k]}`)));
+    this.number('floor', value('floor'), set('floor'), { optional: false });
+    this.number('ceiling', value('ceiling'), set('ceiling'), { optional: false });
+    this.check('sky', shared(rooms.map((r) => !!r.sky)), (v) => set('sky')(v || undefined));
+    for (const field of ROOM_TEXTURES) {
+      this.texture(field, value(field), set(field));
+    }
+    for (const field of ['wallTileWidth', 'wallTileHeight', 'floorTileSize', 'ceilingTileSize']) {
+      this.number(field, value(field), set(field));
+    }
+    this.manyButtons('rooms');
+  }
+
+  edgesForm(items) {
+    const data = this.doc.data;
+    const entries = items.map((item) => (data.rooms[item.room].edges || []).find((e) => e && e.index === item.edge) || {});
+    const value = (field) => shared(entries.map((e) => e[field]));
+    const set = (field) => (v) => this.edit(`edge ${field} (${items.length} edges)`, (d) => {
+      for (const item of items) {
+        ops.setEdge(d, item.room, item.edge, { [field]: v });
+      }
+    });
+    this.heading(`${items.length} edges`);
+    this.note(names(items.map((item) => `${data.rooms[item.room].name ?? 'room ' + item.room} edge ${item.edge}`)));
+    this.check('solid', shared(entries.map((e) => !!e.solid)), set('solid'));
+    this.number('openingBottom', value('openingBottom'), set('openingBottom'));
+    this.number('openingTop', value('openingTop'), set('openingTop'));
+    this.texture('wallTexture', value('wallTexture'), set('wallTexture'));
+    this.number('wallTileWidth', value('wallTileWidth'), set('wallTileWidth'));
+    this.number('wallTileHeight', value('wallTileHeight'), set('wallTileHeight'));
+    this.note('Shift-click edges to add or remove them.');
+  }
+
+  objectsForm(indexes) {
+    const data = this.doc.data;
+    const objects = indexes.map((i) => data.objects[i]);
+    const value = (field) => shared(objects.map((o) => o[field]));
+    const set = (field) => (v) => this.edit(`object ${field} (${indexes.length} objects)`, (d) => {
+      for (const i of indexes) {
+        ops.setFields(d.objects[i], { [field]: v });
+      }
+    });
+    this.heading(`${indexes.length} objects`);
+    this.note(names(objects.map((o) => o.name || o.type)));
+    this.text('type', value('type'), (v) => set('type')(v || 'spawn'), { list: ['spawn', 'light', 'ambient', 'exit'] });
+    this.number('y', value('y'), set('y'));
+    const heading = value('heading');
+    const degrees = typeof heading === 'number' ? Math.round((heading * 180) / Math.PI * 100) / 100 : heading;
+    this.number('heading (deg)', degrees, (v) => set('heading')(v === undefined ? undefined : Math.round((v * Math.PI) / 180 * 1e6) / 1e6), { step: 15 });
+    this.manyButtons('objects');
+  }
+
+  manyButtons(what) {
+    this.section('');
+    this.button('Duplicate', () => this.onDuplicate()).title = 'Ctrl+D; Ctrl+C / Ctrl+V paste under the pointer, into this level or another';
+    this.button(`Delete ${what}`, () => this.onDelete());
+    this.note('Shift-click to add or remove one; Shift-drag a box to add more.');
+  }
+
   errorList() {
     const doc = this.doc;
     const box = document.createElement('div');
@@ -401,4 +497,9 @@ export class Panel {
     box.append(title, list);
     this.el.append(box);
   }
+}
+
+// A list of names for a note, cut short past a few
+function names(list) {
+  return list.length > 6 ? `${list.slice(0, 6).join(', ')} and ${list.length - 6} more` : list.join(', ');
 }

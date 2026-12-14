@@ -104,7 +104,10 @@ npx bge-rooms edit maps/deck2.tmj -o src/levels/deck2.rooms.json --roku 192.168.
 It prints a local URL to open. Tools (keys in brackets): select and drag points, edges, rooms
 and objects (V), room (R), area with blocks and pillars inside it (A), stairs (S), any convex
 outline (P), edges: windows, solid edges, splitting (E), objects (O), paint textures (T).
-Drawing snaps to the grid and to nearby points (Shift turns snapping off). Ctrl+Z / Ctrl+Shift+Z undo
+Drawing snaps to the grid and to nearby points (Shift turns snapping off). Shift-click adds rooms, edges or objects to the selection (or takes them out),
+Shift-drag (or a drag from outside every room) boxes rooms, and Ctrl+A selects every room shown; the
+panel then edits the fields they share (blank or "(mixed)" where they differ), and dragging moves
+them together. Ctrl+Z / Ctrl+Shift+Z undo
 and redo. Ctrl+C / Ctrl+X / Ctrl+V copy, cut and paste the selected room or object under the
 pointer (a room in an area or stairs copies the whole group), into the same level or another
 editor's, bringing the textures it names; Ctrl+D duplicates. Ctrl+S saves (formatted as `build` writes it), F fits the view. The editor keeps its

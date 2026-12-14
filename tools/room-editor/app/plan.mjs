@@ -2,6 +2,7 @@
 // editing tools with the mouse.
 
 import * as ops from './ops.mjs';
+import { itemsOf, isMany, contains, selectionOf, toggle, addAll, roomsOf, objectsOf } from './selection.mjs';
 import { outlineOf, snapValue, roomAt, edgeAt, vertexAt, storeyRooms, centreOf, boundsOf, toSegment, insideConvex } from './geometry.mjs';
 
 const SNAP_PX = 8;
@@ -147,7 +148,7 @@ export class PlanView {
     const data = this.doc.data;
     const tool = this.ui.tool;
     if (tool === 'select') {
-      this.selectDown(sx, sy, world, point);
+      this.selectDown(sx, sy, world, point, e);
     } else if (tool === 'room' || tool === 'area' || tool === 'stairs') {
       this.drag = { kind: 'rect', start: point, end: point, sx, sy };
     } else if (tool === 'poly') {
@@ -188,37 +189,75 @@ export class PlanView {
     this.render();
   }
 
-  selectDown(sx, sy, world, point) {
+  // What a select click at a world point picks: an object, an edge of a selected room (with
+  // edges selected, of any room, so Shift-click can add them), else a room; or null
+  pickAt(world) {
     const data = this.doc.data;
     const sel = this.doc.selection;
-    // a vertex handle of the selected room
-    if (sel && sel.kind === 'room' && data.rooms[sel.room]) {
+    const object = this.objectAt(world);
+    if (object >= 0) {
+      return { kind: 'object', object };
+    }
+    if (sel?.kind === 'edge') {
+      const hit = this.edgeNear(world);
+      if (hit) {
+        return { kind: 'edge', room: hit.room, edge: hit.edge };
+      }
+    } else if (sel?.kind === 'room') {
+      for (const r of roomsOf(sel)) {
+        const hit = data.rooms[r] && edgeAt(data.rooms[r], world[0], world[1], EDGE_PX / this.view.scale);
+        if (hit) {
+          return { kind: 'edge', room: r, edge: hit.edge };
+        }
+      }
+    }
+    const room = roomAt(data, world[0], world[1], this.visible());
+    return room >= 0 ? { kind: 'room', room } : null;
+  }
+
+  selectDown(sx, sy, world, point, e) {
+    const data = this.doc.data;
+    const sel = this.doc.selection;
+    if (e.shiftKey) {
+      // a click adds or removes what's under it, a drag draws a box to add
+      this.drag = { kind: 'box', start: world, end: world, sx, sy, add: true, toggle: this.pickAt(world) };
+      return;
+    }
+    // a vertex handle of the selected room (one room only)
+    if (sel && sel.kind === 'room' && !isMany(sel) && data.rooms[sel.room]) {
       const vertex = vertexAt(data, world[0], world[1], [sel.room], SNAP_PX / this.view.scale);
       if (vertex) {
         this.startLiveDrag({ kind: 'vertex', from: vertex.point, last: vertex.point, sx, sy });
         return;
       }
     }
-    const object = this.objectAt(world);
-    if (object >= 0) {
-      this.doc.select({ kind: 'object', object });
-      this.startLiveDrag({ kind: 'object', object, start: point, sx, sy });
+    const hit = this.pickAt(world);
+    if (hit?.kind === 'edge') {
+      this.doc.select(hit);
       return;
     }
-    if (sel && (sel.kind === 'room' || sel.kind === 'edge') && data.rooms[sel.room]) {
-      const hit = edgeAt(data.rooms[sel.room], world[0], world[1], EDGE_PX / this.view.scale);
-      if (hit) {
-        this.doc.select({ kind: 'edge', room: sel.room, edge: hit.edge });
-        return;
+    if (hit) {
+      // grabbing a selected one moves them all; a click without a move picks it alone
+      if (!contains(sel, hit)) {
+        this.doc.select(hit);
       }
-    }
-    const room = roomAt(data, world[0], world[1], this.visible());
-    if (room >= 0) {
-      this.doc.select({ kind: 'room', room });
-      this.startLiveDrag({ kind: 'room', room, start: point, last: point, sx, sy });
+      const now = this.doc.selection;
+      const drag = hit.kind === 'room' ? { kind: 'rooms', rooms: roomsOf(now) } : { kind: 'objects', objects: objectsOf(now) };
+      this.startLiveDrag({ ...drag, clicked: hit, start: point, last: point, sx, sy });
       return;
     }
-    this.doc.select(null);
+    this.drag = { kind: 'box', start: world, end: world, sx, sy, add: false, toggle: null };
+  }
+
+  // The visible rooms wholly inside a box, else the objects inside it
+  boxItems([x0, z0], [x1, z1]) {
+    const data = this.doc.data;
+    const inBox = ([x, z]) => x >= Math.min(x0, x1) && x <= Math.max(x0, x1) && z >= Math.min(z0, z1) && z <= Math.max(z0, z1);
+    const rooms = this.visible().filter((r) => outlineOf(data.rooms[r]).length && outlineOf(data.rooms[r]).every(inBox));
+    if (rooms.length) {
+      return rooms.map((room) => ({ kind: 'room', room }));
+    }
+    return (data.objects || []).map((o, object) => (inBox([o.x ?? 0, o.z ?? 0]) ? { kind: 'object', object } : null)).filter(Boolean);
   }
 
   // A drag that changes the level as it goes, without undo steps; the end makes one
@@ -252,6 +291,11 @@ export class PlanView {
       return;
     }
     drag.moved = true;
+    if (drag.kind === 'box') {
+      drag.end = world;
+      this.render();
+      return;
+    }
     const point = this.snap(sx, sy, e);
     const data = this.doc.data;
     if (drag.kind === 'rect') {
@@ -259,11 +303,19 @@ export class PlanView {
     } else if (drag.kind === 'vertex') {
       ops.moveVertex(data, drag.last, point);
       drag.last = point;
-    } else if (drag.kind === 'room') {
-      ops.moveRoom(data, drag.room, point[0] - drag.last[0], point[1] - drag.last[1]);
+    } else if (drag.kind === 'rooms') {
+      for (const r of drag.rooms) {
+        ops.moveRoom(data, r, point[0] - drag.last[0], point[1] - drag.last[1]);
+      }
       drag.last = point;
-    } else if (drag.kind === 'object') {
-      ops.moveObject(data, drag.object, point[0], point[1]);
+    } else if (drag.kind === 'objects' && drag.objects.length === 1) {
+      ops.moveObject(data, drag.objects[0], point[0], point[1]);
+    } else if (drag.kind === 'objects') {
+      for (const i of drag.objects) {
+        const o = data.objects[i];
+        ops.moveObject(data, i, (o.x ?? 0) + point[0] - drag.last[0], (o.z ?? 0) + point[1] - drag.last[1]);
+      }
+      drag.last = point;
     }
     this.status(world);
     this.render();
@@ -279,11 +331,28 @@ export class PlanView {
     if (drag.kind === 'pan') {
       return;
     }
+    if (drag.kind === 'box') {
+      const sel = this.doc.selection;
+      if (drag.moved) {
+        const items = this.boxItems(drag.start, drag.end);
+        this.doc.select(drag.add ? addAll(sel, items) : selectionOf(items));
+      } else if (drag.add && drag.toggle) {
+        this.doc.select(toggle(sel, drag.toggle));
+      } else if (!drag.add) {
+        this.doc.select(null);
+      }
+      this.render();
+      return;
+    }
+    if (drag.snapshot !== undefined && !drag.moved && drag.clicked && isMany(this.doc.selection)) {
+      this.doc.select(drag.clicked);
+    }
     if (drag.snapshot !== undefined) {
       const after = JSON.parse(JSON.stringify(this.doc.data));
       this.doc.data = JSON.parse(drag.snapshot);
       if (drag.moved) {
-        const label = { vertex: 'move vertex', room: 'move room', object: 'move object' }[drag.kind];
+        const count = (drag.rooms || drag.objects || [0]).length;
+        const label = drag.kind === 'vertex' ? 'move vertex' : `move ${count > 1 ? count + ' ' : ''}${drag.kind === 'rooms' ? 'room' : 'object'}${count > 1 ? 's' : ''}`;
         this.apply(label, (d) => {
           Object.keys(d).forEach((k) => delete d[k]);
           Object.assign(d, after);
@@ -503,21 +572,25 @@ export class PlanView {
       }
     }
     // the selection
-    if (sel && sel.room !== undefined && rooms[sel.room]) {
-      const outline = outlineOf(rooms[sel.room]);
+    const many = isMany(sel);
+    for (const item of itemsOf(sel)) {
+      if (item.room === undefined || !rooms[item.room]) {
+        continue;
+      }
+      const outline = outlineOf(rooms[item.room]);
       ctx.lineWidth = 2;
       ctx.strokeStyle = '#4fa3ff';
       this.strokeOutline(outline);
-      if (sel.kind === 'room') {
+      if (item.kind === 'room' && !many) {
         ctx.fillStyle = '#4fa3ff';
         for (const p of outline) {
           const [x, y] = this.toScreen(p);
           ctx.fillRect(x - 3.5, y - 3.5, 7, 7);
         }
       }
-      if (sel.kind === 'edge' && outline.length) {
-        const a = this.toScreen(outline[sel.edge % outline.length]);
-        const b = this.toScreen(outline[(sel.edge + 1) % outline.length]);
+      if (item.kind === 'edge' && outline.length) {
+        const a = this.toScreen(outline[item.edge % outline.length]);
+        const b = this.toScreen(outline[(item.edge + 1) % outline.length]);
         ctx.lineWidth = 5;
         ctx.strokeStyle = '#ffd34f';
         ctx.beginPath();
@@ -528,6 +601,15 @@ export class PlanView {
     }
     this.drawObjects();
     this.drawToolPreview();
+    if (this.drag?.kind === 'box' && this.drag.moved) {
+      const [ax, ay] = this.toScreen(this.drag.start);
+      const [bx, by] = this.toScreen(this.drag.end);
+      ctx.setLineDash([4, 3]);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = '#4fa3ff';
+      ctx.strokeRect(Math.min(ax, bx), Math.min(ay, by), Math.abs(bx - ax), Math.abs(by - ay));
+      ctx.setLineDash([]);
+    }
   }
 
   strokeOutline(outline) {
@@ -611,13 +693,13 @@ export class PlanView {
   drawObjects() {
     const ctx = this.ctx;
     const objects = Array.isArray(this.doc.data.objects) ? this.doc.data.objects : [];
-    const sel = this.doc.selection;
+    const selected = new Set(objectsOf(this.doc.selection));
     const colours = { spawn: '#7ee787', light: '#ffd34f', ambient: '#d2a8ff', exit: '#ff9b5f' };
     objects.forEach((o, i) => {
       const [x, y] = this.toScreen([o.x ?? 0, o.z ?? 0]);
       ctx.fillStyle = colours[o.type] || '#e0e0e0';
-      ctx.strokeStyle = this.doc.errorObjects.has(i) ? '#ff5f56' : sel?.kind === 'object' && sel.object === i ? '#4fa3ff' : '#111';
-      ctx.lineWidth = sel?.kind === 'object' && sel.object === i ? 3 : 1.5;
+      ctx.strokeStyle = this.doc.errorObjects.has(i) ? '#ff5f56' : selected.has(i) ? '#4fa3ff' : '#111';
+      ctx.lineWidth = selected.has(i) ? 3 : 1.5;
       ctx.beginPath();
       ctx.arc(x, y, 6, 0, Math.PI * 2);
       ctx.fill();

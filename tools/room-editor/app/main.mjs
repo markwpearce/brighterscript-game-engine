@@ -8,6 +8,7 @@ import { Preview } from './preview.mjs';
 import * as ops from './ops.mjs';
 import { copySelection, parseClip, pasteClip, describeClip, clipCentre } from './clipboard.mjs';
 import { snapValue, storeyRooms } from './geometry.mjs';
+import { selectionOf, roomsOf, objectsOf } from './selection.mjs';
 import { parseLevel, formatLevel } from '../../rooms/format.mjs';
 
 const TOOL_KEYS = { v: 'select', r: 'room', a: 'area', s: 'stairs', p: 'poly', e: 'edge', o: 'object', t: 'paint' };
@@ -30,6 +31,7 @@ async function boot() {
   plan.onError = showError;
   panel.onError = showError;
   panel.onDuplicate = () => duplicate();
+  panel.onDelete = () => deleteSelection();
   plan.onStatus = (text) => {
     $('status').textContent = text;
   };
@@ -208,6 +210,11 @@ async function boot() {
       }
       return;
     }
+    if (mod && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      doc.select(selectionOf(storeyRooms(doc.data, ui.storey).map((room) => ({ kind: 'room', room }))));
+      return;
+    }
     if (mod && e.key.toLowerCase() === 'd') {
       e.preventDefault();
       duplicate();
@@ -295,17 +302,27 @@ async function boot() {
     return true;
   }
 
-  // what a cut takes away: the rooms (a whole group) or the object
+  // what a cut takes away: the rooms (whole groups) or the objects
   function removeClip(d, clip) {
     if (clip.rooms.length) {
-      for (const id of clip.rooms.map((r) => r.id)) {
-        const index = d.rooms.findIndex((r) => r.id === id);
-        if (index >= 0) {
-          ops.deleteRoom(d, index);
-        }
+      removeRooms(d, clip.rooms.map((r) => r.id));
+    } else {
+      removeObjects(d, objectsOf(doc.selection));
+    }
+  }
+
+  function removeRooms(d, ids) {
+    for (const id of ids) {
+      const index = d.rooms.findIndex((r) => r.id === id);
+      if (index >= 0) {
+        ops.deleteRoom(d, index);
       }
-    } else if (doc.selection?.kind === 'object') {
-      ops.deleteObject(d, doc.selection.object);
+    }
+  }
+
+  function removeObjects(d, indexes) {
+    for (const i of [...indexes].sort((a, b) => b - a)) {
+      ops.deleteObject(d, i);
     }
   }
 
@@ -341,11 +358,14 @@ async function boot() {
   }
 
   function deleteSelection() {
-    const sel = doc.selection;
-    if (sel?.kind === 'room') {
-      doc.apply('delete room', (d) => ops.deleteRoom(d, sel.room));
-    } else if (sel?.kind === 'object') {
-      doc.apply('delete object', (d) => ops.deleteObject(d, sel.object));
+    const rooms = roomsOf(doc.selection);
+    const objects = objectsOf(doc.selection);
+    const plural = (n, word) => (n === 1 ? word : `${n} ${word}s`);
+    if (rooms.length) {
+      const ids = rooms.map((i) => doc.data.rooms[i]?.id);
+      doc.apply(`delete ${plural(rooms.length, 'room')}`, (d) => removeRooms(d, ids));
+    } else if (objects.length) {
+      doc.apply(`delete ${plural(objects.length, 'object')}`, (d) => removeObjects(d, objects));
     }
     doc.select(null);
   }
