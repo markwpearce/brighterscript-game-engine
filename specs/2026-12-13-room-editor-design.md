@@ -39,12 +39,14 @@ npx bge-rooms edit maps/deck2.tmj -o levels/deck2.rooms.json     # .tmj, .wad, l
   (default: beside the input, `<name>.rooms.json`). The source map isn't changed.
 - Binds `0.0.0.0` (the Roku has to reach it) and prints the local and LAN URLs. Routes:
   - `GET /` the app; `GET /tools/room-editor/app/*`, `GET /tools/rooms/*.mjs` its modules
-  - `GET /api/level` `{text, file, version, roku}`; `PUT /api/level` writes the body
+  - `GET /api/level` `{text, file, levelPath, version, roku, levelUrl}`; `PUT /api/level` writes the body
     (re-formatted with `formatLevel`, so files stay diff-friendly), bumps `version`. Writes are
     accepted from loopback only.
   - `GET /api/version` the save counter, as text (the Roku viewer polls it)
-  - `GET /level/<path>` files from the level's folder (the level itself and its textures),
-    never outside it
+  - `GET /files/<path>` files under a root folder (the current folder when the level is in it,
+    else the level's folder), so `../textures/a.png` beside or above the level resolves. It's open
+    to the LAN, so only `.json` and image files, never dot files, `node_modules` or anything
+    outside the root
   - `POST /api/play` (loopback only, with `--roku`): ECP `launch/dev?url=<LAN url of the level>`
 - No dependencies: `node:http`, `node:fs`, `node:path`, `node:os`.
 
@@ -102,7 +104,7 @@ way, the opening is the two rooms' overlapping height range (narrowed by the edg
 and above; the rest of the edge is wall. That follows `RoomLevel`'s joining closely enough to
 preview; the engine stays the authority (play on device for that).
 
-Textures load from `/level/<path>`, tiled by the room's tile sizes (defaults 2 m); missing
+Textures load from `/files/<path>`, tiled by the room's tile sizes (defaults 2 m); missing
 ones show as a grey checker. Faces are lit by their direction. Orbit (drag, wheel, right-drag
 pans) or walk (Tab toggles: WASD/arrows, drag to look, eye 1.6 m over the floor below).
 
@@ -112,8 +114,9 @@ A demo channel (splash off). Launch param `url=<level URL>` (default: a small le
 package). It loads with `loader.loadRoomLevel()`, draws `DrawableRoomLevel` shaded with the
 level's lights, and walks a `RoomBody` with `BGE.FirstPersonControls` from the `start` spawn
 (else the first spawn, else room 0's middle). Every second it fetches `<origin>/api/version`;
-when it changes, the scene reloads the level, keeping the player where they were. `back`
-quits, `info` toggles the debug overlay.
+when it changes, the scene reloads the level, keeping the player where they were. A Play
+while it's running arrives as an ECP input event and loads that level. `replay` goes back to
+the start, `back` quits.
 
 The editor's "Play on Roku" button (with `--roku`) launches it via ECP; without `--roku` it
 shows the URL and `npm run run-example -- roomViewer url=...`.

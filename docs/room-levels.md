@@ -88,6 +88,35 @@ npx bge-rooms check src/levels/reactor.rooms.json
 with the same messages: run it in your build or CI so a malformed level never reaches a Roku. It
 doesn't check that the texture image files exist. `build` checks what it writes.
 
+### Editing levels
+
+`bge-rooms edit` opens a level in a room editor in the browser: a plan view to draw and
+reshape rooms, a properties panel, a 3D preview, and the same checks as `check` as you go.
+Give it a `.rooms.json` (one that doesn't exist yet starts as a new level), or a map or level
+script to import first (saved beside it as `<name>.rooms.json`, or to `-o`; the source isn't
+changed):
+
+```sh
+npx bge-rooms edit src/levels/reactor.rooms.json
+npx bge-rooms edit maps/deck2.tmj -o src/levels/deck2.rooms.json --roku 192.168.1.20
+```
+
+It prints a local URL to open. Tools (keys in brackets): select and drag points, edges, rooms
+and objects (V), room (R), area with blocks and pillars inside it (A), stairs (S), any convex
+outline (P), edges: windows, solid edges, splitting (E), objects (O), paint textures (T).
+Drawing snaps to the grid and to nearby points (Shift turns snapping off). Ctrl+Z / Ctrl+Shift+Z undo
+and redo, Ctrl+S saves (formatted as `build` writes it), F fits the view. The editor keeps its
+own state (grid, storeys, which rooms an area or stairs made) in the file's `editor` field,
+which the engine ignores.
+
+To walk the level on a Roku as you edit it, run the `roomViewer` example with the level's URL
+(the editor prints the command), or start the editor with `--roku <address>` and press Play.
+The viewer reloads the level each time you save, keeping where you stand. The editor serves
+the level and its textures to your network (only `.json` and image files, from the folder it
+was started in, or the level's folder if the level is outside that), and saves only from
+your computer. If the Roku can't load the level, check your firewall
+lets `node` accept incoming connections.
+
 ### Level scripts
 
 A level script exports a function that gets the helpers and returns the level's textures and
