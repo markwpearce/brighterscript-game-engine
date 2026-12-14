@@ -1,7 +1,8 @@
-// Level 1: your ship. From the airlock into the cargo bay, down the lower halls to the engine
-// room, up a flight to the crew deck (bunks, mess, med bay), up another to the bridge over the
-// cargo bay, its window looking out over the launch pad. The bay door opens onto the pad, open to
-// space behind a railing, and the pad is the exit, across to the station. Props sit against
+// Level 1: the freighter, a hauler from the Meridian's convoy that ARCHON's drones have taken.
+// Through the airlock into the cargo bay, down the lower halls to the engine room, up a flight to
+// the crew deck (bunks, mess, med bay), up another to the bridge over the cargo bay, its window
+// looking out over the launch pad. The bay door opens onto the pad, open to space behind a
+// railing, where your shuttle waits; the pad is the exit, across to the Meridian. Props sit against
 // the walls: one in the middle of a room cuts it into four rooms, which the walls stage pays for
 // in every frame that sees them.
 const { shipLevel } = require('../ship-objects.js');
@@ -142,8 +143,8 @@ module.exports = (lib) => {
   });
 
   return shipLevel(lib, {
-    title: 'THE SHIP',
-    objective: 'Clear the drones off your ship, then cross the launch pad to the station',
+    title: 'THE FREIGHTER',
+    objective: 'Clear the freighter of drones, then get back to your shuttle on the launch pad',
     defaults: { wallTileWidth: 2.5, wallTileHeight: 2.5, floorTileSize: 2, ceilingTileSize: 2 },
     textures: {
       hull: 'tile319', wall: 'tile186', trim: 'tile197', stairSide: 'tile181', hazard: 'tile30',
@@ -154,6 +155,9 @@ module.exports = (lib) => {
       console: 'targcomp', displays: 'tile222',
       deck: 'tile189', floor: 'tile1510', pad: 'tile138', grate: 'tile105', ceilGrid: 'tile167', lightCeil: 'lightile15'
     },
+    // your shuttle on the pad, nose out to space (nothing stops you walking through it: walking
+    // onto the pad once the drones are down ends the level)
+    props: [{ model: 'starfighter', x: 0, z: -18.5, yaw: 0, lift: 0.45 }],
     player: { x: 8.6, z: -5, heading: 90 },
     exit: 'launch pad',
     ambient: { color: '8090B0', intensity: 0.28 },
@@ -199,8 +203,8 @@ module.exports = (lib) => {
       { x: 2.5, y: 8.8, z: -4 }
     ],
     tour: [
-      [8.6, -5, 90, 0], [5, -5, 90, 1.5], [0, -4, 90, 2], [0, -4, 0, 1.5], [0, -10.5, 0, 2.5], [0, -18, 0, 3],
-      [0, -18, 180, 2], [0, -6, 180, 4], [4, -1, 180, 2.5], [4, 2.8, 180, 2], [4, 2.8, -90, 1], [8, 2.8, -90, 1.5],
+      [8.6, -5, 90, 0], [5, -5, 90, 1.5], [0, -4, 90, 2], [0, -4, 0, 1.5], [0, -10.5, 0, 2.5], [0, -14, 0, 2],
+      [0, -14, 180, 2], [0, -6, 180, 3], [4, -1, 180, 2.5], [4, 2.8, 180, 2], [4, 2.8, -90, 1], [8, 2.8, -90, 1.5],
       [12, 4, -90, 1.5], [12, 4, 90, 2], [4, 2.8, 90, 3], [4, 4.8, 90, 1], [-4.8, 4.8, 90, 4], [-4.8, 4.8, 180, 1],
       [-4.8, 10.8, 180, 4], [-4.8, 10.8, -90, 1], [0, 10.8, -90, 2], [0, 10.8, 180, 1], [0, 15, 180, 2.5],
       [0, 15, 0, 2], [-0.8, 10.8, 0, 2], [-0.8, 7.5, 0, 2], [-0.8, 7.5, 180, 2], [-0.8, 10.8, 180, 2],

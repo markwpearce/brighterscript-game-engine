@@ -220,6 +220,18 @@ test('area() block rooms keep the area\'s ceiling', () => {
   assert.ok(data.rooms.every((r) => r.ceiling === 3));
 });
 
+test('area() block rooms merge their own properties over the area\'s', () => {
+  const { data } = buildFromFunction(({ area }) => {
+    area('store', [0, 0, 4, -4], {
+      properties: { zone: 'a', tint: 1 },
+      blocks: [{ name: 'crate', rect: [1, -1, 2, -2], top: 1, properties: { solid: true, tint: 2 } }, { name: 'box', rect: [3, -3, 4, -4], top: 1 }]
+    });
+    return { textures: {} };
+  });
+  assert.deepEqual(byName(data, 'crate').properties, { zone: 'a', tint: 2, solid: true });
+  assert.deepEqual(byName(data, 'box').properties, { zone: 'a', tint: 1 });
+});
+
 test('a deco stretch\'s edge options win over its side\'s', () => {
   const { data } = buildFromFunction(({ room, deco }) => {
     room('r', [0, 0, 2, -8], { sides: { e: { openingBottom: 0, openingTop: 3 } }, deco: [deco('e', -6, -4, { openingBottom: 1, openingTop: 2 })] });
