@@ -15,11 +15,20 @@ one), regen stations and keycards lie about too, and some doors need a keycard. 
 The channel opens on the title screen (#947): Continue (the furthest level reached, with the
 health and guns it started with), New Game, Level Select (any level reached), Options, Credits and
 Quit. Back quits from the title screen. Options sets look sensitivity, invert look, aim assist
-(Off/Low/Medium/High), sound volume and render quality (Auto, or a pinned level), and shows the
+(Off/Low/Medium/High), sound volume, music on/off and render quality (Auto, or a pinned level), and shows the
 phone/browser controller's address. Options and progress are saved in the registry, section
 `driftProtocol` (`src/source/Menus/ShipSettings.bs`). Launch params like `level=` or `tour=` skip
 the title screen for testing, and such runs aren't saved as progress. The key art is made into the
 splash, icons and title background by `tools/prepare-title-art.js`.
+
+## Music
+
+The title screen and briefings play an ambient track, and each level a techno one. The tracks
+aren't packaged (they'd put the zip over the simulator's 7 MB cap): `src/source/ShipMusic.bs`
+downloads them from `remote-assets/music/` on the repo's main branch and caches them, so a level's
+music starts once it arrives. `assetBase=<url>` fetches them from somewhere else, e.g. a branch.
+`node tools/build-music.js <dir>` builds them from the downloaded originals (see
+`remote-assets/music/CREDITS.md`).
 
 ## Story
 
