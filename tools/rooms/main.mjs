@@ -13,11 +13,12 @@ import { importDoom } from './import-doom.mjs';
 const USAGE = [
   'Usage:',
   '  bge-rooms build <level.js|level.mjs|map.tmj|maps.wad> -o <out.rooms.json> [--map <name>] [--mapping <file.doom.json>]',
-  '  bge-rooms check <file.rooms.json>...'
+  '  bge-rooms check <file.rooms.json>...',
+  '  bge-rooms edit <file.rooms.json | level.js | map.tmj | maps.wad> [-o <out.rooms.json>] [--port <n>] [--roku <address>] [--map <name>] [--mapping <file>]'
 ].join('\n');
 
 const SCRIPT_TYPES = ['.js', '.mjs', '.cjs'];
-const VALUE_FLAGS = ['-o', '--map', '--mapping'];
+const VALUE_FLAGS = ['-o', '--map', '--mapping', '--port', '--roku'];
 
 // The flags with their values and the other arguments, or null for an unknown flag or a flag
 // missing its value.
@@ -91,19 +92,24 @@ export async function main(argv, io = console) {
   if (command === 'check') {
     return check(rest, io);
   }
+  if (command === 'edit') {
+    return edit(rest, io);
+  }
   io.error(USAGE);
   return command === undefined || command === '--help' || command === '-h' ? 0 : 2;
 }
 
 async function build(args, io) {
   const parsed = parseArgs(args);
-  if (!parsed || parsed.inputs.length !== 1 || !parsed.flags['-o']) {
+  if (!parsed || parsed.inputs.length !== 1 || !parsed.flags['-o'] || parsed.flags['--port'] !== undefined || parsed.flags['--roku'] !== undefined) {
     io.error(USAGE);
     return 2;
   }
-  const { flags } = parsed;
-  const input = parsed.inputs[0];
-  const output = flags['-o'];
+  return importLevel(parsed.inputs[0], parsed.flags['-o'], parsed.flags, io);
+}
+
+// Builds `input` (a level script, Tiled map or WAD) into `output`. 0 when written.
+async function importLevel(input, output, flags, io) {
   const ext = path.extname(input).toLowerCase();
   if (ext !== '.wad' && (flags['--map'] !== undefined || flags['--mapping'] !== undefined)) {
     io.error(`${input}: --map and --mapping are for WAD files`);
@@ -145,6 +151,49 @@ async function build(args, io) {
     io.error(`${input}: ${e.message}`);
     return 1;
   }
+}
+
+const isRoomsFile = (file) => file.toLowerCase().endsWith('.rooms.json');
+
+// Opens a level in the editor: a .rooms.json (new if missing), or anything build reads, built
+// to -o (default beside it) first.
+async function edit(args, io) {
+  const parsed = parseArgs(args);
+  if (!parsed || parsed.inputs.length !== 1) {
+    io.error(USAGE);
+    return 2;
+  }
+  const { flags } = parsed;
+  const input = parsed.inputs[0];
+  let file = input;
+  if (!isRoomsFile(input)) {
+    file = flags['-o'] ?? path.join(path.dirname(input), path.basename(input, path.extname(input)) + '.rooms.json');
+    if (fs.existsSync(file)) {
+      io.error(`${file} already exists: open it with bge-rooms edit ${file}, or give another -o`);
+      return 1;
+    }
+    const built = await importLevel(input, file, flags, io);
+    if (built !== 0) {
+      return built;
+    }
+  } else if (flags['-o'] !== undefined || flags['--map'] !== undefined || flags['--mapping'] !== undefined) {
+    io.error(`${input}: -o, --map and --mapping are for importing a script, Tiled map or WAD`);
+    return 2;
+  }
+  const port = flags['--port'] !== undefined ? Number(flags['--port']) : 8090;
+  if (!Number.isInteger(port) || port <= 0) {
+    io.error(`--port must be a port number`);
+    return 2;
+  }
+  const { createEditorServer, listen } = await import('../room-editor/server.mjs');
+  const { server, levelUrl } = createEditorServer({ file, roku: flags['--roku'] ?? null });
+  const used = await listen(server, port);
+  io.log(`Editing ${file}${fs.existsSync(file) ? '' : ' (new: written on the first save)'}`);
+  io.log(`  open  http://localhost:${used}/`);
+  io.log(`  Roku  npm run run-example -- roomViewer url=${levelUrl()}`);
+  io.log('Ctrl+C to stop.');
+  // runs until stopped
+  return new Promise(() => {});
 }
 
 // The parsed file, or the engine's BGE.RoomLevels.fromFile message for a file that isn't
