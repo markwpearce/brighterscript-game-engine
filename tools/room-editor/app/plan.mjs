@@ -159,7 +159,11 @@ export class PlanView {
           return;
         }
       }
-      this.poly.push(point);
+      // a double-click's two clicks land on the same point
+      const last = this.poly[this.poly.length - 1];
+      if (!last || last[0] !== point[0] || last[1] !== point[1]) {
+        this.poly.push(point);
+      }
     } else if (tool === 'edge') {
       const hit = this.edgeNear(world);
       if (hit && e.altKey) {
@@ -227,7 +231,7 @@ export class PlanView {
     if (sel && sel.kind === 'room' && !isMany(sel) && data.rooms[sel.room]) {
       const vertex = vertexAt(data, world[0], world[1], [sel.room], SNAP_PX / this.view.scale);
       if (vertex) {
-        this.startLiveDrag({ kind: 'vertex', from: vertex.point, last: vertex.point, sx, sy });
+        this.startLiveDrag({ kind: 'vertex', joined: ops.verticesAt(data, vertex.point), sx, sy });
         return;
       }
     }
@@ -301,12 +305,9 @@ export class PlanView {
     if (drag.kind === 'rect') {
       drag.end = point;
     } else if (drag.kind === 'vertex') {
-      ops.moveVertex(data, drag.last, point);
-      drag.last = point;
+      ops.placeVertices(data, drag.joined, point);
     } else if (drag.kind === 'rooms') {
-      for (const r of drag.rooms) {
-        ops.moveRoom(data, r, point[0] - drag.last[0], point[1] - drag.last[1]);
-      }
+      ops.moveRooms(data, drag.rooms, point[0] - drag.last[0], point[1] - drag.last[1]);
       drag.last = point;
     } else if (drag.kind === 'objects' && drag.objects.length === 1) {
       ops.moveObject(data, drag.objects[0], point[0], point[1]);
@@ -383,6 +384,10 @@ export class PlanView {
     } else if (tool === 'area') {
       const group = this.selectedGroup('area');
       const inside = group >= 0 && this.groupContains(group, rect);
+      if (inside && !ops.areaIntact(this.doc.data, group)) {
+        this.onError?.('This area\'s rooms were changed one by one, so it can\'t take blocks any more');
+        return;
+      }
       if (inside) {
         const block = e.shiftKey ? { rect: normRect(rect) } : { rect: normRect(rect), top: this.ui.blockTop ?? 1 };
         this.apply('add block', (d) => ops.addAreaBlock(d, group, block));

@@ -218,9 +218,78 @@ export function moveVertex(data, from, to, among = null) {
   return moved;
 }
 
+// Every room's vertex at `point`, as [room index, vertex index] pairs
+export function verticesAt(data, point) {
+  const refs = [];
+  (data.rooms || []).forEach((room, i) => {
+    outlineOf(room).forEach((p, k) => {
+      if (Math.abs(p[0] - point[0]) < SAME && Math.abs(p[1] - point[1]) < SAME) {
+        refs.push([i, k]);
+      }
+    });
+  });
+  return refs;
+}
+
+// Puts the vertices verticesAt() found at `to`. A drag keeps that list, so it never picks up
+// another room's corner it passes over.
+export function placeVertices(data, refs, to) {
+  for (const [i, k] of refs) {
+    const outline = outlineOf(data.rooms[i]);
+    outline[k] = [to[0], to[1]];
+    data.rooms[i].outline = outline;
+  }
+}
+
 export function moveRoom(data, index, dx, dz) {
   const room = data.rooms[index];
   room.outline = outlineOf(room).map(([x, z]) => [round(x + dx), round(z + dz)]);
+}
+
+// Moves rooms (by index); an area group whose rooms all move takes its rect and blocks along
+export function moveRooms(data, indexes, dx, dz) {
+  for (const i of indexes) {
+    moveRoom(data, i, dx, dz);
+  }
+  const ids = new Set(indexes.map((i) => data.rooms[i].id));
+  for (const group of data.editor?.groups || []) {
+    if (!Array.isArray(group.rooms) || !group.rooms.every((id) => ids.has(id))) {
+      continue;
+    }
+    if (Array.isArray(group.rect)) {
+      group.rect = shiftRect(group.rect, dx, dz);
+    }
+    if (Array.isArray(group.blocks)) {
+      group.blocks = group.blocks.map((b) => (Array.isArray(b.rect) ? { ...b, rect: shiftRect(b.rect, dx, dz) } : b));
+    }
+  }
+}
+
+export const shiftRect = ([a, b, c, d], dx, dz) => [round(a + dx), round(b + dz), round(c + dx), round(d + dz)];
+
+// Whether an area group's rooms are still what its rect, options and blocks make, so blocks
+// can be added or removed (a rebuild would undo rooms moved, reshaped or deleted one by one)
+export function areaIntact(data, groupIndex) {
+  const group = data.editor?.groups?.[groupIndex];
+  if (!group || group.kind !== 'area' || !Array.isArray(group.rooms)) {
+    return false;
+  }
+  const rooms = (data.rooms || []).filter((r) => group.rooms.includes(r.id));
+  if (rooms.length !== group.rooms.length || !rooms.length) {
+    return false;
+  }
+  const lib = makeLib();
+  const options = group.options || { floor: rooms[0].floor, ceiling: rooms[0].ceiling };
+  try {
+    lib.area(group.name, group.rect || rectAround(rooms), { ...options, blocks: group.blocks || [] });
+  } catch (e) {
+    return false;
+  }
+  const built = lib.buildRooms(data.defaults || {});
+  const key = (room) => JSON.stringify([outlineOf(room).map(([x, z]) => [round(x), round(z)]).sort(), room.floor ?? 0, room.ceiling ?? null]);
+  const have = rooms.map(key).sort();
+  const want = built.map(key).sort();
+  return have.length === want.length && have.every((k, i) => k === want[i]);
 }
 
 const round = (v) => Math.round(v * 1000) / 1000;

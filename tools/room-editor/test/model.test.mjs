@@ -106,6 +106,54 @@ test('moving a shared vertex moves it in every room', () => {
   assert.deepEqual(data.rooms[0].outline.find((p) => p[0] === 4 && p[1] === 1), [4, 1]);
 });
 
+test('a vertex drag moves the corners joined where it started, not ones it passes over', () => {
+  const data = ops.newLevel();
+  ops.addRoom(data, [4, 0, 8, -4]);
+  ops.addRoom(data, [10, 0, 14, -4]);
+  const joined = ops.verticesAt(data, [4, 0]);
+  assert.equal(joined.length, 2);
+  // over room 3's corner, then on past it
+  ops.placeVertices(data, joined, [10, 0]);
+  ops.placeVertices(data, joined, [9, 1]);
+  assert.deepEqual(data.rooms[2].outline, [[10, 0], [14, 0], [14, -4], [10, -4]]);
+  assert.ok(data.rooms[0].outline.some((p) => p[0] === 9 && p[1] === 1));
+  assert.ok(data.rooms[1].outline.some((p) => p[0] === 9 && p[1] === 1));
+});
+
+test('moving a whole area moves its rect and blocks, so blocks still add to it', () => {
+  const data = ops.newLevel();
+  ops.addArea(data, [4, 0, 10, -6], { floor: 0, ceiling: 3 }, [{ rect: [6, -2, 7, -3] }]);
+  const rooms = data.editor.groups[0].rooms.map((id) => data.rooms.findIndex((r) => r.id === id));
+  ops.moveRooms(data, rooms, 10, 1);
+  ops.moveRooms(data, rooms, 0.5, 0);
+  const group = data.editor.groups[0];
+  assert.deepEqual(group.rect, [14.5, -5, 20.5, 1]);
+  assert.deepEqual(group.blocks[0].rect, [16.5, -2, 17.5, -1]);
+  assert.equal(ops.areaIntact(data, 0), true);
+  ops.addAreaBlock(data, 0, { rect: [19, -4, 20, -3] });
+  // nothing left where it was
+  assert.equal(roomAt(data, 5, -1, data.rooms.map((_, i) => i)), -1);
+  ok(data);
+});
+
+test('an area edited room by room is no longer rebuilt from its rect', () => {
+  const moved = ops.newLevel();
+  ops.addArea(moved, [4, 0, 10, -6], { floor: 0, ceiling: 3 }, [{ rect: [6, -2, 7, -3] }]);
+  assert.equal(ops.areaIntact(moved, 0), true);
+  ops.moveRooms(moved, [1], 1, 0);
+  assert.equal(ops.areaIntact(moved, 0), false);
+
+  const raised = ops.newLevel();
+  ops.addArea(raised, [4, 0, 10, -6], { floor: 0, ceiling: 3 });
+  raised.rooms[1].ceiling = 4;
+  assert.equal(ops.areaIntact(raised, 0), false);
+
+  const cut = ops.newLevel();
+  ops.addArea(cut, [4, 0, 10, -6], { floor: 0, ceiling: 3 }, [{ rect: [6, -2, 7, -3] }]);
+  ops.deleteRoom(cut, 1);
+  assert.equal(ops.areaIntact(cut, 0), false);
+});
+
 test('splitting an edge shifts later edge indexes and copies the edge options', () => {
   const data = ops.newLevel();
   ops.setEdge(data, 0, 1, { openingBottom: 1, openingTop: 2 });

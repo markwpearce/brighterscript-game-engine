@@ -46,6 +46,19 @@ export class Panel {
     this.errorList();
   }
 
+  // An edit to the storeys that keeps the plan on the storey it shows (they sort by floor, and
+  // the plan holds a position in that list): All when that storey goes
+  editStoreys(label, fn) {
+    this.edit(label, (d) => {
+      const shown = d.editor?.storeys?.[this.ui.storey];
+      fn(d);
+      // before the edit's listeners redraw
+      if (shown) {
+        this.ui.storey = (d.editor?.storeys || []).indexOf(shown);
+      }
+    });
+  }
+
   edit(label, fn) {
     try {
       this.doc.apply(label, fn);
@@ -278,20 +291,20 @@ export class Panel {
       row.className = 'row';
       const name = document.createElement('input');
       name.value = storey.name;
-      name.addEventListener('change', () => this.edit('rename storey', (d) => {
+      name.addEventListener('change', () => this.editStoreys('rename storey', (d) => {
         d.editor.storeys[i].name = name.value;
       }));
       const floor = document.createElement('input');
       floor.type = 'number';
       floor.step = '0.1';
       floor.value = String(storey.floor);
-      floor.addEventListener('change', () => this.edit('storey floor', (d) => {
+      floor.addEventListener('change', () => this.editStoreys('storey floor', (d) => {
         d.editor.storeys[i].floor = Number(floor.value);
         d.editor.storeys.sort((a, b) => a.floor - b.floor);
       }));
       const remove = document.createElement('button');
       remove.textContent = 'x';
-      remove.addEventListener('click', () => this.edit('remove storey', (d) => {
+      remove.addEventListener('click', () => this.editStoreys('remove storey', (d) => {
         d.editor.storeys.splice(i, 1);
         if (!d.editor.storeys.length) {
           delete d.editor.storeys;
@@ -303,7 +316,7 @@ export class Panel {
     this.button('Add storey', () => {
       const storeys = data.editor?.storeys || [];
       const floor = storeys.length ? storeys[storeys.length - 1].floor + 3 : 0;
-      this.edit('add storey', (d) => ops.addStorey(d, `storey ${storeys.length + 1}`, floor));
+      this.editStoreys('add storey', (d) => ops.addStorey(d, `storey ${storeys.length + 1}`, floor));
     });
     this.note('Click a room, edge or object to edit it.');
   }
@@ -332,8 +345,12 @@ export class Panel {
       this.section('Group');
       this.note(`${g.kind} "${g.name}": ${g.rooms.length} rooms`);
       if (g.kind === 'area') {
-        this.note(`${(g.blocks || []).length} blocks. With the Area tool, drag inside the area to add one (Shift: a pillar).`);
-        if ((g.blocks || []).length) {
+        if (!ops.areaIntact(data, group)) {
+          this.note('Its rooms were changed one by one, so blocks can\'t be added or removed.');
+        } else {
+          this.note(`${(g.blocks || []).length} blocks. With the Area tool, drag inside the area to add one (Shift: a pillar).`);
+        }
+        if ((g.blocks || []).length && ops.areaIntact(data, group)) {
           this.button('Remove last block', () => this.edit('remove block', (d) => {
             ops.rebuildArea(d, group, d.editor.groups[group].blocks.slice(0, -1));
           }));

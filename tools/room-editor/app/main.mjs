@@ -165,22 +165,25 @@ async function boot() {
   $('save').addEventListener('click', save);
   $('play').addEventListener('click', play);
 
+  // true when saved
   async function save() {
     if (doc.errors.length && !confirm(`The level has ${doc.errors.length} problem(s), and the engine won't load it until they're fixed. Save anyway?`)) {
-      return;
+      return false;
     }
     const response = await fetch('/api/level', { method: 'PUT', body: formatLevel(doc.data) });
     if (!response.ok) {
       showError(`Couldn't save: ${await response.text()}`);
-      return;
+      return false;
     }
     doc.markSaved();
     flash(`Saved ${info.file}`);
+    return true;
   }
 
   async function play() {
-    if (doc.dirty) {
-      await save();
+    // the Roku would load the last save without these edits
+    if (doc.dirty && !(await save())) {
+      return;
     }
     if (!info.roku) {
       prompt('Start the editor with --roku <address> to launch from here. Or run the viewer yourself:', `npm run run-example -- roomViewer url=${info.levelUrl}`);
@@ -201,6 +204,13 @@ async function boot() {
       return;
     }
     if (typing || e.target === $('preview')) {
+      return;
+    }
+    // a drag is a live edit that makes its undo step on release: other edits now would be lost
+    if (plan.drag) {
+      if (e.key === 'Escape') {
+        plan.cancel();
+      }
       return;
     }
     if (mod && e.key.toLowerCase() === 'z') {
@@ -276,7 +286,7 @@ async function boot() {
     }
   });
   document.addEventListener('cut', (e) => {
-    if (!typingIn(e.target) && copyToClipboard(e)) {
+    if (!typingIn(e.target) && !plan.drag && copyToClipboard(e)) {
       const clip = copySelection(doc.data, doc.selection);
       doc.apply(`cut ${describeClip(clip)}`, (d) => removeClip(d, clip));
       doc.select(null);
@@ -284,7 +294,7 @@ async function boot() {
     }
   });
   document.addEventListener('paste', (e) => {
-    if (typingIn(e.target)) {
+    if (typingIn(e.target) || plan.drag) {
       return;
     }
     const clip = parseClip(e.clipboardData?.getData('text/plain') || '');
