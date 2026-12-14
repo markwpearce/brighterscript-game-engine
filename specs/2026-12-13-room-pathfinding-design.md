@@ -111,14 +111,14 @@ Waypoint heights:
 | Hook | NavFollower | RoomNavFollower |
 | --- | --- | --- |
 | `beginSearch(from, target)` | `nav.startSearch(x, planeY, ...)` | `nav.startSearch(body, target, searchOptions)` (`targetRoom` from the follower's field) |
-| `checkSight(from, target)` | grid line of sight | `level.hasLineOfSight()` from `from + eyeHeight` to `target + eyeHeight`, with `sightOptions` (`passRooms`, `blockedRooms`; `room` set per call from the body) |
+| `checkSight(from, target)` | grid line of sight | `level.hasLineOfSight()` from `from + eyeHeight` to `target + eyeHeight`, with `sightOptions` (`passRooms`, `blockedRooms`; `room` looked up per call) |
 | `firstWaypoint(from)` | 0 when `from` is in a blocked cell, else 1 | 1 |
 | `towards(from, point)` | unit vector on the plane, invalid within `arriveRadius` | walker: unit vector on xz; flyer: 3D; invalid within `arriveRadius` (plan distance for walkers) |
 | `goalOf(target)` / `goalDistanceSquared` | plane coordinates | x, z (and y for flyers) |
 
 `path` moves to the base as `roArray` (a `NavFollower` still holds `BGE.NavPoint`s,
 `RoomNavFollower` `BGE.Math.Vector`s). Everything else in `NavFollowerOptions` is the base's and
-keeps its name and default; `RoomNavFollowerOptions` adds `eyeHeight`, `sightOptions` and
+keeps its name and default; `RoomNavFollowerOptions` adds `eyeHeight`, `sightOptions`, `searchOptions` and
 `targetRoom`, and `arriveRadius` defaults to the body's radius.
 
 ```brighterscript

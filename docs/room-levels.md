@@ -251,6 +251,7 @@ load the names already in `options.textures`: it uses your regions for them and 
 | The nearest wall, floor or ceiling along a ray | `raycast(origin, direction, maxDistance, options)` |
 | Whether one point can see another | `hasLineOfSight(from, target, options)` |
 | Rooms within N openings | `findRoomsNear(room, hops, options)`: a boolean per room |
+| A path to somewhere | `BGE.RoomNav` and `BGE.RoomNavFollower`: see [Pathfinding](/pathfinding#room-levels) |
 | The strongest light in each room | `BGE.roomLightZones(level, lights, height)`: a light index per room, or -1 |
 
 ### Rays

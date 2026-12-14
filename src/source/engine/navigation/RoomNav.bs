@@ -1,0 +1,295 @@
+import "pkg:/source/math/vector.bs"
+import "pkg:/source/engine/navigation/NavTypes.bs"
+import "pkg:/source/engine/navigation/RoomPathSearch.bs"
+import "pkg:/source/engine/renderer/rooms/RoomLevel.bs"
+import "pkg:/source/engine/renderer/rooms/RoomBody.bs"
+
+namespace BGE
+
+  ' Finds paths through a `BGE.RoomLevel`, room to room through the openings a `BGE.RoomBody`
+  ' fits (judged as `moveAndSlide()` judges them), never into its `blockedRooms`. Rooms are
+  ' convex, so a path's waypoints can be walked or flown straight between.
+  '
+  ' Build one per level, at scene load. It only reads the level, so several bodies (walkers and
+  ' flyers of any size) share it.
+  '
+  ' @example
+  ' m.roomNav = new BGE.RoomNav(level)
+  ' path = m.roomNav.findPath(m.body, player.position)
+  class RoomNav
+
+    level as BGE.RoomLevel
+    ' Searches keep their per-opening state for the next search to reuse; at most this many
+    maxPooledSearches as integer = 4
+
+    ' Per opening (a directed opening segment, room to room): its segment, the rooms either
+    ' side, heights, and its stretch's ends as `left` and `right` seen from inside `openFrom`
+    ' facing out (so triArea2(room middle, left, right) > 0, the funnel's orientation)
+    openSegment = [] as integer[]
+    openFrom = [] as integer[]
+    openTo = [] as integer[]
+    openBottom = [] as float[]
+    openTop = [] as float[]
+    openLeftX = [] as float[]
+    openLeftZ = [] as float[]
+    openRightX = [] as float[]
+    openRightZ = [] as float[]
+    openLength = [] as float[]
+    ' The room's opening that carries the edge on past this one's left / right end, or -1
+    openLeftNext = [] as integer[]
+    openRightNext = [] as integer[]
+    ' Per room, its openings: roomOpenFirst[r] .. + roomOpenCount[r] - 1
+    roomOpenFirst = [] as integer[]
+    roomOpenCount = [] as integer[]
+
+    private freeStates = [] as BGE.NavSearchState[]
+
+    ' @param {BGE.RoomLevel} level
+    sub new(level as BGE.RoomLevel)
+      m.level = level
+      m.build()
+    end sub
+
+    ' The number of openings (directed: a doorway is one from each side).
+    '
+    ' @return {integer}
+    function getOpeningCount() as integer
+      return m.openSegment.count()
+    end function
+
+    ' Finds a path at once (see `startSearch()`).
+    '
+    ' @param {BGE.RoomBody} body - the agent, in its room (placed, or moved by the level)
+    ' @param {BGE.Math.Vector} target - a walker's feet, a flyer's centre
+    ' @param {BGE.RoomPathOptions} [options]
+    ' @return {BGE.Math.Vector[]} the waypoints, path[0] the body's position; [] if none
+    function findPath(body as BGE.RoomBody, target as BGE.Math.Vector, options = {} as BGE.RoomPathOptions) as BGE.Math.Vector[]
+      search = m.startSearch(body, target, options)
+      while not search.step(1000000)
+      end while
+      return search.path
+    end function
+
+    ' Starts a path search to run a little at a time: call `step(budgetMs)` each frame until it
+    ' returns true, then read `status` and `path`. It starts at the body's position in its room
+    ' and judges openings by its size and kind as they are now.
+    '
+    ' @param {BGE.RoomBody} body
+    ' @param {BGE.Math.Vector} target
+    ' @param {BGE.RoomPathOptions} [options]
+    ' @return {BGE.RoomPathSearch}
+    function startSearch(body as BGE.RoomBody, target as BGE.Math.Vector, options = {} as BGE.RoomPathOptions) as BGE.RoomPathSearch
+      return new BGE.RoomPathSearch(m, body, target, options)
+    end function
+
+    ' Whether the body can go through opening `o` (see `getOpeningCount()`) from its room:
+    ' heights, width and blocked rooms.
+    '
+    ' @param {BGE.RoomBody} body
+    ' @param {integer} o
+    ' @return {boolean}
+    function fitsOpening(body as BGE.RoomBody, o as integer) as boolean
+      if not m.fitsHeight(body, o)
+        return false
+      end if
+      return m.usableLength(body, o) >= 0
+    end function
+
+    ' Frees the search memory kept for reuse. Running searches are unaffected.
+    sub releaseSearchMemory()
+      m.freeStates = []
+    end sub
+
+    '****BEGIN - For Internal Use****
+
+    ' Whether the body fits opening `o` up and down, into a room it may enter (not its width).
+    function fitsHeight(body as BGE.RoomBody, o as integer) as boolean
+      level = m.level
+      target = m.openTo[o]
+      blocked = body.blockedRooms
+      if target < blocked.count()
+        if blocked[target]
+          return false
+        end if
+      end if
+      from = m.openFrom[o]
+      floorFrom = level.roomFloor[from]
+      floorTo = level.roomFloor[target]
+      if body.flying
+        r = body.radius
+        low = m.openBottom[o]
+        if floorFrom > low
+          low = floorFrom
+        end if
+        if floorTo > low
+          low = floorTo
+        end if
+        high = m.openTop[o]
+        if not level.roomSky[from] and level.roomCeiling[from] < high
+          high = level.roomCeiling[from]
+        end if
+        if not level.roomSky[target] and level.roomCeiling[target] < high
+          high = level.roomCeiling[target]
+        end if
+        return low + r <= high - r
+      end if
+      if m.openBottom[o] > floorFrom + body.stepUp
+        return false
+      end if
+      stand = floorFrom
+      if floorTo > stand
+        stand = floorTo
+      end if
+      return m.openTop[o] >= stand + body.height
+    end function
+
+    ' How far the body shrinks opening o's left end (0 where the edge carries on as an opening
+    ' it fits up and down)
+    function leftShrink(body as BGE.RoomBody, o as integer) as float
+      nextOpening = m.openLeftNext[o]
+      if nextOpening >= 0
+        if m.fitsHeight(body, nextOpening)
+          return 0.0
+        end if
+      end if
+      return body.radius
+    end function
+
+    function rightShrink(body as BGE.RoomBody, o as integer) as float
+      nextOpening = m.openRightNext[o]
+      if nextOpening >= 0
+        if m.fitsHeight(body, nextOpening)
+          return 0.0
+        end if
+      end if
+      return body.radius
+    end function
+
+    ' The stretch of opening o the body's centre can cross, less 0 when it doesn't fit across
+    function usableLength(body as BGE.RoomBody, o as integer) as float
+      return m.openLength[o] - m.leftShrink(body, o) - m.rightShrink(body, o)
+    end function
+
+    function acquireSearchState() as BGE.NavSearchState
+      count = m.openSegment.count() + 1
+      if m.freeStates.count() > 0
+        state = m.freeStates.pop()
+        state.stamp += 2
+        if state.stamp > 1000000000
+          mark = state.mark
+          for i = 0 to mark.count() - 1
+            mark[i] = 0
+          end for
+          state.stamp = 1
+        end if
+        return state
+      end if
+      state = {gCost: [], parentOf: [], mark: [], stamp: 1, heapCells: [], heapF: []} as BGE.NavSearchState
+      for i = 0 to count - 1
+        state.gCost.push(0.0)
+        state.parentOf.push(-1)
+        state.mark.push(0)
+      end for
+      return state
+    end function
+
+    sub releaseSearchState(state as BGE.NavSearchState)
+      if m.freeStates.count() >= m.maxPooledSearches
+        return
+      end if
+      state.heapCells.clear()
+      state.heapF.clear()
+      m.freeStates.push(state)
+    end sub
+
+    '****END - For Internal Use****
+
+    private sub build()
+      level = m.level
+      segments = level.segments
+      portals = level.segmentPortal
+      for r = 0 to level.rooms.count() - 1
+        m.roomOpenFirst.push(m.openSegment.count())
+        cx = level.roomCentreX[r]
+        cz = level.roomCentreZ[r]
+        first = level.roomFirstSegment[r]
+        for s = first to first + level.roomSegmentCount[r] - 1
+          target = portals[s]
+          if target >= 0 and target <> r
+            seg = segments[s]
+            m.openSegment.push(s)
+            m.openFrom.push(r)
+            m.openTo.push(target)
+            m.openBottom.push(level.segmentOpenBottom[s])
+            m.openTop.push(level.segmentOpenTop[s])
+            ' triArea2(c, a, b) > 0: a is left
+            area = (seg.bx - cx) * (seg.az - cz) - (seg.ax - cx) * (seg.bz - cz)
+            if area > 0
+              m.openLeftX.push(seg.ax)
+              m.openLeftZ.push(seg.az)
+              m.openRightX.push(seg.bx)
+              m.openRightZ.push(seg.bz)
+            else
+              m.openLeftX.push(seg.bx)
+              m.openLeftZ.push(seg.bz)
+              m.openRightX.push(seg.ax)
+              m.openRightZ.push(seg.az)
+            end if
+            dx = seg.bx - seg.ax
+            dz = seg.bz - seg.az
+            m.openLength.push(Sqr(dx * dx + dz * dz))
+            m.openLeftNext.push(-1)
+            m.openRightNext.push(-1)
+          end if
+        end for
+        m.roomOpenCount.push(m.openSegment.count() - m.roomOpenFirst[r])
+      end for
+      for r = 0 to level.rooms.count() - 1
+        first = m.roomOpenFirst[r]
+        last = first + m.roomOpenCount[r] - 1
+        for o = first to last
+          m.openLeftNext[o] = m.findCarryOn(o, first, last, m.openLeftX[o], m.openLeftZ[o], m.openRightX[o], m.openRightZ[o])
+          m.openRightNext[o] = m.findCarryOn(o, first, last, m.openRightX[o], m.openRightZ[o], m.openLeftX[o], m.openLeftZ[o])
+        end for
+      end for
+    end sub
+
+    ' Of the room's openings first..last, the one other than o on o's line that starts at end
+    ' (ex, ez) and runs on past it (away from the other end, (ox, oz)), or -1
+    private function findCarryOn(o as integer, first as integer, last as integer, ex as float, ez as float, ox as float, oz as float) as integer
+      tolerance = m.level.joinTolerance
+      length = m.openLength[o]
+      if length <= 0
+        return -1
+      end if
+      ' unit direction from the other end through this end
+      ux = (ex - ox) / length
+      uz = (ez - oz) / length
+      for t = first to last
+        if t <> o
+          ' the end of t at (ex, ez), and its other end
+          farX = invalid
+          farZ = 0.0
+          if Abs(m.openLeftX[t] - ex) <= tolerance and Abs(m.openLeftZ[t] - ez) <= tolerance
+            farX = m.openRightX[t]
+            farZ = m.openRightZ[t]
+          else if Abs(m.openRightX[t] - ex) <= tolerance and Abs(m.openRightZ[t] - ez) <= tolerance
+            farX = m.openLeftX[t]
+            farZ = m.openLeftZ[t]
+          end if
+          if invalid <> farX
+            ' beyond this end, and on the line
+            along = (farX - ex) * ux + (farZ - ez) * uz
+            across = (farX - ex) * uz - (farZ - ez) * ux
+            if along > tolerance and Abs(across) <= tolerance
+              return t
+            end if
+          end if
+        end if
+      end for
+      return -1
+    end function
+
+  end class
+
+end namespace

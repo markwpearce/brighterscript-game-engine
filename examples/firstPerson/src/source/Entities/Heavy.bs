@@ -12,8 +12,27 @@ interface HeavyArgs extends DroneArgs
   core as roRegion
 end interface
 
+' A path follower that takes its owner's own sight check (`sees`, set each frame) instead of
+' making another.
+class HeavyChase extends BGE.RoomNavFollower
+
+  sees = false
+
+  ' spelled out: bsc fails to transpile the implicit one (it can't resolve the options type)
+  sub new(nav as BGE.RoomNav, body as BGE.RoomBody, options as BGE.RoomNavFollowerOptions)
+    super(nav, body, options)
+  end sub
+
+  protected override function checkSight(from as BGE.Math.Vector, target as BGE.Math.Vector) as boolean
+    return m.sees
+  end function
+
+end class
+
 ' A slow, armoured robot tank on tracks. It keeps to the floor (climbing steps up to stepHeight).
-' Alert, it drives in to 7-11 m, turning to face the player, and every 3.5-4.5 s fires a burst
+' Alert, it drives in to 7-11 m, turning to face the player; out of sight, it follows a path
+' round to them (BGE.RoomNav) through the rooms within two openings of its spawn. Every 3.5-4.5 s
+' it fires a burst
 ' of three bolts; after each burst the core on its hull's front opens (an amber glow, with a
 ' hiss) for openSeconds. Only then do shots hurt it, five of them; the rest ricochet off its
 ' armour with a ping.
@@ -28,6 +47,9 @@ class Heavy extends Drone
   stepHeight = 0.35
 
   private core as BGE.Image
+  ' out of sight of the player: the way round to them, and where it aims (their feet)
+  private chase as HeavyChase = invalid
+  private chaseTarget as BGE.Math.Vector
   private openLeft = 0.0
   private burstLeft = 0
   private burstWait = 0.0
@@ -46,6 +68,8 @@ class Heavy extends Drone
     m.bobHeight = 0
     ' the barrel's tip
     m.noseDistance = 0.88
+    ' chases through the rooms within two openings of its spawn
+    m.moveHops = 2
   end sub
 
   override sub onCreate(args as roAssociativeArray)
@@ -68,6 +92,13 @@ class Heavy extends Drone
     image.enabled = false
     m.core = image
     m.addDrawable("core", image)
+    m.chaseTarget = BGE.Math.VectorOps.create()
+    if m.room >= 0
+      ' sight is the heavy's own (watch()), so the follower checks it every frame for free
+      m.chase = new HeavyChase(m.ship.getRoomNav(), m.roomBody, {sightInterval: 0, repathInterval: 0.75, repathDistance: 2 * u, searchBudgetMs: 1} as BGE.RoomNavFollowerOptions)
+      ' spread heavies' first searches over frames
+      m.chase.repathAfter(Rnd(0) * 0.5)
+    end if
   end sub
 
   override function takesDamage() as boolean
@@ -108,24 +139,32 @@ class Heavy extends Drone
     dz = who.position.z - m.position.z
     eyeY = who.feetY + who.eyeHeight
     flat = sqr(dx * dx + dz * dz)
-    ux = 0.0
-    uz = 1.0
-    if flat > 0
+    way = invalid
+    if invalid <> m.chase
+      m.chase.sees = m.seesPlayer
+      m.chase.targetRoom = who.room
+      m.chaseTarget.x = who.position.x
+      m.chaseTarget.y = who.feetY
+      m.chaseTarget.z = who.position.z
+      way = m.chase.steer(m.position, m.chaseTarget, dt)
+    end if
+    if invalid <> way
+      ' out of sight: round the walls toward the player, facing the way it drives
+      m.turnToward(way.x, way.z, dt)
+      m.drive(way.x, way.z, BGE.Math.Min(m.speed * dt, m.bodyRadius))
+    else if flat > 0
       ux = dx / flat
       uz = dz / flat
-      ' turn toward the player, no faster than turnRate
-      turn = BGE.Math.wrapAngle(BGE.Math.Atan2(-ux, uz) - m.rotation.y)
-      most = m.turnRate * dt
-      m.rotation.y = BGE.Math.wrapAngle(m.rotation.y + BGE.Math.Clamp(turn, -most, most))
-    end if
-    radial = 0.0
-    if flat > m.farDistance
-      radial = 1.0
-    else if flat < m.nearDistance
-      radial = -1.0
-    end if
-    if radial <> 0
-      m.drive(radial * ux, radial * uz, BGE.Math.Min(m.speed * dt, m.bodyRadius))
+      m.turnToward(ux, uz, dt)
+      radial = 0.0
+      if flat > m.farDistance
+        radial = 1.0
+      else if flat < m.nearDistance
+        radial = -1.0
+      end if
+      if radial <> 0
+        m.drive(radial * ux, radial * uz, BGE.Math.Min(m.speed * dt, m.bodyRadius))
+      end if
     end if
 
     if m.burstLeft > 0
@@ -146,6 +185,13 @@ class Heavy extends Drone
       m.burstLeft = m.burstSize
       m.burstWait = 0
     end if
+  end sub
+
+  ' Turns toward the unit direction (ux, uz) on the floor, no faster than turnRate.
+  private sub turnToward(ux as float, uz as float, dt as float)
+    turn = BGE.Math.wrapAngle(BGE.Math.Atan2(-ux, uz) - m.rotation.y)
+    most = m.turnRate * dt
+    m.rotation.y = BGE.Math.wrapAngle(m.rotation.y + BGE.Math.Clamp(turn, -most, most))
   end sub
 
   ' Drives stepSize along (dx, dz) on the floor, climbing steps up to stepHeight and sliding along

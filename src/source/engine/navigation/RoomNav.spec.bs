@@ -1,0 +1,382 @@
+import "pkg:/source/engine/navigation/RoomNav.bs"
+import "pkg:/source/engine/navigation/RoomPathSearch.bs"
+import "pkg:/source/engine/renderer/rooms/RoomLevel.bs"
+import "pkg:/source/engine/renderer/rooms/RoomBody.bs"
+import "pkg:/source/math/vector.bs"
+
+namespace tests
+
+  @suite("BGE.RoomNav")
+  class RoomNavTests extends rooibos.BaseTestSuite
+
+    private function rect(x0 as float, z0 as float, x1 as float, z1 as float, floor as float, ceiling as float) as BGE.Room
+      return {
+        outline: [
+          BGE.Math.VectorOps.create(x0, 0, z0)
+          BGE.Math.VectorOps.create(x1, 0, z0)
+          BGE.Math.VectorOps.create(x1, 0, z1)
+          BGE.Math.VectorOps.create(x0, 0, z1)
+        ],
+        floor: floor,
+        ceiling: ceiling
+      }
+    end function
+
+    ' A (0..100, 0..-100), B east of it, C south of B: an L
+    private function corner() as BGE.RoomLevel
+      return new BGE.RoomLevel([
+        m.rect(0, 0, 100, -100, 0, 100)
+        m.rect(100, 0, 200, -100, 0, 100)
+        m.rect(100, -100, 200, -200, 0, 100)
+      ])
+    end function
+
+    ' Four rooms in a row, floors 0, 10, 40, 0 (a riser of 30 between the second and third)
+    private function steps() as BGE.RoomLevel
+      return new BGE.RoomLevel([
+        m.rect(0, 0, 100, -100, 0, 100)
+        m.rect(100, 0, 200, -100, 10, 100)
+        m.rect(200, 0, 300, -100, 40, 140)
+        m.rect(300, 0, 400, -100, 0, 120)
+      ])
+    end function
+
+    ' Two rooms joined along x = 100 through an opening narrowed by `edge`
+    private function doors(edge as BGE.RoomEdge) as BGE.RoomLevel
+      a = m.rect(0, 0, 100, -100, 0, 100)
+      a.edges = [invalid, edge]
+      return new BGE.RoomLevel([a, m.rect(100, 0, 200, -100, 0, 100)])
+    end function
+
+    private function walker(radius = 10.0 as float, height = 60.0 as float) as BGE.RoomBody
+      return new BGE.RoomBody({radius: radius, height: height, stepUp: 15, gravity: 100})
+    end function
+
+    private function flyer(radius = 10.0 as float) as BGE.RoomBody
+      return new BGE.RoomBody({radius: radius, flying: true})
+    end function
+
+    private function place(level as BGE.RoomLevel, body as BGE.RoomBody, x as float, y as float, z as float) as BGE.RoomBody
+      body.placeAt(level, BGE.Math.VectorOps.create(x, y, z))
+      return body
+    end function
+
+    private function at(x as float, y as float, z as float) as BGE.Math.Vector
+      return BGE.Math.VectorOps.create(x, y, z)
+    end function
+
+    private sub assertPoint(point as BGE.Math.Vector, x as float, z as float, label as string)
+      m.assertTrue(Abs(point.x - x) < 0.01 and Abs(point.z - z) < 0.01, label + ": got " + point.x.toStr() + ", " + point.z.toStr() + " for " + x.toStr() + ", " + z.toStr())
+    end sub
+
+    @describe("openings")
+
+    @it("lists each opening once from each side, with its rooms")
+    function _()
+      nav = new BGE.RoomNav(m.corner())
+      m.assertEqual(nav.getOpeningCount(), 4)
+      m.assertEqual(nav.roomOpenCount[0], 1)
+      m.assertEqual(nav.roomOpenCount[1], 2)
+      m.assertEqual(nav.roomOpenCount[2], 1)
+      first = nav.roomOpenFirst[0]
+      m.assertEqual(nav.openFrom[first], 0)
+      m.assertEqual(nav.openTo[first], 1)
+    end function
+
+    @it("orients each opening's ends as left and right seen from its room")
+    function _()
+      nav = new BGE.RoomNav(m.corner())
+      ' from A, facing +x through x = 100: left is z 0 (north, -z is forward on the right)
+      o = nav.roomOpenFirst[0]
+      m.assertTrue(Abs(nav.openLeftZ[o]) < 0.01)
+      ' both orientations agree with the funnel's: area(centre, left, right) > 0
+      for o = 0 to nav.getOpeningCount() - 1
+        room = nav.openFrom[o]
+        cx = nav.level.roomCentreX[room]
+        cz = nav.level.roomCentreZ[room]
+        area = (nav.openRightX[o] - cx) * (nav.openLeftZ[o] - cz) - (nav.openLeftX[o] - cx) * (nav.openRightZ[o] - cz)
+        m.assertTrue(area > 0, "opening " + o.toStr())
+      end for
+    end function
+
+    @describe("paths")
+
+    @it("goes straight to a goal in the same room")
+    function _()
+      level = m.corner()
+      nav = new BGE.RoomNav(level)
+      body = m.place(level, m.walker(), 20, 0, -20)
+      search = nav.startSearch(body, m.at(80, 0, -80))
+      m.assertTrue(search.step(100))
+      m.assertEqual(search.status, "found")
+      m.assertEqual(search.path.count(), 2)
+      m.assertPoint(search.path[1], 80, -80, "goal")
+    end function
+
+    @it("pulls the path tight round a corner, clear of the door frames by the radius")
+    function _()
+      level = m.corner()
+      nav = new BGE.RoomNav(level)
+      body = m.place(level, m.walker(), 50, 0, -50)
+      search = nav.startSearch(body, m.at(150, 0, -150))
+      search.step(100)
+      m.assertEqual(search.status, "found")
+      path = search.path
+      m.assertEqual(path.count(), 4)
+      m.assertPoint(path[0], 50, -50, "start")
+      m.assertPoint(path[1], 100, -90, "first door's near frame")
+      m.assertPoint(path[2], 110, -100, "second door's near frame")
+      m.assertPoint(path[3], 150, -150, "goal")
+      m.assertEqual(search.rooms, [0, 1, 2, 2])
+    end function
+
+    @it("goes through the middles of the openings with smooth off")
+    function _()
+      level = m.corner()
+      nav = new BGE.RoomNav(level)
+      body = m.place(level, m.walker(), 50, 0, -50)
+      path = nav.findPath(body, m.at(150, 0, -150), {smooth: false})
+      m.assertEqual(path.count(), 4)
+      m.assertPoint(path[1], 100, -50, "first door")
+      m.assertPoint(path[2], 150, -100, "second door")
+    end function
+
+    @it("needs no corner when the straight line fits through")
+    function _()
+      level = m.corner()
+      nav = new BGE.RoomNav(level)
+      body = m.place(level, m.walker(), 50, 0, -50)
+      path = nav.findPath(body, m.at(150, 0, -50))
+      m.assertEqual(path.count(), 2)
+    end function
+
+    @it("puts walkers' waypoints on the floor of the room they lead into")
+    function _()
+      level = m.steps()
+      nav = new BGE.RoomNav(level)
+      body = m.place(level, m.walker(), 50, 0, -50)
+      path = nav.findPath(body, m.at(150, 10, -50), {smooth: false})
+      m.assertEqual(path.count(), 3)
+      m.assertEqual(path[1].y, 10.0)
+    end function
+
+    @describe("what a body fits")
+
+    @it("climbs a step up to stepUp but not a riser past it")
+    function _()
+      level = m.steps()
+      nav = new BGE.RoomNav(level)
+      body = m.place(level, m.walker(), 50, 0, -50)
+      search = nav.startSearch(body, m.at(250, 40, -50))
+      search.step(100)
+      m.assertEqual(search.status, "partial")
+      m.assertEqual(search.rooms[search.rooms.count() - 1], 1)
+    end function
+
+    @it("drops down a riser it couldn't climb")
+    function _()
+      level = m.steps()
+      nav = new BGE.RoomNav(level)
+      body = m.place(level, m.walker(), 250, 40, -50)
+      search = nav.startSearch(body, m.at(50, 0, -50))
+      search.step(100)
+      m.assertEqual(search.status, "found")
+    end function
+
+    @it("keeps a walker taller than a lintel out, and lets a shorter one through")
+    function _()
+      level = m.doors({openingBottom: 0, openingTop: 50})
+      nav = new BGE.RoomNav(level)
+      tall = nav.startSearch(m.place(level, m.walker(10, 60), 50, 0, -50), m.at(150, 0, -50))
+      tall.step(100)
+      m.assertEqual(tall.status, "partial")
+      short = nav.startSearch(m.place(level, m.walker(10, 40), 50, 0, -50), m.at(150, 0, -50))
+      short.step(100)
+      m.assertEqual(short.status, "found")
+    end function
+
+    @it("keeps a body out of a doorway narrower than it")
+    function _()
+      ' a 10-wide strip off A's east side
+      strip = new BGE.RoomLevel([m.rect(0, 0, 100, -100, 0, 100), m.rect(100, -45, 200, -55, 0, 100)])
+      nav = new BGE.RoomNav(strip)
+      wide = nav.startSearch(m.place(strip, m.walker(10), 50, 0, -50), m.at(150, 0, -50))
+      wide.step(100)
+      m.assertEqual(wide.status, "partial")
+      thin = nav.startSearch(m.place(strip, m.walker(4), 50, 0, -50), m.at(150, 0, -50))
+      thin.step(100)
+      m.assertEqual(thin.status, "found")
+    end function
+
+    @it("doesn't shrink an opening's end where the edge carries on as another opening")
+    function _()
+      ' A's east edge opens into two rooms, 50 each: a 60-wide body fits across the pair
+      level = new BGE.RoomLevel([
+        m.rect(0, 0, 100, -100, 0, 100)
+        m.rect(100, 0, 200, -50, 0, 100)
+        m.rect(100, -50, 200, -100, 0, 100)
+      ])
+      nav = new BGE.RoomNav(level)
+      search = nav.startSearch(m.place(level, m.walker(30, 60), 50, 0, -50), m.at(150, 0, -25))
+      search.step(100)
+      m.assertEqual(search.status, "found")
+      o = nav.roomOpenFirst[0]
+      m.assertTrue(nav.openLeftNext[o] >= 0 or nav.openRightNext[o] >= 0)
+    end function
+
+    @it("still shrinks against the frame where the edge carries on into a room the body can't enter")
+    function _()
+      level = new BGE.RoomLevel([
+        m.rect(0, 0, 100, -100, 0, 100)
+        m.rect(100, 0, 200, -50, 0, 100)
+        m.rect(100, -50, 200, -100, 0, 100)
+      ])
+      nav = new BGE.RoomNav(level)
+      body = m.walker(30, 60)
+      body.blockedRooms = [false, false, true]
+      search = nav.startSearch(m.place(level, body, 50, 0, -50), m.at(150, 0, -25))
+      search.step(100)
+      m.assertEqual(search.status, "partial")
+    end function
+
+    @it("routes round, or stops short of, blocked rooms")
+    function _()
+      level = m.corner()
+      nav = new BGE.RoomNav(level)
+      body = m.walker()
+      body.blockedRooms = [false, true, false]
+      m.place(level, body, 50, 0, -50)
+      search = nav.startSearch(body, m.at(150, 0, -150))
+      search.step(100)
+      m.assertEqual(search.status, "partial")
+      ' A's corner nearest the goal, pulled in by the radius
+      pull = 10 / Sqr(2)
+      m.assertPoint(search.path[search.path.count() - 1], 100 - pull, -100 + pull, "end")
+      none = nav.findPath(body, m.at(150, 0, -150), {allowPartial: false})
+      m.assertEqual(none.count(), 0)
+    end function
+
+    @it("flies a flyer through a window too high for a walker, at a height that fits")
+    function _()
+      level = m.doors({openingBottom: 40, openingTop: 80})
+      nav = new BGE.RoomNav(level)
+      walk = nav.startSearch(m.place(level, m.walker(), 50, 0, -50), m.at(150, 0, -50))
+      walk.step(100)
+      m.assertEqual(walk.status, "partial")
+      fly = nav.startSearch(m.place(level, m.flyer(), 50, 20, -50), m.at(150, 20, -50))
+      fly.step(100)
+      m.assertEqual(fly.status, "found")
+      m.assertEqual(fly.path.count(), 3)
+      m.assertPoint(fly.path[1], 100, -50, "window")
+      m.assertEqual(fly.path[1].y, 50.0)
+      m.assertEqual(fly.path[2].y, 20.0)
+    end function
+
+    @it("gives a flyer a waypoint at every opening it crosses")
+    function _()
+      level = m.corner()
+      nav = new BGE.RoomNav(level)
+      path = nav.findPath(m.place(level, m.flyer(), 50, 30, -50), m.at(150, 70, -50))
+      ' straight through one opening: start, crossing, goal, heights running between
+      m.assertEqual(path.count(), 3)
+      m.assertPoint(path[1], 100, -50, "crossing")
+      m.assertTrue(Abs(path[1].y - 50) < 0.01)
+    end function
+
+    @describe("ends")
+
+    @it("fails from outside every room")
+    function _()
+      level = m.corner()
+      nav = new BGE.RoomNav(level)
+      body = m.walker()
+      m.place(level, body, -50, 0, 50)
+      search = nav.startSearch(body, m.at(150, 0, -150))
+      m.assertTrue(search.step(100))
+      m.assertEqual(search.status, "failed")
+      m.assertEqual(search.path.count(), 0)
+    end function
+
+    @it("heads for the nearest room to a goal in no room")
+    function _()
+      level = m.corner()
+      nav = new BGE.RoomNav(level)
+      body = m.place(level, m.walker(), 50, 0, -50)
+      search = nav.startSearch(body, m.at(150, 0, -300))
+      search.step(100)
+      m.assertEqual(search.status, "partial")
+      m.assertEqual(search.rooms[search.rooms.count() - 1], 2)
+    end function
+
+    @it("gives just the start when the body is already as close as it gets")
+    function _()
+      level = m.corner()
+      nav = new BGE.RoomNav(level)
+      body = m.walker()
+      body.blockedRooms = [false, true, false]
+      ' A's corner nearest the goal, pulled in by the radius
+      pull = 10 / Sqr(2)
+      m.place(level, body, 100 - pull, 0, -100 + pull)
+      search = nav.startSearch(body, m.at(150, 0, -150))
+      search.step(100)
+      m.assertEqual(search.status, "partial")
+      m.assertEqual(search.path.count(), 1)
+    end function
+
+    @it("uses the given target room")
+    function _()
+      level = m.corner()
+      nav = new BGE.RoomNav(level)
+      body = m.place(level, m.walker(), 50, 0, -50)
+      ' a point outside, said to be in C
+      search = nav.startSearch(body, m.at(150, 0, -150), {targetRoom: 2})
+      search.step(100)
+      m.assertEqual(search.status, "found")
+    end function
+
+    @describe("over frames")
+
+    @it("runs a long search over several steps")
+    function _()
+      rooms = [] as BGE.Room[]
+      for i = 0 to 59
+        rooms.push(m.rect(i * 100, 0, i * 100 + 100, -100, 0, 100))
+      end for
+      level = new BGE.RoomLevel(rooms)
+      nav = new BGE.RoomNav(level)
+      body = m.place(level, m.walker(), 50, 0, -50)
+      search = nav.startSearch(body, m.at(5950, 0, -50))
+      m.assertFalse(search.step(0))
+      steps = 1
+      while not search.step(0)
+        steps++
+      end while
+      m.assertTrue(steps > 1)
+      m.assertEqual(search.status, "found")
+      m.assertEqual(search.path.count(), 2)
+    end function
+
+    @it("stops when cancelled")
+    function _()
+      level = m.corner()
+      nav = new BGE.RoomNav(level)
+      body = m.place(level, m.walker(), 50, 0, -50)
+      search = nav.startSearch(body, m.at(150, 0, -150))
+      search.cancel()
+      m.assertTrue(search.step(100))
+      m.assertEqual(search.status, "failed")
+    end function
+
+    @it("gives up after maxExpandedOpenings with a partial path")
+    function _()
+      level = m.corner()
+      nav = new BGE.RoomNav(level)
+      body = m.place(level, m.walker(), 50, 0, -50)
+      search = nav.startSearch(body, m.at(150, 0, -150), {maxExpandedOpenings: 1})
+      search.step(100)
+      m.assertEqual(search.status, "partial")
+    end function
+
+  end class
+
+end namespace
