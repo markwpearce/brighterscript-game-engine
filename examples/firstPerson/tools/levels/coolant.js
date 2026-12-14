@@ -59,7 +59,7 @@ module.exports = (lib) => {
 
   // the turbine hall, a step down behind a red-keyed door
   room('turbine door', [5.8, -32.4, 7.8, -32], { floor: 0, ceiling: 2.5, ...door });
-  stairs('hall steps', [5.8, -33.6, 7.8, -32.4], 'n', hallFloor, 1, { wall: 'rust', floorTex: 'grate', ceilingTex: 'ceil', headroom: 3 });
+  stairs('hall steps', [5.8, -33.6, 7.8, -32.4], 's', hallFloor, 1, { wall: 'rust', floorTex: 'grate', ceilingTex: 'ceil', headroom: 3 });
   area('turbine hall', [0, -44, 12, -33.6], {
     floor: hallFloor, ceiling: 5, wall: 'rust', floorTex: 'plate', ceilingTex: 'ceil', tile: [2.5, 2.5],
     blocks: [
