@@ -64,6 +64,7 @@ on an Express at Low, about 15 fps in the hangar.
 | Next / previous gun | Fast-forward / rewind | R1 / L1 | E / Q, or 1-4 to pick one |
 | Pause menu | Back or `*` | Back | Tab or P |
 | Debug info (next level) | Play | Select | `` ` `` |
+| Menus | D-pad, OK | Left stick, A | WASD (A / D step an option like left / right), Enter |
 
 Pause offers Resume, Options (the title screen's), Quit to Title and Quit. Options shows the
 phone/browser controller's address, `http://<roku ip>:8888`. Open that page in a browser on
