@@ -1,7 +1,7 @@
 # Renders the pickups' billboards: a health case, an open ammo can of brass rounds and a keycard
 # in each key colour, modelled here, lit and rendered with Cycles from a little above, then
 # trimmed and set on the bottom edge of a 128 px square (Pickup.bs anchors them there). Also the
-# shots' glows (a drone's plasma bolt, the gun's tracer): 64 px, centred. Blender 5:
+# shots' glows (a drone's plasma bolt, the guns' tracer, the rifle's ion tracer): 64 px, centred. Blender 5:
 #
 #   Blender -b --factory-startup --python tools/render-pickups.py -- [--only health] [--size 128]
 #
@@ -309,6 +309,7 @@ def main():
     glows = {
         "shot_plasma": lambda: glow((1.0, 0.85, 0.95), (0.95, 0.12, 0.6), 1.7),
         "shot_tracer": lambda: glow((1.0, 0.95, 0.8), (1.0, 0.42, 0.04), 4.2),
+        "shot_ion": lambda: glow((0.85, 0.95, 1.0), (0.1, 0.45, 1.0), 6.1),
     }
     for name, build in jobs.items():
         if a["only"] is None or name.startswith(a["only"]):
