@@ -28,7 +28,8 @@ cuts in (`src/source/Scenes/BriefingScene.bs`, text in `src/source/Comms/Briefin
 the mission script on #941). OK shows the rest of the text at once, then deploys; Back skips.
 After the last level comes the epilogue, then the run's final stats: time, enemies destroyed and
 deaths (counted from the level a Continue starts on). A retry after a death skips the briefing,
-and so do launch-param test runs; `briefing=<level>` opens one, and `briefing=end` the epilogue.
+and so do runs not started from the title screen; `briefing=<level>` opens one, and
+`briefing=end` the epilogue.
 
 ## Run it
 
