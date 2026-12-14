@@ -1,4 +1,4 @@
-# First Person
+# DRIFT PROTOCOL
 
 A first-person spaceship shooter on BGE room levels (#477): a six-level campaign (#939) from
 a drone-held freighter, where your shuttle waits on the launch pad, to the Meridian: its
@@ -9,6 +9,17 @@ won. You start with a pistol and pick up a shotgun, a rifle and a machine gun on
 boxes of ammo for them. Health packs, ammo crates (a magazine for whichever carried gun needs
 one), regen stations and keycards lie about too, and some doors need a keycard. The design is in
 `specs/2026-12-04-first-person-shooter-design.md`.
+
+## Title screen and options
+
+The channel opens on the title screen (#947): Continue (the furthest level reached, with the
+health and guns it started with), New Game, Level Select (any level reached), Options, Credits and
+Quit. Back quits from the title screen. Options sets look sensitivity, invert look, aim assist
+(Off/Low/Medium/High), sound volume and render quality (Auto, or a pinned level), and shows the
+phone/browser controller's address. Options and progress are saved in the registry, section
+`driftProtocol` (`src/source/Menus/ShipSettings.bs`). Launch params like `level=` or `tour=` skip
+the title screen for testing, and such runs aren't saved as progress. The key art is made into the
+splash, icons and title background by `tools/prepare-title-art.js`.
 
 ## Run it
 
@@ -29,13 +40,13 @@ on an Express at Low, about 15 fps in the hangar.
 | Pause menu | Back or `*` | Back | Tab or P |
 | Debug info (next level) | Play | Select | `` ` `` |
 
-Pause offers Resume, Quality (steps through Auto, which adapts to hold 30fps, then each render quality level) and Quit, and shows the
+Pause offers Resume, Options (the title screen's), Quit to Title and Quit. Options shows the
 phone/browser controller's address, `http://<roku ip>:8888`. Open that page in a browser on
 the same network to play with its two sticks and Fire / Reload / Prev gun / Next gun / Back buttons. In a laptop
 browser, click the page to capture the mouse for mouse look (Esc lets it go); `mouse=<radians
 per pixel>` sets the sensitivity (default 0.002). Whether a browser allows that capture on the
 plain `http://` page hasn't been checked yet. On the win and death screens OK restarts and Back
-quits.
+goes to the title screen.
 
 Play (or a gamepad's Select) steps through the debug views (`src/source/ShipDebug.bs`), then
 back to Off: FPS and memory panels; + the input panel (raw stick values); + the aim assist's
@@ -58,7 +69,7 @@ resets, and replay also reloads); `where=1` prints the room and position each se
 `drones=<n>` places only the first n drones (0 for none) and `drone=<i>` only drone i (from 0); `assist=0` turns aim assist off; `gun=0` hides the gun and `gun=model` draws the live model instead of
 the baked sprite; `gunShade=1` / `gunLight=0` light it with the ship's lights / bake it unlit;
 `gunTint=0` stops tinting it each frame by the light at the eye; `gunRelight=1` also draws it again within a room after a turn or move (Medium and up); `gunArms=0` hides the arms holding it (not drawn with `gun=model` either); `flashHold=<s>` keeps each muzzle flash up that long (to look at it);
-`quality=<0-4>` (default by device: its seeded level capped at High, so High on a recent Roku Ultra and Low on an Express); `debug=1` starts the debug cycle at its panels and `aimDebug=1` at its aim assist level; `perf=1` PERF console lines and gun
+`quality=<0-4>` (overrides the Quality option; default by device: its seeded level capped at High, so High on a recent Roku Ultra and Low on an Express); `debug=1` starts the debug cycle at its panels and `aimDebug=1` at its aim assist level; `perf=1` PERF console lines and gun
 bake times; `restart=<s>` restarts every s seconds (to check a restart frees the last visit's
 bitmaps, with `rokubot textures`); `fit=stretch`; `splash=0`.
 
