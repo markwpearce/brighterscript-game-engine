@@ -1,7 +1,8 @@
 # First Person
 
 A first-person spaceship shooter on BGE room levels (#477): a five-level campaign (#939) from
-your ship through a docking hangar, a reactor, a habitat and a command deck. Shoot every drone
+a drone-held freighter, where your shuttle waits on the launch pad, to the Meridian: its
+docking hangar, a reactor, a habitat and a command deck. Shoot every drone
 (three hits each), rammer and tracked heavy to open a level's exit, a lift or hatch, then walk
 into it for the next level, keeping your health, guns and ammo; after the last the campaign is
 won. You start with a pistol and pick up a shotgun, a rifle and a machine gun on the way, and
@@ -75,9 +76,11 @@ metres, 32 world units each), in the order `src/source/Level/Campaign.bs` lists 
 the game's data from it: the level's `title`, `objective` and `tour` properties, and its objects:
 the player's `spawn`, the `exit` (the room that ends it), the `light`s and `ambient` light, the
 enemies (`drone`, `rammer`, `heavy`), `pickup`s (health packs, ammo crates, keycards, regen
-stations, guns and boxes of one gun's ammo) and locked `door`s. Rooms whose properties say
-`"space": true` are untextured sky rooms outside the hull, so the skybox shows past the launch
-pad's railing; `"sky": true` leaves a room's ceiling open (the hangar and the habitat's atrium).
+stations, guns and boxes of one gun's ammo), locked `door`s and `prop`s (a still model, `Prop`:
+your shuttle, `src/models/starfighter.obj`). Rooms whose properties say `"space": true` are
+untextured sky rooms outside the hull, so the skybox shows past the launch pad's railing;
+`"solid": true` closes a room like one (the low plinth under the hangar's shuttle, so nothing
+walks through the model); `"sky": true` leaves a room's ceiling open (the hangar and the habitat's atrium).
 
 All five are built by the engine's `bge-rooms` tool: `npm run levels` runs
 `node ../../tools/rooms/cli.mjs build tools/levels/<id>.js -o src/levels/<id>.rooms.json` for each.
