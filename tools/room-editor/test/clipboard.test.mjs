@@ -85,6 +85,24 @@ test('an object pastes with a new id, keeps its height over the floor and names 
   assert.equal('room' in data.objects[2], false);
 });
 
+test('an object under a room upstairs copies and pastes by the floor it stands on', () => {
+  const data = ops.newLevel();
+  // an upper room over the ground room, and one room on its own
+  ops.addRoom(data, [0, 0, 4, -4], { name: 'upper', floor: 3, ceiling: 6 });
+  ops.addRoom(data, [10, 0, 14, -4], { floor: 0, ceiling: 3 });
+  ops.addObject(data, 'spawn', 2, 0, -2);
+  ops.addObject(data, 'light', 2, 5, -2);
+  const ground = roundTrip(copySelection(data, { kind: 'object', object: 0 }));
+  pasteClip(data, ground, [10, 0]);
+  assert.equal(data.objects[2].y, 0);
+  // onto the stacked spot with every storey shown: the ground floor again, not 3 m up
+  pasteClip(data, ground, [0, 1]);
+  assert.equal(data.objects[3].y, 0);
+  const upper = roundTrip(copySelection(data, { kind: 'object', object: 1 }));
+  pasteClip(data, upper, [10, 0]);
+  assert.equal(data.objects[4].y, 2);
+});
+
 test('a paste into another level brings the textures it names, without replacing any', () => {
   const from = ops.newLevel();
   from.textures = { brick: 'textures/brick.png', stone: 'textures/stone.png' };

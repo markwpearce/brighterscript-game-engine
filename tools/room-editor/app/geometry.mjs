@@ -117,6 +117,22 @@ export function roomAt(data, x, z, among) {
   return best;
 }
 
+// The room an object at (x, y, z) stands in: of the rooms under (x, z), the one with the highest
+// floor at or below y (else roomAt's pick), so stacked storeys don't take it upstairs
+export function roomBelow(data, x, y, z, among) {
+  let best = -1;
+  let bestFloor = -Infinity;
+  for (const i of among) {
+    const room = data.rooms[i];
+    const floor = typeof room.floor === 'number' ? room.floor : 0;
+    if (floor <= y + 1e-6 && floor > bestFloor && insideConvex(outlineOf(room), x, z)) {
+      best = i;
+      bestFloor = floor;
+    }
+  }
+  return best >= 0 ? best : roomAt(data, x, z, among);
+}
+
 // The edge of a room nearest (x, z) within `tolerance`: {edge, t, point, distance} or null
 export function edgeAt(room, x, z, tolerance) {
   const outline = outlineOf(room);

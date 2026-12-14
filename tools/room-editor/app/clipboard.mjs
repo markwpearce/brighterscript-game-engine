@@ -1,8 +1,8 @@
 // Copy and paste: the selected rooms (each with the rest of its area or stairs group) or
 // objects, as plain JSON, so they paste into another level too (bringing the textures they name).
 
-import { takeId, groupOf } from './ops.mjs';
-import { outlineOf, boundsOf, roomAt } from './geometry.mjs';
+import { takeId, groupOf, shiftRect } from './ops.mjs';
+import { outlineOf, boundsOf, roomBelow } from './geometry.mjs';
 import { roomsOf, objectsOf, selectionOf } from './selection.mjs';
 
 export const CLIP_FORMAT = 'bge-rooms-clipboard';
@@ -34,7 +34,8 @@ export function copySelection(data, selection) {
     const all = (data.rooms || []).map((_, i) => i);
     // the floor each stood on, so a paste onto another floor keeps its height over the floor
     const objectFloors = objectIndexes.map((i) => {
-      const under = roomAt(data, data.objects[i].x, data.objects[i].z, all);
+      const o = data.objects[i];
+      const under = roomBelow(data, o.x, typeof o.y === 'number' ? o.y : 0, o.z, all);
       return under >= 0 ? floorOf(data.rooms[under]) : null;
     });
     return withTextures(data, { format: CLIP_FORMAT, rooms: [], groups: [], objects: copyOf(objectIndexes.map((i) => data.objects[i])), objectFloors });
@@ -179,7 +180,7 @@ function pasteObjects(data, clip, dx, dz, options) {
     object.id = takeId(data, 'object');
     object.x = round(object.x + dx);
     object.z = round(object.z + dz);
-    const under = roomAt(data, object.x, object.z, among);
+    const under = roomBelow(data, object.x, typeof object.y === 'number' ? object.y : 0, object.z, among);
     if (under >= 0 && typeof sourceFloor === 'number' && typeof object.y === 'number') {
       object.y = round(object.y + floorOf(data.rooms[under]) - sourceFloor);
     }
@@ -196,8 +197,6 @@ function pasteObjects(data, clip, dx, dz, options) {
   });
   return selectionOf(clip.objects.map((_, i) => ({ kind: 'object', object: first + i })));
 }
-
-const shiftRect = ([a, b, c, d], dx, dz) => [round(a + dx), round(b + dz), round(c + dx), round(d + dz)];
 
 // "hall" -> "hall 2", "room 3" -> "room 4": the first free name, clear of names made from it
 // ("stairs 2 step1") and of group names
