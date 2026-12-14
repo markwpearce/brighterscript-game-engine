@@ -107,7 +107,7 @@ There are four guns, each a model from drummyfish's Oldschool AFPS Weapons (`src
 | Machine gun (`machinegun.obj`, 88) | held, 10 a second, spraying wide | 1 | 50 / 200 | 2 s |
 
 You start with the pistol and find the others on the way (the shotgun in the ship's cargo bay,
-the rifle in the hangar, the machine gun in the reactor), each with a magazine and some spare,
+the rifle in the hangar, the machine gun in the habitat), each with a magazine and some spare,
 then boxes of ammo for them (`Pickup.bs`: walk into one; a full reserve leaves it lying). A gun
 picked up comes straight to hand. Fast-forward / rewind, R1 / L1 or, on the browser page, E / Q
 step through the guns carried, and its 1-4 pick one; the gun drops out of view and the next comes
@@ -197,7 +197,8 @@ and drones don't fly through it. `LockedDoor.bs` fills it with a grey slab bande
 the key's colour; walking up with the keycard rolls it up into the lintel and unlocks the room,
 without it you hear a buzz and see which keycard it needs. The HUD shows the keycards you hold,
 top right. The hangar's gantry needs the red keycard (in the cargo store), the habitat's north
-door the blue (in the lab) and the command deck's bridge the yellow (in the armory).
+door the blue (in the lab), the coolant tunnels' turbine hall the red (in the vent gallery) and the
+command deck's bridge the yellow (in the armory).
 
 The pickup, regen and door sounds are synthesised by `node tools/make-pickup-sounds.js` (`tools/synth.js` is the tiny synth both sound scripts share).
 
