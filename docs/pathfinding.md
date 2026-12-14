@@ -250,11 +250,12 @@ path = m.roomNav.findPath(m.body, player.position, {targetRoom: player.room})
 ```
 
 `path` is `BGE.Math.Vector`s: `path[0]` is the body's position and the last is
-the target. Between waypoints a straight line stays in one room, but it can run
-close past a door frame, where `moveAndSlide()` slides the body round it. A
-walker's waypoints are on the floor; a flyer gets one wherever it crosses an
-opening, at a height that fits there, running from its own height toward the
-target's.
+the target. A straight line between waypoints crosses only openings the body
+fits, but it can run close past a door frame, where `moveAndSlide()` slides the
+body round it. A walker's waypoints are on the floor, only at corners, so one leg
+can cross several rooms; a flyer gets one wherever it crosses an opening (each
+leg stays in one room), at a height that fits there, running from its own height
+toward the target's.
 
 The target's room is `targetRoom` when you give it (e.g. the player's tracked
 room), else `level.findRoom()` at the target. Other options:
