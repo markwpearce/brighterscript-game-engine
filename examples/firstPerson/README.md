@@ -21,6 +21,16 @@ phone/browser controller's address. Options and progress are saved in the regist
 the title screen for testing, and such runs aren't saved as progress. The key art is made into the
 splash, icons and title background by `tools/prepare-title-art.js`.
 
+## Story
+
+Before each level Commander Vance briefs you over the radio, then ARCHON, the *Meridian*'s AI,
+cuts in (`src/source/Scenes/BriefingScene.bs`, text in `src/source/Comms/Briefings.bs`, from
+the mission script on #941). OK shows the rest of the text at once, then deploys; Back skips.
+After the last level comes the epilogue, then the run's final stats: time, enemies destroyed and
+deaths (counted from the level a Continue starts on). A retry after a death skips the briefing,
+and so do runs not started from the title screen; `briefing=<level>` opens one, and
+`briefing=end` the epilogue.
+
 ## Run it
 
 From the repo root, `npm run run-example -- firstPerson [key=value ...]` builds, sideloads and
