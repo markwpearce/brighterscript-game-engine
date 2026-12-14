@@ -106,7 +106,7 @@ module.exports = (lib) => {
       { type: 'ammo', x: 7.4, z: -25 },
       { type: 'health', x: 6, z: -36, floor: -1 },
       // boxes of one gun's ammo
-      { type: 'ammo', weapon: 'machinegun', x: 4, z: -14.2, floor: 2 },
+      { type: 'ammo', weapon: 'machinegun', x: 4, z: -12.8 },
       { type: 'ammo', weapon: 'shotgun', x: -5, z: -15.4 },
       { type: 'ammo', weapon: 'rifle', x: 11, z: -43, floor: -1 }
     ],
