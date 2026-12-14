@@ -12,6 +12,7 @@ export class Panel {
     this.doc = doc;
     this.ui = ui;
     this.onError = () => {};
+    this.onDuplicate = () => {};
   }
 
   render() {
@@ -315,6 +316,7 @@ export class Panel {
       }
     }
     this.section('');
+    this.button(group >= 0 ? 'Duplicate group' : 'Duplicate', () => this.onDuplicate()).title = 'Ctrl+D; Ctrl+C / Ctrl+V paste under the pointer, into this level or another';
     this.button('Delete room', () => {
       this.edit('delete room', (d) => ops.deleteRoom(d, index));
       this.doc.select(null);
@@ -364,6 +366,7 @@ export class Panel {
     }, { list: names });
     this.json('Object properties', object.properties, set('properties'));
     this.section('');
+    this.button('Duplicate', () => this.onDuplicate()).title = 'Ctrl+D; Ctrl+C / Ctrl+V paste under the pointer, into this level or another';
     this.button('Delete object', () => {
       this.edit('delete object', (d) => ops.deleteObject(d, index));
       this.doc.select(null);

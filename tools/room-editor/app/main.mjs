@@ -6,6 +6,8 @@ import { PlanView } from './plan.mjs';
 import { Panel } from './panel.mjs';
 import { Preview } from './preview.mjs';
 import * as ops from './ops.mjs';
+import { copySelection, parseClip, pasteClip, describeClip, clipCentre } from './clipboard.mjs';
+import { snapValue, storeyRooms } from './geometry.mjs';
 import { parseLevel, formatLevel } from '../../rooms/format.mjs';
 
 const TOOL_KEYS = { v: 'select', r: 'room', a: 'area', s: 'stairs', p: 'poly', e: 'edge', o: 'object', t: 'paint' };
@@ -27,6 +29,7 @@ async function boot() {
   const showError = (message) => flash(message, true);
   plan.onError = showError;
   panel.onError = showError;
+  panel.onDuplicate = () => duplicate();
   plan.onStatus = (text) => {
     $('status').textContent = text;
   };
@@ -205,6 +208,11 @@ async function boot() {
       }
       return;
     }
+    if (mod && e.key.toLowerCase() === 'd') {
+      e.preventDefault();
+      duplicate();
+      return;
+    }
     if (mod && e.key.toLowerCase() === 'y') {
       e.preventDefault();
       doc.redo();
@@ -250,6 +258,88 @@ async function boot() {
     }
   });
 
+  // --- copy and paste (the system clipboard, as JSON, so it pastes into another level too)
+
+  const typingIn = (target) => /^(INPUT|TEXTAREA|SELECT)$/.test(target?.tagName);
+  document.addEventListener('copy', (e) => {
+    if (!typingIn(e.target) && copyToClipboard(e)) {
+      flash(`Copied ${describeClip(copySelection(doc.data, doc.selection))}`);
+    }
+  });
+  document.addEventListener('cut', (e) => {
+    if (!typingIn(e.target) && copyToClipboard(e)) {
+      const clip = copySelection(doc.data, doc.selection);
+      doc.apply(`cut ${describeClip(clip)}`, (d) => removeClip(d, clip));
+      doc.select(null);
+      flash(`Cut ${describeClip(clip)}`);
+    }
+  });
+  document.addEventListener('paste', (e) => {
+    if (typingIn(e.target)) {
+      return;
+    }
+    const clip = parseClip(e.clipboardData?.getData('text/plain') || '');
+    if (clip) {
+      e.preventDefault();
+      paste(clip, null);
+    }
+  });
+
+  function copyToClipboard(e) {
+    const clip = copySelection(doc.data, doc.selection);
+    if (!clip || !e.clipboardData) {
+      return false;
+    }
+    e.preventDefault();
+    e.clipboardData.setData('text/plain', JSON.stringify(clip));
+    return true;
+  }
+
+  // what a cut takes away: the rooms (a whole group) or the object
+  function removeClip(d, clip) {
+    if (clip.rooms.length) {
+      for (const id of clip.rooms.map((r) => r.id)) {
+        const index = d.rooms.findIndex((r) => r.id === id);
+        if (index >= 0) {
+          ops.deleteRoom(d, index);
+        }
+      }
+    } else if (doc.selection?.kind === 'object') {
+      ops.deleteObject(d, doc.selection.object);
+    }
+  }
+
+  // Pastes under the pointer (moved by whole grid steps, so points on the grid stay on it), or
+  // by `offset` when given or the pointer is off the plan
+  function paste(clip, offset) {
+    const grid = doc.data.editor?.grid || 0.1;
+    let move = offset;
+    if (!move && plan.pointer) {
+      const [cx, cz] = clipCentre(clip);
+      move = [snapValue(plan.pointer[0] - cx, grid), snapValue(plan.pointer[1] - cz, grid)];
+    }
+    move = move || [1, 1];
+    const storey = doc.data.editor?.storeys?.[ui.storey];
+    const options = storey ? { floor: storey.floor, among: storeyRooms(doc.data, ui.storey) } : {};
+    let selection = null;
+    try {
+      doc.apply(`paste ${describeClip(clip)}`, (d) => {
+        selection = pasteClip(d, clip, move, options);
+      });
+    } catch (e) {
+      showError(`Couldn't paste: ${e.message}`);
+      return;
+    }
+    doc.select(selection);
+  }
+
+  function duplicate() {
+    const clip = copySelection(doc.data, doc.selection);
+    if (clip) {
+      paste(clip, [1, 1]);
+    }
+  }
+
   function deleteSelection() {
     const sel = doc.selection;
     if (sel?.kind === 'room') {
@@ -267,7 +357,7 @@ async function boot() {
   });
 
   // for poking at from the browser console, and for scripted checks
-  window.roomEditor = { doc, plan, panel, preview, ui, setTool };
+  window.roomEditor = { doc, plan, panel, preview, ui, setTool, paste, duplicate };
 
   refreshToolbar();
   toolOptions();

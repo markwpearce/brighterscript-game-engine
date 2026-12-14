@@ -18,6 +18,7 @@ export class PlanView {
     this.drag = null;
     this.poly = [];
     this.hover = null;
+    this.pointer = null;
     this.onStatus = () => {};
     new ResizeObserver(() => this.resize()).observe(canvas);
     canvas.addEventListener('mousedown', (e) => this.down(e));
@@ -230,6 +231,8 @@ export class PlanView {
   move(e) {
     const [sx, sy] = this.eventPoint(e);
     const world = this.toWorld(sx, sy);
+    // where a paste goes: the pointer, while it's over the plan
+    this.pointer = sx >= 0 && sy >= 0 && sx < this.width && sy < this.height ? world : null;
     const drag = this.drag;
     if (!drag) {
       this.hover = this.snap(sx, sy, e);

@@ -105,7 +105,9 @@ It prints a local URL to open. Tools (keys in brackets): select and drag points,
 and objects (V), room (R), area with blocks and pillars inside it (A), stairs (S), any convex
 outline (P), edges: windows, solid edges, splitting (E), objects (O), paint textures (T).
 Drawing snaps to the grid and to nearby points (Shift turns snapping off). Ctrl+Z / Ctrl+Shift+Z undo
-and redo, Ctrl+S saves (formatted as `build` writes it), F fits the view. The editor keeps its
+and redo. Ctrl+C / Ctrl+X / Ctrl+V copy, cut and paste the selected room or object under the
+pointer (a room in an area or stairs copies the whole group), into the same level or another
+editor's, bringing the textures it names; Ctrl+D duplicates. Ctrl+S saves (formatted as `build` writes it), F fits the view. The editor keeps its
 own state (grid, storeys, which rooms an area or stairs made) in the file's `editor` field,
 which the engine ignores.
 

@@ -1,0 +1,105 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as ops from '../app/ops.mjs';
+import { copySelection, parseClip, pasteClip, describeClip, clipCentre } from '../app/clipboard.mjs';
+import { validateLevel } from '../../rooms/validate.mjs';
+
+const ok = (data) => assert.deepEqual(validateLevel(data).errors, []);
+// through the clipboard's text, as the app does
+const roundTrip = (clip) => parseClip(JSON.stringify(clip));
+
+test('a room pastes moved, with a new id and name, and the level still loads', () => {
+  const data = ops.newLevel();
+  data.textures = { brick: 'textures/brick.png' };
+  data.rooms[0].wallTexture = 'brick';
+  data.rooms[0].edges = [{ index: 1, solid: true }];
+  const clip = roundTrip(copySelection(data, { kind: 'room', room: 0 }));
+  assert.equal(describeClip(clip), 'room "room 1"');
+  assert.deepEqual(clipCentre(clip), [2, -2]);
+  const selection = pasteClip(data, clip, [10, 0]);
+  assert.deepEqual(selection, { kind: 'room', room: 1 });
+  const pasted = data.rooms[1];
+  assert.equal(pasted.name, 'room 2');
+  assert.notEqual(pasted.id, data.rooms[0].id);
+  assert.deepEqual(pasted.outline, [[10, 0], [14, 0], [14, -4], [10, -4]]);
+  assert.deepEqual(pasted.edges, [{ index: 1, solid: true }]);
+  assert.equal(pasted.wallTexture, 'brick');
+  ok(data);
+});
+
+test('a room in a group copies the whole group, which pastes as a new group', () => {
+  const data = ops.newLevel();
+  data.rooms = [];
+  ops.addStairs(data, [0, 0, 2, -3], 'n', { steps: 3, rise: 0.25 });
+  const clip = roundTrip(copySelection(data, { kind: 'room', room: 1 }));
+  assert.equal(clip.rooms.length, 3);
+  assert.match(describeClip(clip), /^stairs ".*" \(3 rooms\)$/);
+  pasteClip(data, clip, [5, 0]);
+  assert.equal(data.rooms.length, 6);
+  const groups = data.editor.groups;
+  assert.equal(groups.length, 2);
+  assert.notEqual(groups[1].name, groups[0].name);
+  assert.deepEqual(groups[1].rooms, data.rooms.slice(3).map((r) => r.id));
+  for (const room of data.rooms.slice(3)) {
+    assert.ok(room.name.startsWith(groups[1].name), room.name);
+  }
+  ok(data);
+});
+
+test('an area pastes with its rect and blocks moved, so adding a block still works', () => {
+  const data = ops.newLevel();
+  data.rooms = [];
+  ops.addArea(data, [0, 0, 6, -6], {}, [{ rect: [2, -2, 3, -3], top: 1 }]);
+  const clip = roundTrip(copySelection(data, { kind: 'room', room: 0 }));
+  pasteClip(data, clip, [10, 0]);
+  const group = data.editor.groups[1];
+  assert.deepEqual(group.rect, [10, -6, 16, 0]);
+  assert.deepEqual(group.blocks[0].rect, [12, -3, 13, -2]);
+  ops.addAreaBlock(data, 1, { rect: [14, -4, 15, -5] });
+  ok(data);
+});
+
+test('pasting onto a storey moves rooms to its floor', () => {
+  const data = ops.newLevel();
+  const clip = copySelection(data, { kind: 'room', room: 0 });
+  pasteClip(data, clip, [0, 0], { floor: 3 });
+  assert.equal(data.rooms[1].floor, 3);
+  assert.equal(data.rooms[1].ceiling, 6);
+});
+
+test('an object pastes with a new id, keeps its height over the floor and names the room it lands in', () => {
+  const data = ops.newLevel();
+  ops.addRoom(data, [10, 0, 14, -4], { name: 'upper', floor: 2, ceiling: 5 });
+  ops.addObject(data, 'spawn', 1, 0.5, -1, { name: 'start', room: 'room 1' });
+  const clip = roundTrip(copySelection(data, { kind: 'object', object: 0 }));
+  assert.equal(describeClip(clip), 'spawn "start"');
+  const selection = pasteClip(data, clip, [10, 0]);
+  assert.deepEqual(selection, { kind: 'object', object: 1 });
+  const pasted = data.objects[1];
+  assert.notEqual(pasted.id, data.objects[0].id);
+  assert.equal(pasted.x, 11);
+  assert.equal(pasted.y, 2.5);
+  assert.equal(pasted.room, 'upper');
+  pasteClip(data, clip, [50, 0]);
+  assert.equal('room' in data.objects[2], false);
+});
+
+test('a paste into another level brings the textures it names, without replacing any', () => {
+  const from = ops.newLevel();
+  from.textures = { brick: 'textures/brick.png', stone: 'textures/stone.png' };
+  from.rooms[0].wallTexture = 'brick';
+  from.rooms[0].floorTexture = 'stone';
+  const clip = roundTrip(copySelection(from, { kind: 'room', room: 0 }));
+  const to = ops.newLevel();
+  to.textures = { stone: 'other/stone.png' };
+  pasteClip(to, clip, [5, 0]);
+  assert.deepEqual(to.textures, { stone: 'other/stone.png', brick: 'textures/brick.png' });
+  ok(to);
+});
+
+test('only clips parse; nothing selected copies nothing', () => {
+  assert.equal(parseClip('hello'), null);
+  assert.equal(parseClip('{"rooms": []}'), null);
+  assert.equal(copySelection(ops.newLevel(), null), null);
+  assert.equal(copySelection(ops.newLevel(), { kind: 'edge', room: 0, edge: 0 }), null);
+});
