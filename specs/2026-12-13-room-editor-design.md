@@ -1,0 +1,132 @@
+# Room editor: `bge-rooms edit`
+
+Issue: #983 (Phase 2 of specs/2026-12-10-room-level-toolkit-design.md). One PR.
+
+## Intent
+
+A browser editor for `*.rooms.json` levels that ships with the engine (`npx bge-rooms edit`),
+reuses the build tool's modules (validator, splitter, helpers, importers) so it can never
+disagree with `bge-rooms build`/`check`, and plays the level on a Roku as it's edited.
+
+## Shape
+
+```
+tools/room-editor/
+  server.mjs        local HTTP server, Node built-ins only
+  app/index.html    the page; app/style.css
+  app/*.mjs         ES modules, no build step, no dependencies
+  test/*.test.mjs   node:test for the pure modules (doc, ops, geometry, walls, server)
+examples/roomViewer a Roku channel that loads a level by URL and reloads it on save
+```
+
+Pure modules (no DOM): `doc.mjs` (the level being edited, undo/redo, ids), `ops.mjs` (edits:
+make rooms with the helpers, move vertices, split edges, delete, objects, storeys),
+`geometry.mjs` (hit tests, snapping), `walls.mjs` (rooms to 3D wall pieces, floors and ceilings).
+DOM modules: `main.mjs` (boot, toolbar, keys), `plan.mjs` (2D plan canvas), `panel.mjs`
+(properties), `preview.mjs` (WebGL). App modules import the build tool's as
+`../../rooms/<module>.mjs`: that path works on disk (tests) and over HTTP, where the server
+serves `tools/` under `/tools/`.
+
+## CLI and server
+
+```sh
+npx bge-rooms edit levels/reactor.rooms.json [--port 8090] [--roku 192.168.1.20]
+npx bge-rooms edit maps/deck2.tmj -o levels/deck2.rooms.json     # .tmj, .wad, level .js
+```
+
+- A `.rooms.json` that doesn't exist yet starts as a new level (one 4 x 4 m room). Any other
+  input is imported with the build tool's importers (same code as `build`), and saved to `-o`
+  (default: beside the input, `<name>.rooms.json`). The source map isn't changed.
+- Binds `0.0.0.0` (the Roku has to reach it) and prints the local and LAN URLs. Routes:
+  - `GET /` the app; `GET /tools/room-editor/app/*`, `GET /tools/rooms/*.mjs` its modules
+  - `GET /api/level` `{text, file, version, roku}`; `PUT /api/level` writes the body
+    (re-formatted with `formatLevel`, so files stay diff-friendly), bumps `version`. Writes are
+    accepted from loopback only.
+  - `GET /api/version` the save counter, as text (the Roku viewer polls it)
+  - `GET /level/<path>` files from the level's folder (the level itself and its textures),
+    never outside it
+  - `POST /api/play` (loopback only, with `--roku`): ECP `launch/dev?url=<LAN url of the level>`
+- No dependencies: `node:http`, `node:fs`, `node:path`, `node:os`.
+
+## The document
+
+`Doc` holds the parsed level, a selection, and undo/redo as JSON snapshots (one per edit, at
+most 200). Every edit is `doc.apply(label, fn)`: snapshot, run `fn(data)`, validate, notify.
+Unknown fields pass through untouched (lossless, as the format requires).
+
+Ids: rooms and objects get `max(existing ids, editor.nextIds) + 1`, and `editor.nextIds` records
+the high mark, so a deleted id is never reused.
+
+Validation runs `validateLevel()` after each edit; each error is listed, and errors naming a
+room (`room "name"`, `room <index>`) or object outline it on the plan in red.
+
+## Tools
+
+| Key | Tool | What it does |
+| --- | --- | --- |
+| V | Select | Click a room, edge (near the selected room's outline), vertex handle or object. Drag a vertex (every room's vertex at that point moves with it, so joins hold), a room, or an object. Delete removes. |
+| R | Room | Drag a rectangle: `room()` |
+| A | Area | Drag a rectangle: `area()`. With an area selected, drags inside it add blocks (Shift: a solid pillar, else a block with `top` 1 m); the area's rooms are rebuilt from its group |
+| S | Stairs | Drag a rectangle; direction is the drag's longer axis toward where it ended; steps and rise from the panel's defaults |
+| P | Poly | Click points, Enter or click the first point to close: `poly()` (concave outlines split) |
+| E | Edge | Click an edge to select it; Alt-click splits it at that point (a straight-on vertex) |
+| O | Object | Click to place an object of the panel's type (`spawn`, `light`, `ambient`, `exit`, or any name) |
+| T | Paint | Click a room (floor, ceiling or walls, as chosen) or an edge with the chosen texture |
+
+New rooms take the current storey's floor, a 3 m ceiling and the defaults' textures; names
+are made unique (`room 3`). Rooms made by `area`, `stairs` and `poly` keep their
+`editor.groups` entry; the editor adds `rect` and `options` to the groups it makes so it can
+rebuild them. Deleting a group's room removes it from the group (the group goes when empty).
+
+Snapping: points snap to the grid (`editor.grid`, default 0.1 m, Shift off) and to existing
+vertices within 8 px.
+
+Storeys: `editor.storeys` (`{name, floor}`); the filter shows one storey (rooms with floors
+from its floor up to the next storey's), the others faint and not clickable.
+
+## Panel
+
+- Level: `unitsPerMetre`, textures (name to path, add/remove), defaults, properties (JSON),
+  grid, storeys.
+- Room: name, floor, ceiling, sky, textures, tile sizes, properties (JSON), group.
+- Edge: solid, openingBottom/openingTop (a window), wall texture, tile sizes.
+- Object: type, name, x/y/z, heading (degrees in the panel), room, properties (JSON).
+
+## 3D preview
+
+A WebGL pane beside the plan, rebuilt (debounced) on each edit. `walls.mjs` turns the level
+into pieces: a convex floor and ceiling (none for sky rooms) per room, and per edge the walls
+around its openings: for each stretch of another room's edge lying along it, running the other
+way, the opening is the two rooms' overlapping height range (narrowed by the edge's
+`openingBottom`/`openingTop`, nothing for `solid`; a sky room doesn't cap it), with walls below
+and above; the rest of the edge is wall. That follows `RoomLevel`'s joining closely enough to
+preview; the engine stays the authority (play on device for that).
+
+Textures load from `/level/<path>`, tiled by the room's tile sizes (defaults 2 m); missing
+ones show as a grey checker. Faces are lit by their direction. Orbit (drag, wheel, right-drag
+pans) or walk (Tab toggles: WASD/arrows, drag to look, eye 1.6 m over the floor below).
+
+## Play on device: examples/roomViewer
+
+A demo channel (splash off). Launch param `url=<level URL>` (default: a small level in the
+package). It loads with `loader.loadRoomLevel()`, draws `DrawableRoomLevel` shaded with the
+level's lights, and walks a `RoomBody` with `BGE.FirstPersonControls` from the `start` spawn
+(else the first spawn, else room 0's middle). Every second it fetches `<origin>/api/version`;
+when it changes, the scene reloads the level, keeping the player where they were. `back`
+quits, `info` toggles the debug overlay.
+
+The editor's "Play on Roku" button (with `--roku`) launches it via ECP; without `--roku` it
+shows the URL and `npm run run-example -- roomViewer url=...`.
+
+## Tests
+
+`node:test` (added to `test:tools`): Doc undo/redo and ids, ops (rooms from each tool keep
+groups, vertex moves carry joined rooms, split edge shifts edge indices, delete fixes groups,
+area blocks rebuild), geometry hit tests, walls (an opening between two rooms gives the right
+pieces; a window; solid; sky), and the server (routes, loopback-only writes, no path escape,
+version bump). The browser side is checked by hand and with headless Chrome screenshots.
+
+## Docs
+
+`docs/room-levels.md` gets an "Editing levels" section; `package.json` `files` adds
+`tools/room-editor/**` (not its tests).
