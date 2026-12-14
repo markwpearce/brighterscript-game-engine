@@ -1,8 +1,8 @@
 # First Person
 
-A first-person spaceship shooter on BGE room levels (#477): a five-level campaign (#939) from
+A first-person spaceship shooter on BGE room levels (#477): a six-level campaign (#939) from
 a drone-held freighter, where your shuttle waits on the launch pad, to the Meridian: its
-docking hangar, a reactor, a habitat and a command deck. Shoot every drone
+docking hangar, a habitat, the coolant tunnels, a reactor and a command deck. Shoot every drone
 (three hits each), rammer and tracked heavy to open a level's exit, a lift or hatch, then walk
 into it for the next level, keeping your health, guns and ammo; after the last the campaign is
 won. You start with a pistol and pick up a shotgun, a rifle and a machine gun on the way, and
@@ -45,7 +45,7 @@ title-safe area, and only exist while shown. It doesn't step while the pause men
 
 ## Launch params
 
-`level=<1-5>` starts at that level of the campaign (1 the ship); `health=<n>` starts with that
+`level=<1-6>` starts at that level of the campaign (1 the ship); `health=<n>` starts with that
 much, `weapons=all` with every gun and full ammo, `weapon=<pistol|shotgun|rifle|machinegun>`
 holding that one, and `ammo=<n>` (in the magazine) / `reserve=<n>` (carried) with that much for
 the held gun (a death replays the level with what it started with);
@@ -82,7 +82,7 @@ untextured sky rooms outside the hull, so the skybox shows past the launch pad's
 `"solid": true` closes a room like one (the low plinth under the hangar's shuttle, so nothing
 walks through the model); `"sky": true` leaves a room's ceiling open (the hangar and the habitat's atrium).
 
-All five are built by the engine's `bge-rooms` tool: `npm run levels` runs
+All six are built by the engine's `bge-rooms` tool: `npm run levels` runs
 `node ../../tools/rooms/cli.mjs build tools/levels/<id>.js -o src/levels/<id>.rooms.json` for each.
 `tools/levels/<id>.js` describes each in rectangles with the tool's level-script helpers (rooms,
 areas with crates, consoles and pillars cut out of them, flights of stairs, windows and wall
@@ -110,7 +110,7 @@ There are four guns, each a model from drummyfish's Oldschool AFPS Weapons (`src
 | Machine gun (`machinegun.obj`, 88) | held, 10 a second, spraying wide | 1 | 50 / 200 | 2 s |
 
 You start with the pistol and find the others on the way (the shotgun in the ship's cargo bay,
-the rifle in the hangar, the machine gun in the reactor), each with a magazine and some spare,
+the rifle in the hangar, the machine gun in the habitat), each with a magazine and some spare,
 then boxes of ammo for them (`Pickup.bs`: walk into one; a full reserve leaves it lying). A gun
 picked up comes straight to hand. Fast-forward / rewind, R1 / L1 or, on the browser page, E / Q
 step through the guns carried, and its 1-4 pick one; the gun drops out of view and the next comes
@@ -200,7 +200,8 @@ and drones don't fly through it. `LockedDoor.bs` fills it with a grey slab bande
 the key's colour; walking up with the keycard rolls it up into the lintel and unlocks the room,
 without it you hear a buzz and see which keycard it needs. The HUD shows the keycards you hold,
 top right. The hangar's gantry needs the red keycard (in the cargo store), the habitat's north
-door the blue (in the lab) and the command deck's bridge the yellow (in the armory).
+door the blue (in the lab), the coolant tunnels' turbine hall the red (in the vent gallery) and the
+command deck's bridge the yellow (in the armory).
 
 The pickup, regen and door sounds are synthesised by `node tools/make-pickup-sounds.js` (`tools/synth.js` is the tiny synth both sound scripts share).
 
