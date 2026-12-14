@@ -20,10 +20,10 @@ const normRect = ([a, b, c, d]) => [Math.min(a, c), Math.min(b, d), Math.max(a, 
  * - room(name, rect, opts): one rectangular room.
  * - area(name, rect, opts): a room with blocks in it, cut into as few rectangles as the blocks
  *   allow (one piece keeps the name; several are "name 1", "name 2", …). opts as room() plus
- *   blocks: [{rect, top, wall, topTex, name}]: a block is solid from the floor to `top` metres
- *   over it (a crate, a console, a planter: its own room, its top the floor), or to the ceiling
- *   when top is omitted (a pillar: no room at all). Its sides take `wall`. cutX/cutZ add grid
- *   lines. Records an `area` group in editor.groups.
+ *   blocks: [{rect, top, wall, topTex, name, properties}]: a block is solid from the floor to `top`
+ *   metres over it (a crate, a console, a planter: its own room, its top the floor, merging
+ *   `properties` over the area's), or to the ceiling when top is omitted (a pillar: no room at
+ *   all). Its sides take `wall`. cutX/cutZ add grid lines. Records an `area` group in editor.groups.
  * - stairs(name, rect, dir, floor0, steps, opts): a flight of `steps` rooms ("name step1", …)
  *   rising `rise` (opts, default 0.5) each towards dir ('n', 's', 'e' or 'w'); the first step is
  *   floor0 + rise. opts.headroom (default 3) is each step's ceiling over its floor. Records a
@@ -184,7 +184,8 @@ export function makeLib() {
           // the area's ceiling, not 3 m over the block's top
           ceiling: roomOpts.ceiling ?? floor + 3,
           floorTex: b.topTex ?? roomOpts.floorTex,
-          deco: roomOpts.deco
+          deco: roomOpts.deco,
+          properties: b.properties ? { ...roomOpts.properties, ...b.properties } : roomOpts.properties
         });
         part.areaRect = [ax0, az0, ax1, az1];
         part.blocks = blocks.filter((o) => o !== b);
