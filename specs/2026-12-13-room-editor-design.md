@@ -42,8 +42,9 @@ npx bge-rooms edit maps/deck2.tmj -o levels/deck2.rooms.json     # .tmj, .wad, l
 - Binds `0.0.0.0` (the Roku has to reach it) and prints the local and LAN URLs. Routes:
   - `GET /` the app; `GET /tools/room-editor/app/*`, `GET /tools/rooms/*.mjs` its modules
   - `GET /api/level` `{text, file, levelPath, version, roku, levelUrl}`; `PUT /api/level` writes the body
-    (re-formatted with `formatLevel`, so files stay diff-friendly), bumps `version`. Writes are
-    accepted from loopback only.
+    (re-formatted with `formatLevel`, so files stay diff-friendly), bumps `version`. Writes (and Play)
+    are accepted only from loopback, with a local `Host` and, when sent, a matching `Origin`:
+    not from another site's page, nor a DNS-rebound host name.
   - `GET /api/version` the save counter, as text (the Roku viewer polls it)
   - `GET /files/<path>` files under a root folder (the current folder when the level is in it,
     else the level's folder), so `../textures/a.png` beside or above the level resolves. It's open
@@ -80,7 +81,9 @@ room (`room "name"`, `room <index>`) or object outline it on the plan in red.
 New rooms take the current storey's floor, a 3 m ceiling and the defaults' textures; names
 are made unique (`room 3`). Rooms made by `area`, `stairs` and `poly` keep their
 `editor.groups` entry; the editor adds `rect` and `options` to the groups it makes so it can
-rebuild them. Deleting a group's room removes it from the group (the group goes when empty).
+rebuild them. Moving a whole area moves its `rect` and blocks with it; an area changed room by
+room (moved, reshaped, re-floored, a room deleted) no longer matches what its group makes, so
+it isn't rebuilt and takes no more blocks. Deleting a group's room removes it from the group (the group goes when empty).
 
 Snapping: points snap to the grid (`editor.grid`, default 0.1 m, Shift off) and to existing
 vertices within 8 px.
