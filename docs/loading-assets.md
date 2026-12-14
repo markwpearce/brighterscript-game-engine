@@ -314,6 +314,10 @@ centre of the view. Unlike `playSound()`, a channel the device doesn't have skip
 instead of playing it on channel 0, so far-off world sounds never cut off the player's own
 sounds there. `game.soundVolumeAt(position, options)` gives the volume without playing anything.
 
+`game.soundVolume` (0-100, default 100) scales every sound `playSound()` plays, pools and
+positioned sounds included, so a game's volume setting is one line: `m.game.soundVolume = 60`.
+At 0 nothing plays.
+
 ### Sound pools
 
 The same sample on every gunshot or footstep sounds mechanical. A sound pool holds a few
