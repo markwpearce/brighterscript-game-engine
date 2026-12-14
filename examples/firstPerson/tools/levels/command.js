@@ -1,4 +1,4 @@
-// Level 5: the command deck. Off the transit lift into the command corridor, the armory and the
+// Level 6: the command deck. Off the transit lift into the command corridor, the armory and the
 // briefing room either side, then the bridge: consoles down both sides, windows across its front
 // onto open space, and the helm, a low platform in the middle. Clear the deck and take the helm
 // to win.
