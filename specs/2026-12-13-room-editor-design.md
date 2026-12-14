@@ -21,9 +21,11 @@ examples/roomViewer a Roku channel that loads a level by URL and reloads it on s
 
 Pure modules (no DOM): `doc.mjs` (the level being edited, undo/redo, ids), `ops.mjs` (edits:
 make rooms with the helpers, move vertices, split edges, delete, objects, storeys),
-`geometry.mjs` (hit tests, snapping), `walls.mjs` (rooms to 3D wall pieces, floors and ceilings).
+`geometry.mjs` (hit tests, snapping), `walls.mjs` (rooms to 3D wall pieces, floors and ceilings),
+`selection.mjs` (one or several items), `clipboard.mjs` (copy and paste).
 DOM modules: `main.mjs` (boot, toolbar, keys), `plan.mjs` (2D plan canvas), `panel.mjs`
-(properties), `preview.mjs` (WebGL). App modules import the build tool's as
+(properties), `preview.mjs` (WebGL), `splitters.mjs` (the draggable dividers between the plan,
+panel and preview; sizes kept in localStorage, double-click resets). App modules import the build tool's as
 `../../rooms/<module>.mjs`: that path works on disk (tests) and over HTTP, where the server
 serves `tools/` under `/tools/`.
 
@@ -83,6 +85,20 @@ rebuild them. Deleting a group's room removes it from the group (the group goes 
 Snapping: points snap to the grid (`editor.grid`, default 0.1 m, Shift off) and to existing
 vertices within 8 px.
 
+Multi-select: Shift-click adds or removes a room, edge or object (one kind at a time);
+Shift-drag, or a drag from outside every room, boxes the rooms wholly inside (else the objects);
+Ctrl+A selects the storey's rooms. A selection of several keeps the last picked as its primary
+(`{kind, room, items}`), so code that works on one item still reads `selection.room`. Dragging
+a selected room or object moves the whole selection; Delete removes it.
+
+Copy and paste: Ctrl+C / Ctrl+X / Ctrl+V put the selected rooms (each with its whole area or
+stairs group) or objects on the system clipboard as JSON (`format: "bge-rooms-clipboard"`), so
+they paste into another editor's level, bringing the textures they name (not replacing any).
+A paste lands under the pointer, moved by whole grid steps, with new ids and names (groups
+renamed with their rooms: `stairs 2 step1`); onto a shown storey it moves to that floor. A
+pasted object keeps its height over the floor it lands on and names the room it's in. Ctrl+D
+duplicates 1 m over.
+
 Storeys: `editor.storeys` (`{name, floor}`); the filter shows one storey (rooms with floors
 from its floor up to the next storey's), the others faint and not clickable.
 
@@ -93,6 +109,9 @@ from its floor up to the next storey's), the others faint and not clickable.
 - Room: name, floor, ceiling, sky, textures, tile sizes, properties (JSON), group.
 - Edge: solid, openingBottom/openingTop (a window), wall texture, tile sizes.
 - Object: type, name, x/y/z, heading (degrees in the panel), room, properties (JSON).
+- Several rooms, edges or objects: the fields they can share (not names, positions or
+  properties). A field they differ on shows blank with "mixed" (a "(mixed)" texture, a
+  half-ticked box); a change sets it on every one, as one undo step.
 
 ## 3D preview
 
@@ -125,7 +144,8 @@ shows the URL and `npm run run-example -- roomViewer url=...`.
 
 `node:test` (added to `test:tools`): Doc undo/redo and ids, ops (rooms from each tool keep
 groups, vertex moves carry joined rooms, split edge shifts edge indices, delete fixes groups,
-area blocks rebuild), geometry hit tests, walls (an opening between two rooms gives the right
+area blocks rebuild), selection (toggle, box add), clipboard (groups, renames, textures, object
+heights, between levels), geometry hit tests, walls (an opening between two rooms gives the right
 pieces; a window; solid; sky), and the server (routes, loopback-only writes, no path escape,
 version bump). The browser side is checked by hand and with headless Chrome screenshots.
 
