@@ -145,7 +145,9 @@ game.setDrawDistanceScale(1)
 
 The distance actually used is
 `camera.getEffectiveMaxDrawDistance()`, which is also capped per device to avoid
-running out of memory: 900 in the simulator, 1000 on an HD Roku, 2500 on an FHD one.
+running out of memory: 900 in the simulator, 1000 on an HD Roku, 2500 on an FHD one. A camera
+whose renderer draws no ground plane or terrain, such as one baking a model from far away, can
+skip the cap with `camera.capsDrawDistanceForDevice = false`.
 
 A change in draw distance, from a level change or a new `maxDrawDistance`, eases in over
 `camera.drawDistanceTransitionSeconds` (0.75 by default), so far objects fade in or out
