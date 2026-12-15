@@ -298,6 +298,9 @@ m.game.playSound("announceFight", 100, 1)
 m.game.playSound("punch", 80)
 ```
 
+`game.stopSound("announceFight")` cuts a sound short, and `game.isSoundPlaying("announceFight")`
+says whether it's still going. Both return false for a name with nothing loaded under it.
+
 ### Louder the nearer it is
 
 `game.playSoundAt()` sets the volume by how far a world position is from the game camera:

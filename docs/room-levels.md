@@ -72,8 +72,9 @@ Put a pane in a window with the edge's `glassTexture` (a texture with alpha, fro
 The pane fills the opening's height range and is drawn from both rooms, over what's seen
 through it; sprites and models behind it draw under it. It takes the edge's wall tile size and
 fit. Either room's edge setting it glazes the opening. Bodies can't pass it and `raycast()`
-stops at it (a shot hits the pane), but `hasLineOfSight()` sees through. On an edge with no
-opening it does nothing, and the build tool warns. A level without glass pays nothing for it.
+stops at it (a shot hits the pane), but `hasLineOfSight()` sees through unless its options set
+`stopsAtGlass`. On an edge with no opening it does nothing, and the build tool warns. A level
+without glass pays nothing for it.
 
 An object has `type`, and optionally `id`, `name`, `x`/`y`/`z` (metres, default 0), `heading`
 (radians, 0 faces -z), `room` (a room's name or id) and `properties`. The engine understands
@@ -328,6 +329,7 @@ a ray going up out of a sky room passes through any room over it, so bridges are
 | `room` | the room the ray starts in, if you know it, saving a lookup (-1 or left out: looked up) |
 | `passRooms` | rooms the ray leaves the level through, with no hit (open space); a ray starting in one has no hit either |
 | `blockedRooms` | rooms never entered: their openings are walls |
+| `stopsAtGlass` | `hasLineOfSight()` only: glass blocks the sight line (default false, sight goes through glass) |
 
 `passRooms` and `blockedRooms` hold one boolean per room, indexed by room. Build them once,
 for example from room properties:
@@ -348,7 +350,10 @@ Queries made every frame should pass an options AA kept from frame to frame, and
 `hasLineOfSight()` is the same walk without building a hit, so it's cheap enough for every
 enemy, a few times a second (left out, the options default to a new AA per call: pass a
 reused one, as above, to allocate nothing). A target right against a wall still counts as seen,
-and so does one behind glass.
+and so does one behind glass, unless the options set `stopsAtGlass`. Set it when sight means
+"can reach" or "can hit" rather than "can see": an attack that can't pass a pane (a blast, aim
+assist for a shot `raycast()` will stop), or a chaser that heads straight for what it sees.
+`BGE.RoomNavFollower` sets it unless its `seesThroughGlass` is true.
 
 `findRoomsNear(room, hops, options)` gives a boolean per room: the room itself, and the rooms
 reached through at most `hops` openings. Set `minOpening` to skip openings too low to pass
