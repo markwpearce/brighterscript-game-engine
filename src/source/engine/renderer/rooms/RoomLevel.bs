@@ -29,6 +29,10 @@ namespace BGE
     optional wallTileWidth as float
     optional wallTileHeight as float
     optional wallTextureFit as BGE.WallTextureFitOptions
+    ' A pane over the opening (a texture with alpha, drawn from both sides over the room seen
+    ' through it): bodies and raycast() stop at it, hasLineOfSight() sees through it. Either
+    ' room's edge setting it glazes the opening; its tile sizes and fit are the edge's walls'
+    optional glassTexture as string
   end interface
 
   ' A body `BGE.RoomLevel.track()` moves through the rooms. The body's x, y, z are where the
@@ -128,6 +132,13 @@ namespace BGE
     ' An opening whose stretch also has a wall (sill, riser, lintel): that wall records the
     ' same floor and ceiling over the same rays, so the walk skips the opening (#913)
     segmentBesideWall = [] as boolean[]
+    ' An opening with glass in it (RoomEdge.glassTexture): solid for bodies and raycast()
+    segmentGlazed = [] as boolean[]
+    ' A glass pane: a segment over a glazed opening's height range, one per side facing into
+    ' its room, drawn over what's seen through it and never closing the view. Not a portal
+    segmentGlass = [] as boolean[]
+    ' Whether any opening is glazed
+    hasGlass as boolean = false
     roomFirstSegment = [] as integer[]
     roomSegmentCount = [] as integer[]
     roomFloor = [] as float[]
@@ -430,7 +441,8 @@ namespace BGE
     ' convex room it finds where the line leaves, and goes on only through an opening whose
     ' height range holds the line there. It passes up out of a sky room (through any room over
     ' it: bridges aren't hit) unless an opening taller than its walls holds the line; above a
-    ' sky room's walls it stops at the room's edge. An origin
+    ' sky room's walls it stops at the room's edge. Glass in an opening stops it (a hit on the
+    ' pane's segment). An origin
     ' outside every room hits at once (distance 0, room -1).
     '
     ' @param {BGE.Math.Vector} origin
@@ -448,7 +460,7 @@ namespace BGE
       dy = direction.y / length
       dz = direction.z / length
       room = m.queryRoom(origin.x, origin.y, origin.z, options)
-      distance = m.trace(room, origin.x, origin.y, origin.z, dx, dy, dz, maxDistance, options.passRooms, options.blockedRooms)
+      distance = m.trace(room, origin.x, origin.y, origin.z, dx, dy, dz, maxDistance, options.passRooms, options.blockedRooms, false)
       if not m.traceHit
         return invalid
       end if
@@ -463,7 +475,7 @@ namespace BGE
     end function
 
     ' Whether nothing solid lies between two points (raycast()'s walk, without building a hit;
-    ' pass a reused options AA and it allocates nothing). From outside every room, nothing is
+    ' pass a reused options AA and it allocates nothing). Glass doesn't block it. From outside every room, nothing is
     ' in sight.
     '
     ' @param {BGE.Math.Vector} from
@@ -479,7 +491,7 @@ namespace BGE
         return true
       end if
       room = m.queryRoom(from.x, from.y, from.z, options)
-      travelled = m.trace(room, from.x, from.y, from.z, dx / distance, dy / distance, dz / distance, distance, options.passRooms, options.blockedRooms)
+      travelled = m.trace(room, from.x, from.y, from.z, dx / distance, dy / distance, dz / distance, distance, options.passRooms, options.blockedRooms, true)
       if not m.traceHit
         return true
       end if
@@ -733,8 +745,9 @@ namespace BGE
 
     ' raycast()'s walk, with a unit direction: the distance to the first wall, floor or
     ' ceiling, or maxDistance. Leaves the hit in the trace fields (traceHit false for none).
+    ' throughGlass: glazed openings let it through.
     ' (Moved here from firstPerson's shot tracing, plus the hit's details.)
-    private function trace(room as integer, ox as float, oy as float, oz as float, dx as float, dy as float, dz as float, maxDistance as float, passRooms as dynamic, blockedRooms as dynamic) as float
+    private function trace(room as integer, ox as float, oy as float, oz as float, dx as float, dy as float, dz as float, maxDistance as float, passRooms as dynamic, blockedRooms as dynamic, throughGlass as boolean) as float
       m.traceHit = true
       m.traceRoom = room
       m.traceSegment = -1
@@ -747,6 +760,8 @@ namespace BGE
       end if
       tolerance = m.joinTolerance
       segments = m.segments
+      glazed = m.segmentGlazed
+      stopsAtGlass = m.hasGlass and not throughGlass
       ' a straight line leaves each convex room once; the bound is a safety net, and running
       ' out of hops counts as a wall
       hopLimit = m.rooms.count()
@@ -826,6 +841,11 @@ namespace BGE
         opening = -1
         for s = first to last
           target = m.segmentPortal[s]
+          if target >= 0 and stopsAtGlass
+            if glazed[s]
+              target = -1
+            end if
+          end if
           if target >= 0
             if target <> room
               seg = segments[s]
@@ -1151,10 +1171,12 @@ namespace BGE
       mineSolid = false
       mineBottom = -1.0e30
       mineTop = 1.0e30
+      mineGlass = ""
       if invalid <> mine
         mineSolid = mine.solid ?? false
         mineBottom = mine.openingBottom ?? -1.0e30
         mineTop = mine.openingTop ?? 1.0e30
+        mineGlass = mine.glassTexture ?? "" ' nullish-ok: level build
       end if
 
       ' the other rooms' edges along this one: their span (0..length along it) and opening
@@ -1164,6 +1186,7 @@ namespace BGE
       joinRoom = [] as integer[]
       joinBottom = [] as float[]
       joinTop = [] as float[]
+      joinGlass = [] as string[]
       seen = {}
       for shift = -1 to 1
         list = buckets[m.lineKeyAt(e, shift)]
@@ -1200,6 +1223,7 @@ namespace BGE
                   end if
                   theirs = allOptions[q][fLocal]
                   solid = mineSolid
+                  glass = mineGlass
                   bottom = BGE.Math.Max(bottom, mineBottom)
                   top = BGE.Math.Min(top, mineTop)
                   if invalid <> theirs
@@ -1208,6 +1232,9 @@ namespace BGE
                     end if
                     bottom = BGE.Math.Max(bottom, theirs.openingBottom ?? -1.0e30) ' nullish-ok: level build
                     top = BGE.Math.Min(top, theirs.openingTop ?? 1.0e30) ' nullish-ok: level build
+                    if glass = ""
+                      glass = theirs.glassTexture ?? "" ' nullish-ok: level build
+                    end if
                   end if
                   if not solid and overlaps and top > bottom
                     joinU0.push(u0)
@@ -1215,6 +1242,7 @@ namespace BGE
                     joinRoom.push(q)
                     joinBottom.push(bottom)
                     joinTop.push(top)
+                    joinGlass.push(glass)
                     cutU.push(u0)
                     cutU.push(u1)
                   end if
@@ -1279,12 +1307,14 @@ namespace BGE
         openRoom = [] as integer[]
         openBottom = [] as float[]
         openTop = [] as float[]
+        openGlass = [] as string[]
         for j = 0 to joinRoom.count() - 1
           if joinU0[j] <= mid and joinU1[j] >= mid
             p = openRoom.count()
             openRoom.push(joinRoom[j])
             openBottom.push(joinBottom[j])
             openTop.push(joinTop[j])
+            openGlass.push(joinGlass[j])
             while p > 0 and openBottom[p - 1] > openBottom[p]
               tmpRoom = openRoom[p]
               openRoom[p] = openRoom[p - 1]
@@ -1295,6 +1325,9 @@ namespace BGE
               tmpTop = openTop[p]
               openTop[p] = openTop[p - 1]
               openTop[p - 1] = tmpTop
+              tmpGlass = openGlass[p]
+              openGlass[p] = openGlass[p - 1]
+              openGlass[p - 1] = tmpGlass
               p--
             end while
           end if
@@ -1340,9 +1373,28 @@ namespace BGE
           m.segmentOpenTop[k] = openTop[j]
           m.segmentStack[k] = stack
           m.segmentBesideWall[k] = hasWall
+          if openGlass[j] <> ""
+            m.addGlass(r, k, pa, pb, openGlass[j], segOptions)
+          end if
         end for
         prev = cut
       end for
+    end sub
+
+    ' Glazes opening k (room r's, from pa to pb): a glass segment facing into r over the
+    ' opening's height range (an uncapped one between sky rooms up to the taller's walls).
+    private sub addGlass(r as integer, k as integer, pa as BGE.Math.Vector, pb as BGE.Math.Vector, texture as string, options as BGE.WallSegmentOptions)
+      m.segmentGlazed[k] = true
+      m.hasGlass = true
+      bottom = m.segmentOpenBottom[k]
+      top = m.segmentOpenTop[k]
+      if top > 1.0e29
+        top = BGE.Math.Max(m.roomCeiling[r], m.roomCeiling[m.segmentPortal[k]])
+      end if
+      if top > bottom
+        g = m.addSegment(r, pa, pb, bottom, top, texture, options)
+        m.segmentGlass[g] = true
+      end if
     end sub
 
     ' Copies the level's and then room's texture fit into options; true if any was set.
@@ -1369,6 +1421,8 @@ namespace BGE
       m.segmentOpenTop.push(0.0)
       m.segmentStack.push(-1)
       m.segmentBesideWall.push(false)
+      m.segmentGlazed.push(false)
+      m.segmentGlass.push(false)
       return k
     end function
 

@@ -81,7 +81,8 @@ export function isConvex(points) {
   return positive !== negative && signChanges <= 2;
 }
 
-// The problems in a parsed level file, as the engine would report them.
+// The problems in a parsed level file, as the engine would report them (errors), and things
+// that load but likely aren't meant (warnings: a glassTexture on an edge with no opening).
 // options.textures: more texture names a room may use (the engine's options.textures).
 export function validateLevel(data, options = {}) {
   const errors = [];
@@ -108,10 +109,69 @@ export function validateLevel(data, options = {}) {
   }
   const rooms = roomsFromData(data, errors, known);
   if (errors.length) {
-    return { errors };
+    return { errors, warnings: [] };
   }
   objectsFromData(data, rooms, errors);
-  return { errors };
+  return { errors, warnings: errors.length ? [] : glassWarnings(data) };
+}
+
+// Edges with a glassTexture and no opening: no other room's edge runs back along them (within
+// the engine's join tolerance, scaled to metres) where their heights overlap. Narrowing by
+// openingBottom/openingTop isn't checked.
+function glassWarnings(data) {
+  const warnings = [];
+  const unitsPerMetre = isNumber(get(data, 'unitsPerMetre')) ? get(data, 'unitsPerMetre') : 1;
+  const tolerance = 0.5 / unitsPerMetre;
+  const rooms = get(data, 'rooms').map((src) => {
+    const points = get(src, 'outline').map(readPoint);
+    const first = points[0];
+    const last = points[points.length - 1];
+    if (points.length > 1 && first[0] === last[0] && first[1] === last[1]) {
+      points.pop();
+    }
+    return { src, points, floor: get(src, 'floor'), ceiling: get(src, 'ceiling') };
+  });
+  rooms.forEach((room, r) => {
+    const edges = get(room.src, 'edges');
+    for (const edge of Array.isArray(edges) ? edges : []) {
+      const glass = get(edge, 'glassTexture');
+      if (!isString(glass) || glass === '') {
+        continue;
+      }
+      const i = Math.trunc(get(edge, 'index'));
+      const a = room.points[i];
+      const b = room.points[(i + 1) % room.points.length];
+      const opens = rooms.some((other, q) => q !== r && other.floor < room.ceiling && room.floor < other.ceiling &&
+        other.points.some((c, j) => runsBack(a, b, c, other.points[(j + 1) % other.points.length], tolerance)));
+      if (!opens) {
+        const name = get(room.src, 'name');
+        const label = isString(name) ? `room "${name}"` : `room ${r}`;
+        warnings.push(`${label} edge ${i}: glassTexture on an edge with no opening`);
+      }
+    }
+  });
+  return warnings;
+}
+
+// Whether edge c..d lies along a..b, running the other way, overlapping it by more than tolerance.
+function runsBack(a, b, c, d, tolerance) {
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  if (len === 0) {
+    return false;
+  }
+  const ux = (b[0] - a[0]) / len;
+  const uz = (b[1] - a[1]) / len;
+  const off = (p) => Math.abs((p[0] - a[0]) * uz - (p[1] - a[1]) * ux);
+  if (off(c) > tolerance || off(d) > tolerance) {
+    return false;
+  }
+  const along = (p) => (p[0] - a[0]) * ux + (p[1] - a[1]) * uz;
+  const tc = along(c);
+  const td = along(d);
+  if (td >= tc) {
+    return false;
+  }
+  return Math.min(len, tc) - Math.max(0, td) > tolerance;
 }
 
 const fold = (name) => name.toLowerCase();
@@ -132,9 +192,11 @@ export function textureNamesUsed(data) {
     }
     const edges = get(room, 'edges');
     for (const edge of (Array.isArray(edges) ? edges : [])) {
-      const name = isObject(edge) ? get(edge, 'wallTexture') : undefined;
-      if (isString(name) && name !== '') {
-        used.add(name);
+      for (const field of ['wallTexture', 'glassTexture']) {
+        const name = isObject(edge) ? get(edge, field) : undefined;
+        if (isString(name) && name !== '') {
+          used.add(name);
+        }
       }
     }
   }
@@ -346,11 +408,14 @@ function buildRoom(src, index, defaults, defaultFit, known, errors) {
         continue;
       }
       const edgeLabel = `${label} edge ${i}`;
-      if (isSet(get(edge, 'wallTexture'))) {
-        if (!isString(get(edge, 'wallTexture'))) {
-          errors.push(`${edgeLabel}: wallTexture must be a texture name`);
-        } else if (!isKnown(known, get(edge, 'wallTexture'))) {
-          errors.push(`${edgeLabel}: unknown wallTexture "${get(edge, 'wallTexture')}"`);
+      for (const field of ['wallTexture', 'glassTexture']) {
+        const name = get(edge, field);
+        if (isSet(name)) {
+          if (!isString(name)) {
+            errors.push(`${edgeLabel}: ${field} must be a texture name`);
+          } else if (!isKnown(known, name)) {
+            errors.push(`${edgeLabel}: unknown ${field} "${name}"`);
+          }
         }
       }
       if (isSet(get(edge, 'wallTextureFit'))) {

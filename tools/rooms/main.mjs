@@ -220,11 +220,13 @@ function check(files, io) {
   let failed = 0;
   for (const file of files) {
     const { data, problem } = readLevelFile(file);
-    const lines = problem ? [problem] : validateLevel(data).errors.map((error) => `${file}: ${error}`);
+    const result = problem ? { errors: [], warnings: [] } : validateLevel(data);
+    const lines = problem ? [problem] : result.errors.map((error) => `${file}: ${error}`);
     if (lines.length) {
       failed++;
       lines.forEach((line) => io.error(line));
     } else {
+      result.warnings.forEach((warning) => io.warn(`${file}: ${warning}`));
       io.log(`${file}: ok`);
     }
   }

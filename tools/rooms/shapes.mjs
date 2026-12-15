@@ -127,7 +127,7 @@ function carryEdges(piece, stretches) {
 
 // Validates built level data, throwing every problem, and warns about textures never used.
 export function finishLevel(data) {
-  const { errors } = validateLevel(data);
+  const { errors, warnings: glassWarnings } = validateLevel(data);
   if (errors.length) {
     throw new Error('the level has problems:\n  ' + errors.join('\n  '));
   }
@@ -140,7 +140,7 @@ export function finishLevel(data) {
   // names ignore case, as validation (and the engine) treat them
   const usedFolded = new Set([...used].map((t) => t.toLowerCase()));
   const warnings = Object.keys(data.textures).filter((t) => !usedFolded.has(t.toLowerCase())).map((t) => `texture ${t} is never used`);
-  return { data, warnings };
+  return { data, warnings: [...glassWarnings, ...warnings] };
 }
 
 export function buildFromShapes(level) {

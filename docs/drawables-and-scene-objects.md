@@ -1571,7 +1571,8 @@ ceiling. List outlines clockwise seen from above, the winding `createWallSegment
 walls facing inwards (an outline listed the other way is reversed for you). A concave space is
 several convex rooms sharing open edges, which costs nothing. Per edge (`edges[i]`, for the edge
 from `outline[i]` to `outline[i + 1]`) you can force a wall (`{solid: true}`) or narrow the
-opening to a window (`{openingBottom: 60, openingTop: 140}`, on both sides).
+opening to a window (`{openingBottom: 60, openingTop: 140}`, on both sides), glazed with
+`glassTexture` (see [Room Levels](/room-levels#glass)).
 
 **Outdoor rooms.** A `sky: true` room draws no ceiling, so a skybox shows, and its `ceiling` is
 the height of the walls round it. That height still decides which rooms it joins (only one

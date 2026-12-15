@@ -1,0 +1,206 @@
+import "RoomLevel.bs"
+import "RoomBody.bs"
+import "RoomQueries.bs"
+import "RoomsView.bs"
+import "../cameras/Camera3d.bs"
+import "../../../math/vector.bs"
+
+namespace tests
+
+  ' Two 100 x 100 rooms side by side, A (x 0..100) and B (x 100..200), x to the right and -z
+  ' forward; their shared edge (x 100) holds the glass.
+  @suite("BGE.RoomLevel glass")
+  class RoomLevelGlassTests extends rooibos.BaseTestSuite
+
+    private function square(x as float, z as float, size as float, floor as float, ceiling as float) as BGE.Room
+      return {
+        outline: [
+          BGE.Math.VectorOps.create(x, 0, z)
+          BGE.Math.VectorOps.create(x + size, 0, z)
+          BGE.Math.VectorOps.create(x + size, 0, z - size)
+          BGE.Math.VectorOps.create(x, 0, z - size)
+        ],
+        floor: floor,
+        ceiling: ceiling,
+        wallTexture: "stone"
+      }
+    end function
+
+    ' A's edge 1 (x 100) set to `edge`
+    private function pair(edge as BGE.RoomEdge) as BGE.RoomLevel
+      a = m.square(0, 0, 100, 0, 100)
+      a.edges = [invalid, edge]
+      return new BGE.RoomLevel([a, m.square(100, 0, 100, 0, 100)])
+    end function
+
+    private function window() as BGE.RoomLevel
+      return m.pair({openingBottom: 30, openingTop: 80, glassTexture: "glass"})
+    end function
+
+    private function glassSegments(level as BGE.RoomLevel) as integer[]
+      found = [] as integer[]
+      for k = 0 to level.segments.count() - 1
+        if level.segmentGlass[k]
+          found.push(k)
+        end if
+      end for
+      return found
+    end function
+
+    private function at(x as float, y as float, z as float) as BGE.Math.Vector
+      return BGE.Math.VectorOps.create(x, y, z)
+    end function
+
+    private sub assertClose(expected as float, actual as float, label as string)
+      m.assertTrue(Abs(expected - actual) < 0.01, label + ": expected " + expected.toStr() + " but got " + actual.toStr())
+    end sub
+
+    private function walk(level as BGE.RoomLevel) as BGE.RoomsView
+      camera = new BGE.Camera3d()
+      camera.setFrameSize(1280, 720)
+      camera.fieldOfViewDegrees = 90
+      camera.maxDrawDistance = 2000
+      camera.drawDistanceTransitionSeconds = 0
+      camera.drawDistanceFadeFraction = 0
+      camera.position = m.at(20, 50, -50)
+      camera.orientation = m.at(1, 0, 0)
+      camera.computeWorldToCameraMatrix()
+      view = new BGE.RoomsView(level)
+      m.assertTrue(view.update(camera, 8))
+      return view
+    end function
+
+    @describe("building")
+
+    @it("glazes the opening with a pane on each side, facing into its room, over the opening's heights")
+    function _()
+      level = m.window()
+      m.assertTrue(level.hasGlass)
+      glass = m.glassSegments(level)
+      m.assertEqual(glass.count(), 2)
+      rooms = [] as integer[]
+      for each k in glass
+        seg = level.segments[k]
+        rooms.push(level.segmentRoom[k])
+        m.assertEqual(seg.texture, "glass")
+        m.assertEqual(seg.bottom, 30.0)
+        m.assertEqual(seg.top, 80.0)
+        m.assertEqual(level.segmentPortal[k], -1)
+        m.assertFalse(level.segmentBesideWall[k])
+        if level.segmentRoom[k] = 0
+          m.assertClose(-1, seg.normalX, "A's pane faces into A")
+        else
+          m.assertClose(1, seg.normalX, "B's pane faces into B")
+        end if
+      end for
+      m.assertEqual(rooms, [0, 1])
+      glazed = 0
+      for k = 0 to level.segments.count() - 1
+        if level.segmentGlazed[k]
+          glazed++
+          m.assertTrue(level.segmentPortal[k] >= 0)
+        end if
+      end for
+      m.assertEqual(glazed, 2)
+    end function
+
+    @it("glazes it from the other room's edge too")
+    function _()
+      b = m.square(100, 0, 100, 0, 100)
+      ' B's edge 3 runs back along x 100
+      b.edges = [invalid, invalid, invalid, {glassTexture: "glass"}]
+      level = new BGE.RoomLevel([m.square(0, 0, 100, 0, 100), b])
+      glass = m.glassSegments(level)
+      m.assertEqual(glass.count(), 2)
+      m.assertEqual(level.segments[glass[0]].bottom, 0.0)
+      m.assertEqual(level.segments[glass[0]].top, 100.0)
+    end function
+
+    @it("has no glass without a glassTexture")
+    function _()
+      level = m.pair({openingBottom: 30, openingTop: 80})
+      m.assertFalse(level.hasGlass)
+      m.assertEqual(m.glassSegments(level).count(), 0)
+    end function
+
+    @describe("walking the view")
+
+    @it("records the pane's pieces in the near room's visit and still walks on into the room behind")
+    function _()
+      level = m.window()
+      view = m.walk(level)
+      m.assertEqual(view.visitCount, 2)
+      m.assertEqual(view.visitRoom[1], 1)
+      paneInNear = 0
+      for k = view.visitPieceFirst[0] to view.visitPieceEnd[0] - 1
+        if level.segmentGlass[view.pieceSegment[k]]
+          paneInNear++
+          m.assertFalse(view.pieceJoins[k])
+        end if
+      end for
+      m.assertTrue(paneInNear > 0)
+      for k = view.visitPieceFirst[1] to view.visitPieceEnd[1] - 1
+        m.assertFalse(level.segmentGlass[view.pieceSegment[k]], "the far side's pane faces away")
+      end for
+      ' the middle ray sees through the window to B's far wall at x 200
+      mid = int(view.rayCount / 2)
+      m.assertClose(180, view.getDepth(mid), "close depth")
+    end function
+
+    @it("hides nothing behind the pane")
+    function _()
+      view = m.walk(m.window())
+      m.assertFalse(view.isPointHidden(m.at(150, 50, -50)))
+      ' the sill still hides what's behind it
+      m.assertTrue(view.isPointHidden(m.at(150, 10, -50)))
+    end function
+
+    @describe("queries")
+
+    @it("stops a raycast at the pane, a hit on A's glass")
+    function _()
+      level = m.window()
+      hit = level.raycast(m.at(50, 50, -50), m.at(1, 0, 0), 1000)
+      m.assertNotInvalid(hit)
+      m.assertClose(50, hit.distance, "distance")
+      m.assertEqual(hit.room, 0)
+      m.assertEqual(hit.surface, BGE.RoomSurfaceKind.wall)
+      m.assertTrue(level.segmentGlass[hit.segment])
+      m.assertEqual(level.segmentRoom[hit.segment], 0)
+      m.assertClose(-1, hit.normal.x, "normal")
+    end function
+
+    @it("sees through the pane")
+    function _()
+      level = m.window()
+      m.assertTrue(level.hasLineOfSight(m.at(50, 50, -50), m.at(150, 50, -50)))
+      ' not through the sill below it
+      m.assertFalse(level.hasLineOfSight(m.at(50, 10, -50), m.at(150, 10, -50)))
+    end function
+
+    @describe("bodies")
+
+    @it("stops a walker at a full-height pane, flush against it")
+    function _()
+      level = m.pair({glassTexture: "glass"})
+      body = new BGE.RoomBody({radius: 10, height: 60, stepUp: 15})
+      body.placeAt(level, m.at(85, 0, -50))
+      result = level.moveAndSlide(body, 20, 0, 0, 0.1)
+      m.assertTrue(result.x <= 90.01, "x " + result.x.toStr())
+      m.assertEqual(result.room, 0)
+    end function
+
+    @it("stops a flyer at the pane")
+    function _()
+      level = m.window()
+      body = new BGE.RoomBody({radius: 10, height: 20, flying: true})
+      body.placeAt(level, m.at(85, 55, -50))
+      result = level.moveAndSlide(body, 30, 0, 0, 0.1)
+      m.assertTrue(result.x <= 90.01, "x " + result.x.toStr())
+      m.assertEqual(result.room, 0)
+      m.assertEqual(level.fits(body, 150, 55, -50), 1)
+    end function
+
+  end class
+
+end namespace
