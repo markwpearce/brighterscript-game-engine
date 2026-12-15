@@ -29,8 +29,12 @@ no opening (a plain wall) is a validation warning, not an error.
 - **Movement:** solid. `RoomBody` movement and `MovementWorld` queries treat a glazed opening as a
   wall (a full-height glass wall can't be walked through).
 - **Raycasts:** `RoomLevel.raycast()` stops at glass (a hit on that edge, so a shot hits the pane);
-  `hasLineOfSight()` sees through it (an enemy behind glass still sees you). If the two need to
-  differ per caller later, a `RoomQueryOptions` flag can add it.
+  `hasLineOfSight()` sees through it (an enemy behind glass still sees you) unless its
+  `RoomQueryOptions.stopsAtGlass` is true (#1052), for callers whose sight means "can reach" or
+  "can hit". `RoomNavFollower` sets it by default (`seesThroughGlass` opts out): in sight it steers
+  straight at the target, which would press it against the pane instead of pathing round.
+  firstPerson's Rammer blast check and gun aim assist set it; drones' "sees the player" check
+  doesn't.
 - **Cost:** no cost for levels without glass. A glazed opening costs what a wall piece over the same
   rays costs, plus alpha blending.
 
@@ -47,7 +51,7 @@ no opening (a plain wall) is a validation warning, not an error.
   drawing them; check every draw path: level, pitched, merged strips, cut pieces, fog). They must
   not merge into neighbouring opaque strips.
 - Movement/raycast: wherever an opening is crossed (`RoomBody`, `raycast()`), a glazed one blocks
-  bodies and raycasts but not `hasLineOfSight()`.
+  bodies and raycasts, and `hasLineOfSight()` only with `stopsAtGlass`.
 
 ## Out of scope
 

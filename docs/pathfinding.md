@@ -356,6 +356,7 @@ gaps allow, cap `maxExpandedCells`, and spread searches over frames.
 | Member | What it does |
 |---|---|
 | `eyeHeight` (0) | added to both ends' y for the sight check |
-| `sightOptions` | `BGE.RoomQueryOptions` for `level.hasLineOfSight()` |
+| `sightOptions` | `BGE.RoomQueryOptions` for `level.hasLineOfSight()` (its `room` and `stopsAtGlass` are set for each check) |
+| `seesThroughGlass` (false) | whether the sight check sees through glass. Off, a target behind a pane is out of sight, so the follower takes a path round (in sight it would head straight into the glass) |
 | `searchOptions` | `BGE.RoomPathOptions` passed to every search |
 | `targetRoom` (-1) | the target's room, passed to each search; -1 looks it up |
