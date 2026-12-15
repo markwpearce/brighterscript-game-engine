@@ -3,6 +3,7 @@ paths:
   - "docs/**"
   - "specs/**"
   - "jsdoc.json"
+  - "tools/docs/**"
   - ".github/workflows/docs.yml"
 ---
 

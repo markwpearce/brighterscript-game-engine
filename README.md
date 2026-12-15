@@ -213,7 +213,7 @@ We recommend you install the great [Brightscript Language VSCode Extension](http
 
 Create/edit a `.env` file to specify the details for you target Roku device:
 
-```env
+```dotenv
 ROKU_USERNAME=<roku development username - default is rokudev>
 ROKU_PASSWORD=<roku development password>
 ROKU_HOST=<local IP address of the target roku>
