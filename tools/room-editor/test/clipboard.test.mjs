@@ -116,6 +116,17 @@ test('a paste into another level brings the textures it names, without replacing
   ok(to);
 });
 
+test('a paste brings the glass textures its edges name', () => {
+  const from = ops.newLevel();
+  from.textures = { glass: 'textures/glass.png' };
+  from.rooms[0].edges = [{ index: 1, glassTexture: 'glass' }];
+  const clip = roundTrip(copySelection(from, { kind: 'room', room: 0 }));
+  const to = ops.newLevel();
+  pasteClip(to, clip, [5, 0]);
+  assert.deepEqual(to.textures, { glass: 'textures/glass.png' });
+  ok(to);
+});
+
 test('only clips parse; nothing selected copies nothing', () => {
   assert.equal(parseClip('hello'), null);
   assert.equal(parseClip('{"rooms": []}'), null);

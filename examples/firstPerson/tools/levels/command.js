@@ -53,7 +53,7 @@ module.exports = (lib) => {
       { name: 'helm', rect: [0, -14.4, 2, -12.4], top: 0.5, wall: 'trim', w: 1, topTex: 'grate' }
     ],
     deco: [
-      { side: 'n', from: -4, to: 6, openingBottom: 1, openingTop: 3.8 },
+      { side: 'n', from: -4, to: 6, openingBottom: 1, openingTop: 3.8, glassTexture: 'glass' },
       // the wall either side of the windows
       { side: 'n', from: -6, to: -4, solid: true },
       { side: 'n', from: 6, to: 8, solid: true },
@@ -69,6 +69,7 @@ module.exports = (lib) => {
     objective: 'Clear the command deck, then take the helm on the bridge',
     defaults: { wallTileWidth: 2.5, wallTileHeight: 2.5, floorTileSize: 2, ceilingTileSize: 2 },
     textures: {
+      glass: 'glass',
       wall: 'tile328', trim: 'tile114', hazard: 'tile30', blue: 'light5', locker: 'tile151', rack: 'tile217',
       crate: 'bigdoor6', console: 'comp101', screen: 'comp100', targ: 'targcomp',
       floor: 'tile356', grate: 'tile105', ceil: 'tile167', lightCeil: 'lightile13', consoleTop: 'tile1510',

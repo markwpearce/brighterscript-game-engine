@@ -46,9 +46,9 @@ module.exports = (lib) => {
       { name: 'console', rect: [-2.4, -18.8, 2.4, -18], top: 1, wall: 'console', w: 1.6, topTex: 'crateTop' }
     ],
     deco: [
-      { side: 's', from: -3, to: -0.8, openingBottom: gantryTop + 0.9, openingTop: gantryTop + 2.3 },
+      { side: 's', from: -3, to: -0.8, openingBottom: gantryTop + 0.9, openingTop: gantryTop + 2.3, glassTexture: 'glass' },
       { side: 's', from: -0.8, to: 0.8, openingTop: gantryTop + 2.4 },
-      { side: 's', from: 0.8, to: 3, openingBottom: gantryTop + 0.9, openingTop: gantryTop + 2.3 },
+      { side: 's', from: 0.8, to: 3, openingBottom: gantryTop + 0.9, openingTop: gantryTop + 2.3, glassTexture: 'glass' },
       { side: 'w', from: -18.8, to: -16.8, tex: 'comp2', h: 2.8 }
     ]
   });
@@ -71,6 +71,7 @@ module.exports = (lib) => {
     objective: 'Clear the hangar, then take the freight lift',
     defaults: { wallTileWidth: 2.5, wallTileHeight: 2.5, floorTileSize: 2, ceilingTileSize: 2 },
     textures: {
+      glass: 'glass',
       wall: 'tile186', trim: 'tile197', ribs: 'tile154', hazard: 'tile30', stairSide: 'tile181',
       hatch: 'bigdoor22', crateG: 'bigdoor5', crateY: 'bigdoor7', crateTop: 'tile164',
       deck: 'tile189', floor: 'tile1510', grate: 'tile105', ceilGrid: 'tile167', lightCeil: 'lightile15',

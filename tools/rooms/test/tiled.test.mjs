@@ -158,3 +158,20 @@ test('a layer without rooms isn\'t a storey; template objects are skipped with a
   assert.deepEqual(warnings, ["object 2: template objects aren't imported"]);
   assert.equal(level.shapes.length, 1);
 });
+
+test('a polyline glazes the openings it lies along', () => {
+  const { level, warnings } = importTiled(tiny([
+    { id: 1, name: 'a', x: 0, y: 0, width: 64, height: 64, properties: [prop('floor', 0, 'float'), prop('ceiling', 3, 'float')] },
+    { id: 2, name: 'b', x: 64, y: 0, width: 64, height: 64, properties: [prop('floor', 0, 'float'), prop('ceiling', 3, 'float')] },
+    { id: 3, name: '', x: 64, y: 0, polyline: [{ x: 0, y: 0 }, { x: 0, y: 64 }], properties: [prop('openingBottom', 1, 'float'), prop('glassTexture', 'glass')] }
+  ], [prop('texture:glass', 'glass.png')]));
+  assert.deepEqual(warnings, []);
+  const built = buildFromShapes(level);
+  assert.deepEqual(built.warnings, []);
+  for (const name of ['a', 'b']) {
+    const edges = byName(built.data, name).edges;
+    assert.equal(edges.length, 1, name);
+    assert.equal(edges[0].glassTexture, 'glass', name);
+    assert.equal(edges[0].openingBottom, 1, name);
+  }
+});

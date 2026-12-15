@@ -265,3 +265,19 @@ test('poly() snaps its points before checking convexity', () => {
   assert.deepEqual(validateLevel(data).errors, []);
   assert.ok(data.rooms.every((r) => isConvex(r.outline)));
 });
+
+test('deco, sides and poly edges carry glassTexture', () => {
+  const { data, warnings } = buildFromFunction(({ room, poly, deco, sides }) => {
+    room('a', [0, 0, 2, -8], { deco: [deco('e', -6, -4, { openingBottom: 1, openingTop: 2, glassTexture: 'glass' })] });
+    room('b', [2, 0, 4, -8], { sides: sides({ e: { glassTexture: 'glass' } }) });
+    poly('c', [[4, 0], [6, 0], [6, -8], [4, -8]], { edges: [{ index: 3, glassTexture: 'glass' }] });
+    return { textures: { glass: 'glass.png' } };
+  });
+  assert.deepEqual(validateLevel(data).errors, []);
+  assert.deepEqual(warnings, []);
+  const glazed = (name) => byName(data, name).edges.filter((e) => e.glassTexture === 'glass');
+  assert.equal(glazed('a').length, 1);
+  assert.equal(glazed('a')[0].openingBottom, 1);
+  assert.equal(glazed('b').length, 1);
+  assert.equal(glazed('c').length, 1);
+});
