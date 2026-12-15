@@ -4,15 +4,27 @@
 import { takeId, groupOf, shiftRect } from './ops.mjs';
 import { outlineOf, boundsOf, roomBelow } from './geometry.mjs';
 import { roomsOf, objectsOf, selectionOf } from './selection.mjs';
+import { rebaseTexturePath, sameTexturePath } from './paths.mjs';
 
 export const CLIP_FORMAT = 'bge-rooms-clipboard';
 const TEXTURE_FIELDS = ['wallTexture', 'floorTexture', 'ceilingTexture'];
+const EDGE_TEXTURE_FIELDS = ['wallTexture', 'glassTexture'];
 const round = (v) => Math.round(v * 1000) / 1000;
 const copyOf = (value) => JSON.parse(JSON.stringify(value));
 const floorOf = (room) => (typeof room.floor === 'number' ? room.floor : 0);
 
-// The clip for a selection, or null when there's nothing to copy (edges aren't copied)
-export function copySelection(data, selection) {
+// The clip for a selection, or null when there's nothing to copy (edges aren't copied).
+// `levelDir`: the level file's folder on disk, so a paste into a level elsewhere can move the
+// textures' paths (which are relative to the level file).
+export function copySelection(data, selection, levelDir = null) {
+  const clip = clipOf(data, selection);
+  if (clip && typeof levelDir === 'string' && levelDir) {
+    clip.levelDir = levelDir;
+  }
+  return clip;
+}
+
+function clipOf(data, selection) {
   const roomIndexes = roomsOf(selection).filter((i) => data.rooms?.[i]);
   if (roomIndexes.length) {
     const groups = [];
@@ -52,7 +64,7 @@ function withTextures(data, clip) {
       }
     }
     for (const edge of room.edges || []) {
-      for (const field of ['wallTexture', 'glassTexture']) {
+      for (const field of EDGE_TEXTURE_FIELDS) {
         if (edge && typeof edge[field] === 'string') {
           names.add(edge[field]);
         }
@@ -106,19 +118,93 @@ export function clipCentre(clip) {
 
 // Adds a clip's contents to the level, moved by `offset` ([dx, dz] metres), with new ids and
 // names. options: floor (the storey shown: rooms move up or down so the lowest floor is on it),
-// among (room indexes a pasted object may land in). Returns the selection for what was pasted.
+// among (room indexes a pasted object may land in), levelDir (this level file's folder on disk:
+// texture paths move from the clip's level's folder to it). Returns the selection for what was
+// pasted.
 export function pasteClip(data, clip, offset, options = {}) {
   const [dx, dz] = offset;
-  data.textures = data.textures || {};
-  for (const [name, path] of Object.entries(clip.textures || {})) {
-    if (!(name in data.textures)) {
-      data.textures[name] = path;
-    }
+  const renames = addTextures(data, clip, options.levelDir);
+  if (renames.size) {
+    clip = renameTextures(copyOf(clip), renames);
   }
   if (clip.rooms.length) {
     return pasteRooms(data, clip, dx, dz, options);
   }
   return pasteObjects(data, clip, dx, dz, options);
+}
+
+// Adds the clip's textures, their paths made relative to this level. A name this level already
+// has for another image goes in as a fresh one ("wall 2"), or as the name this level already has
+// for that image. Returns the clip's names to rename (texture names ignore case, as the loader's do).
+function addTextures(data, clip, levelDir) {
+  data.textures = data.textures || {};
+  const renames = new Map();
+  for (const [name, source] of Object.entries(clip.textures || {})) {
+    const path = typeof source === 'string' ? rebaseTexturePath(source, clip.levelDir, levelDir) : source;
+    const names = Object.keys(data.textures);
+    const existing = names.find((n) => n.toLowerCase() === name.toLowerCase());
+    if (existing === undefined) {
+      data.textures[name] = path;
+      continue;
+    }
+    let to = existing;
+    if (!sameTexturePath(data.textures[existing], path)) {
+      to = names.find((n) => sameTexturePath(data.textures[n], path)) ?? nextTextureName(names, name);
+      if (!(to in data.textures)) {
+        data.textures[to] = path;
+      }
+    }
+    if (to !== name) {
+      renames.set(name, to);
+    }
+  }
+  return renames;
+}
+
+// "wall" -> "wall 2", "wall 3" -> "wall 4": the first name the level doesn't have (ignoring case)
+function nextTextureName(names, name) {
+  const taken = new Set(names.map((n) => n.toLowerCase()));
+  const match = / (\d+)$/.exec(name);
+  const base = match ? name.slice(0, match.index) : name;
+  let n = match ? Number(match[1]) + 1 : 2;
+  while (taken.has(`${base} ${n}`.toLowerCase())) {
+    n++;
+  }
+  return `${base} ${n}`;
+}
+
+// Renames textures in the clip's rooms, their edges, and its groups' options and blocks (which an
+// area rebuilds its rooms from)
+function renameTextures(clip, renames) {
+  const swap = (obj, fields) => {
+    for (const field of fields) {
+      if (obj && typeof obj[field] === 'string' && renames.has(obj[field])) {
+        obj[field] = renames.get(obj[field]);
+      }
+    }
+  };
+  for (const room of clip.rooms) {
+    swap(room, TEXTURE_FIELDS);
+    for (const edge of room.edges || []) {
+      swap(edge, EDGE_TEXTURE_FIELDS);
+    }
+  }
+  for (const group of clip.groups) {
+    const options = group.options;
+    if (options && typeof options === 'object') {
+      swap(options, ['wall', 'floorTex', 'ceilingTex']);
+      for (const deco of Array.isArray(options.deco) ? options.deco : []) {
+        swap(deco, ['tex', 'glassTexture']);
+      }
+      for (const side of Object.values(options.sides && typeof options.sides === 'object' ? options.sides : {})) {
+        swap(side, ['glassTexture']);
+      }
+    }
+    for (const block of Array.isArray(group.blocks) ? group.blocks : []) {
+      swap(block, ['wall']);
+    }
+  }
+  return clip;
 }
 
 function pasteRooms(data, clip, dx, dz, options) {

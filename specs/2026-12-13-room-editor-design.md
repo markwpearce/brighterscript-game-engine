@@ -97,6 +97,12 @@ a selected room or object moves the whole selection; Delete removes it.
 Copy and paste: Ctrl+C / Ctrl+X / Ctrl+V put the selected rooms (each with its whole area or
 stairs group) or objects on the system clipboard as JSON (`format: "bge-rooms-clipboard"`), so
 they paste into another editor's level, bringing the textures they name (not replacing any).
+The clip records the copying level's folder (`levelDir`, which `/api/level` gives only to the
+editor page on this computer), and a paste moves relative texture paths from that folder to
+its own (`app/paths.mjs`: plain string work, Windows folders too; `pkg:/`, URL and absolute
+paths stay as they are). A texture whose name the level already has (ignoring case) for the same
+image reuses it; for another image it goes in as the level's name for that image, or a fresh
+one (`wall 2`), renamed in the pasted rooms, edges, and area options and blocks.
 A paste lands under the pointer, moved by whole grid steps, with new ids and names (groups
 renamed with their rooms: `stairs 2 step1`); onto a shown storey it moves to that floor. A
 pasted object keeps its height over the floor it lands on and names the room it's in. Ctrl+D

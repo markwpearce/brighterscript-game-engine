@@ -114,6 +114,25 @@ test('saves and plays only for the editor page: not another site, nor a rebound 
   assert.equal('path' in (await (await fetch(`${base}/api/level`)).json()), false);
 });
 
+test("the level's folder goes to the editor page, for pastes into other levels, but not to a rebound host name", async (t) => {
+  const { base, port, file } = await start(t);
+  assert.equal((await (await fetch(`${base}/api/level`)).json()).levelDir, path.dirname(file));
+  const rebound = await rawBody(port, 'GET', '/api/level', { host: `evil.example:${port}` });
+  assert.equal('levelDir' in JSON.parse(rebound), false);
+});
+
+function rawBody(port, method, route, headers) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method, path: route, headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
 test('the address for the Roku is the one on its network', () => {
   const interfaces = {
     lo0: [{ family: 'IPv4', address: '127.0.0.1', netmask: '255.0.0.0', internal: true }],

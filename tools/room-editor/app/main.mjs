@@ -282,12 +282,12 @@ async function boot() {
   const typingIn = (target) => /^(INPUT|TEXTAREA|SELECT)$/.test(target?.tagName);
   document.addEventListener('copy', (e) => {
     if (!typingIn(e.target) && copyToClipboard(e)) {
-      flash(`Copied ${describeClip(copySelection(doc.data, doc.selection))}`);
+      flash(`Copied ${describeClip(copySelection(doc.data, doc.selection, info.levelDir))}`);
     }
   });
   document.addEventListener('cut', (e) => {
     if (!typingIn(e.target) && !plan.drag && copyToClipboard(e)) {
-      const clip = copySelection(doc.data, doc.selection);
+      const clip = copySelection(doc.data, doc.selection, info.levelDir);
       doc.apply(`cut ${describeClip(clip)}`, (d) => removeClip(d, clip));
       doc.select(null);
       flash(`Cut ${describeClip(clip)}`);
@@ -305,7 +305,7 @@ async function boot() {
   });
 
   function copyToClipboard(e) {
-    const clip = copySelection(doc.data, doc.selection);
+    const clip = copySelection(doc.data, doc.selection, info.levelDir);
     if (!clip || !e.clipboardData) {
       return false;
     }
@@ -350,6 +350,7 @@ async function boot() {
     move = move || [1, 1];
     const storey = doc.data.editor?.storeys?.[ui.storey];
     const options = storey ? { floor: storey.floor, among: storeyRooms(doc.data, ui.storey) } : {};
+    options.levelDir = info.levelDir;
     let selection = null;
     try {
       doc.apply(`paste ${describeClip(clip)}`, (d) => {
@@ -363,7 +364,7 @@ async function boot() {
   }
 
   function duplicate() {
-    const clip = copySelection(doc.data, doc.selection);
+    const clip = copySelection(doc.data, doc.selection, info.levelDir);
     if (clip) {
       paste(clip, [1, 1]);
     }
