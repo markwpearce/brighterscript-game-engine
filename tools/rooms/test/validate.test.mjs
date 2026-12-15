@@ -126,6 +126,9 @@ test('glass on an edge with no opening is a warning, not an error', () => {
   const result = validateLevel(data);
   assert.deepEqual(result.errors, []);
   assert.deepEqual(result.warnings, ['room "r0" edge 3: glassTexture on an edge with no opening']);
+  // the other room listed the other way round still joins it
+  data.rooms[1].outline = [...data.rooms[1].outline].reverse();
+  assert.deepEqual(validateLevel(data).warnings, ['room "r0" edge 3: glassTexture on an edge with no opening']);
   // nor across rooms whose heights don't overlap
   data.rooms[1].floor = 5;
   data.rooms[1].ceiling = 8;

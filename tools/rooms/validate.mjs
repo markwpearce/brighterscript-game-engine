@@ -115,7 +115,7 @@ export function validateLevel(data, options = {}) {
   return { errors, warnings: errors.length ? [] : glassWarnings(data) };
 }
 
-// Edges with a glassTexture and no opening: no other room's edge runs back along them (within
+// Edges with a glassTexture and no opening: no other room's edge lies along them (within
 // the engine's join tolerance, scaled to metres) where their heights overlap. Narrowing by
 // openingBottom/openingTop isn't checked.
 function glassWarnings(data) {
@@ -142,7 +142,7 @@ function glassWarnings(data) {
       const a = room.points[i];
       const b = room.points[(i + 1) % room.points.length];
       const opens = rooms.some((other, q) => q !== r && other.floor < room.ceiling && room.floor < other.ceiling &&
-        other.points.some((c, j) => runsBack(a, b, c, other.points[(j + 1) % other.points.length], tolerance)));
+        other.points.some((c, j) => liesAlong(a, b, c, other.points[(j + 1) % other.points.length], tolerance)));
       if (!opens) {
         const name = get(room.src, 'name');
         const label = isString(name) ? `room "${name}"` : `room ${r}`;
@@ -153,8 +153,9 @@ function glassWarnings(data) {
   return warnings;
 }
 
-// Whether edge c..d lies along a..b, running the other way, overlapping it by more than tolerance.
-function runsBack(a, b, c, d, tolerance) {
+// Whether edge c..d lies along a..b, overlapping it by more than tolerance. Either way along it:
+// the engine puts outlines in one winding before joining rooms, so the source's needn't match.
+function liesAlong(a, b, c, d, tolerance) {
   const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
   if (len === 0) {
     return false;
@@ -168,10 +169,7 @@ function runsBack(a, b, c, d, tolerance) {
   const along = (p) => (p[0] - a[0]) * ux + (p[1] - a[1]) * uz;
   const tc = along(c);
   const td = along(d);
-  if (td >= tc) {
-    return false;
-  }
-  return Math.min(len, tc) - Math.max(0, td) > tolerance;
+  return Math.min(len, Math.max(tc, td)) - Math.max(0, Math.min(tc, td)) > tolerance;
 }
 
 const fold = (name) => name.toLowerCase();
