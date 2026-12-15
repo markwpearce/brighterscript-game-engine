@@ -71,10 +71,13 @@ function withTextures(data, clip) {
       }
     }
   }
+  // texture names ignore case, as the loader's do: a room's "Wall" is the level's "wall"
+  const byName = new Map(Object.keys(data.textures || {}).map((n) => [n.toLowerCase(), n]));
   clip.textures = {};
   for (const name of names) {
-    if (typeof data.textures?.[name] === 'string') {
-      clip.textures[name] = data.textures[name];
+    const key = byName.get(name.toLowerCase());
+    if (key !== undefined && typeof data.textures[key] === 'string') {
+      clip.textures[key] = data.textures[key];
     }
   }
   return clip;
@@ -135,7 +138,8 @@ export function pasteClip(data, clip, offset, options = {}) {
 
 // Adds the clip's textures, their paths made relative to this level. A name this level already
 // has for another image goes in as a fresh one ("wall 2"), or as the name this level already has
-// for that image. Returns the clip's names to rename (texture names ignore case, as the loader's do).
+// for that image. Returns the clip's names to rename, lowercased (texture names ignore case, as
+// the loader's do).
 function addTextures(data, clip, levelDir) {
   data.textures = data.textures || {};
   const renames = new Map();
@@ -155,7 +159,7 @@ function addTextures(data, clip, levelDir) {
       }
     }
     if (to !== name) {
-      renames.set(name, to);
+      renames.set(name.toLowerCase(), to);
     }
   }
   return renames;
@@ -178,8 +182,9 @@ function nextTextureName(names, name) {
 function renameTextures(clip, renames) {
   const swap = (obj, fields) => {
     for (const field of fields) {
-      if (obj && typeof obj[field] === 'string' && renames.has(obj[field])) {
-        obj[field] = renames.get(obj[field]);
+      const to = obj && typeof obj[field] === 'string' ? renames.get(obj[field].toLowerCase()) : undefined;
+      if (to !== undefined) {
+        obj[field] = to;
       }
     }
   };

@@ -167,6 +167,21 @@ test('a pasted texture with a name the level has: the same image reuses it, anot
   assert.equal(Object.keys(to.textures).length, 5);
 });
 
+test('texture names a room spells in another case still copy and rename', () => {
+  const from = ops.newLevel();
+  from.textures = { wall: 'textures/brick.png' };
+  from.rooms[0].wallTexture = 'Wall';
+  from.rooms[0].edges = [{ index: 0, wallTexture: 'WALL' }];
+  const clip = roundTrip(copySelection(from, { kind: 'room', room: 0 }));
+  assert.deepEqual(clip.textures, { wall: 'textures/brick.png' });
+  const to = ops.newLevel();
+  to.textures = { wall: 'textures/stone.png' };
+  pasteClip(to, clip, [5, 0]);
+  assert.equal(to.textures['wall 2'], 'textures/brick.png');
+  assert.equal(to.rooms[1].wallTexture, 'wall 2');
+  assert.equal(to.rooms[1].edges[0].wallTexture, 'wall 2');
+});
+
 test('a paste in the same level (or with no folders) keeps the paths and names as they are', () => {
   const data = ops.newLevel();
   data.textures = { brick: 'textures/brick.png' };
