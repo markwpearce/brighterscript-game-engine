@@ -137,7 +137,7 @@ test('a pasted texture with a name the level has: the same image reuses it, anot
   const from = ops.newLevel();
   from.rooms = [];
   from.textures = { wall: 'textures/brick.png', floor: 'textures/plate.png', glass: 'glass.png' };
-  ops.addArea(from, [0, 0, 6, -6], { wall: 'wall', floorTex: 'floor' }, [{ rect: [2, -2, 3, -3], top: 1, wall: 'wall' }]);
+  ops.addArea(from, [0, 0, 6, -6], { wall: 'wall', floorTex: 'floor' }, [{ rect: [2, -2, 3, -3], top: 1, wall: 'wall', topTex: 'wall' }]);
   from.rooms[0].edges = (from.rooms[0].edges || []).concat({ index: 0, glassTexture: 'glass', openingBottom: 0, openingTop: 1 });
   const clip = roundTrip(copySelection(from, { kind: 'room', room: 0 }, 'C:\\game\\levels'));
   const to = ops.newLevel();
@@ -148,7 +148,7 @@ test('a pasted texture with a name the level has: the same image reuses it, anot
   const pasted = to.rooms.slice(1);
   assert.ok(pasted.length > 1);
   for (const room of pasted) {
-    assert.equal(room.floorTexture, 'Floor');
+    assert.equal(room.floorTexture, room.floor === 1 ? 'wall 2' : 'Floor');
     assert.notEqual(room.wallTexture, 'wall');
     for (const edge of room.edges || []) {
       assert.notEqual(edge.wallTexture, 'wall');
@@ -160,6 +160,7 @@ test('a pasted texture with a name the level has: the same image reuses it, anot
   assert.equal(group.options.wall, 'wall 2');
   assert.equal(group.options.floorTex, 'Floor');
   assert.equal(group.blocks[0].wall, 'wall 2');
+  assert.equal(group.blocks[0].topTex, 'wall 2');
   ok(to);
   // pasting again reuses the names the first paste added
   pasteClip(to, clip, [20, 0], { levelDir: 'c:/Game/maps' });

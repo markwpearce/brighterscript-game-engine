@@ -201,7 +201,7 @@ function renameTextures(clip, renames) {
       }
     }
     for (const block of Array.isArray(group.blocks) ? group.blocks : []) {
-      swap(block, ['wall']);
+      swap(block, ['wall', 'topTex']);
     }
   }
   return clip;
