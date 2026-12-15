@@ -1,11 +1,13 @@
 // Level 1: the freighter, a hauler from the Meridian's convoy that ARCHON's drones have taken.
-// Through the airlock into the cargo bay, down the lower halls to the engine room, up a flight to
-// the crew deck (bunks, mess, med bay), up another to the bridge over the cargo bay, its window
-// looking out over the launch pad. The bay door opens onto the pad, open to space behind a
-// railing, where your shuttle waits; the pad is the exit, across to the Meridian. Props sit against
-// the walls: one in the middle of a room cuts it into four rooms, which the walls stage pays for
-// in every frame that sees them.
-const { shipLevel } = require('../ship-objects.js');
+// Through the airlock into the cargo bay, with a round cargo silo off its west side and a curved
+// hall from the silo down to the lower halls, then east to the engine room and on into the
+// octagonal aft hold. Up a flight from the hold to the crew deck, along the aft hall and round a
+// curve to the med bay, or up from the lower hall to the crew deck (bunks, mess, med bay), up
+// another to the bridge over the cargo bay, its window looking out over the launch pad. The bay
+// door opens onto the pad, open to space behind a railing, where your shuttle waits; the pad is
+// the exit, across to the Meridian. Props sit against the walls: one in the middle of a room cuts
+// it into four rooms, which the walls stage pays for in every frame that sees them.
+const { shipLevel, curvedHall, octagon, roundRoom } = require('../ship-objects.js');
 
 module.exports = (lib) => {
   const { room, area, stairs, poly } = lib;
@@ -50,6 +52,18 @@ module.exports = (lib) => {
     deco: [{ side: 'e', from: -6, to: -4, tex: 'hatch', h: 3 }]
   });
   room('bay aft door', [3.2, 0, 4.8, 0.4], { floor: 0, ceiling: 2.5, ...door });
+  // the cargo silo off the bay's west side, and a curved hall from its south side round to the
+  // lower hall west
+  room('silo door', [-6.4, -5.6, -6, -4], { floor: 0, ceiling: 2.8, ...door });
+  roundRoom(lib, 'cargo silo', -11.4, -4.8, 5, 12, {
+    floor: 0, ceiling: 7, wall: 'trim', floorTex: 'deck', ceilingTex: 'ceilGrid', tile: [2, 3.5],
+    sides: { w: { tex: 'pipes', h: 2.5 }, n: { tex: 'strip', h: 7 } }
+  });
+  room('silo aft door', [-12.2, 0.2, -10.6, 0.6], { floor: 0, ceiling: 2.5, ...door });
+  curvedHall(lib, 'silo bend', -6.4, 0.6, 3.6, 5.8, 180, 90, 4, {
+    floor: 0, ceiling: 3, ...hall, tile: [1.4, 3]
+  });
+  room('silo bend door', [-6.4, 4.2, -6, 5.8], { floor: 0, ceiling: 2.5, ...door });
 
   // the lower deck
   room('lower hall', [2.8, 0.4, 5.2, 6], { floor: 0, ceiling: 3, ...hall,
@@ -75,6 +89,14 @@ module.exports = (lib) => {
       { side: 's', from: 7, to: 9.4, tex: 'pipes', h: 2.5 }
     ]
   });
+
+  // the aft hold, an octagon east of the engine room, and a flight up from it to the crew deck
+  room('hold door', [15.6, 4.4, 16, 6], { floor: 0, ceiling: 2.8, ...door });
+  octagon(lib, 'aft hold', [16, -1, 28, 10], 3, {
+    floor: 0, ceiling: 6, wall: 'wall', floorTex: 'deck', ceilingTex: 'ceilGrid', tile: [2.5, 3],
+    sides: { e: { tex: 'hatch', w: 5, h: 5 }, n: { tex: 'pipes', h: 2.5 }, ne: { tex: 'crateG', w: 2.4, h: 2.4 } }
+  });
+  stairs('stair3', [20, 10, 22.4, 13.6], 's', 0, 6, { wall: 'stairSide', floorTex: 'grate', ceilingTex: 'ceilGrid', headroom: 3 });
 
   // up to the crew deck
   stairs('stair1', [-6, 6, -3.6, 9.6], 's', 0, 6, { wall: 'stairSide', floorTex: 'grate', ceilingTex: 'ceilGrid', headroom: 3 });
@@ -115,10 +137,23 @@ module.exports = (lib) => {
       { name: 'med beds', rect: [11.2, 9.4, 12.4, 14.4], top: 0.8, wall: 'bunk', w: 1.67, h: 0.8, topTex: 'deck' }
     ],
     deco: [
-      { side: 's', from: 8.6, to: 9.1, tex: 'strip', h: 3 },
+      { side: 's', from: 10.4, to: 10.9, tex: 'strip', h: 3 },
       { side: 'n', from: 7.4, to: 9.4, tex: 'comp1', h: 3 }
     ]
   });
+
+  // the crew deck's aft end: from the top of stair3 west along the aft hall, round a curve to the
+  // med bay's south side
+  room('stair3 head', [20, 13.6, 22.4, 18.8], { floor: crew, ceiling: crew + 3, wall: 'stairSide', floorTex: 'grate', ceilingTex: 'ceilGrid' });
+  room('aft hall', [12, 16.8, 20, 18.8], { floor: crew, ceiling: crew + 3, ...hall,
+    deco: [
+      { side: 'n', from: 14, to: 16, tex: 'locker', h: 3 },
+      { side: 's', from: 15.5, to: 17.5, tex: 'comp1', h: 3 }
+    ] });
+  curvedHall(lib, 'med bend', 12, 14.8, 2, 4, 90, 180, 3, {
+    floor: crew, ceiling: crew + 3, ...hall, tile: [1.4, 3]
+  });
+  room('med aft door', [8.2, 14.4, 9.8, 14.8], { floor: crew, ceiling: crew + 2.5, ...door });
 
   // up to the bridge, over the cargo bay
   room('stair2 foot', [2.8, 7.2, 5.2, 9.6], { floor: crew, ceiling: crew + 3, wall: 'stairSide', floorTex: 'grate', ceilingTex: 'ceilGrid' });
@@ -158,7 +193,7 @@ module.exports = (lib) => {
     },
     // your shuttle on the pad, nose out to space (nothing stops you walking through it: walking
     // onto the pad once the drones are down ends the level)
-    props: [{ model: 'starfighter', x: 0, z: -18.5, yaw: 0, lift: 0.45 }],
+    props: [{ model: 'starfighter', x: 0, z: -18.5, yaw: 0, lift: 0.4 }],
     player: { x: 8.6, z: -5, heading: 90 },
     exit: 'launch pad',
     ambient: { color: '8090B0', intensity: 0.28 },
@@ -176,7 +211,15 @@ module.exports = (lib) => {
       { x: 0, y: 6, z: 15.4, radius: 9, color: 'FFD8A0', intensity: 0.9 },
       { x: 9.4, y: 6, z: 11.9, radius: 8, color: 'C0FFF0', intensity: 0.9 },
       { x: 4, y: 7, z: 4.5, radius: 8, color: 'B0C8FF', intensity: 0.8 },
-      { x: 0, y: 9.8, z: -6, radius: 8, color: 'FF3828', intensity: 1.3 }
+      { x: 0, y: 9.8, z: -6, radius: 8, color: 'FF3828', intensity: 1.3 },
+      // the silo and its bend
+      { x: -11.4, y: 5, z: -4.8, radius: 9, color: 'FFC070', intensity: 0.9 },
+      { x: -9.6, y: 2.5, z: 3.8, radius: 6, color: 'B0C8FF', intensity: 0.8 },
+      // the aft hold, its stair and the aft hall
+      { x: 22, y: 4.5, z: 4.5, radius: 11, color: '90E0C0', intensity: 0.9 },
+      { x: 21.2, y: 4.5, z: 14.5, radius: 7, color: 'B0C8FF', intensity: 0.8 },
+      { x: 16, y: 6, z: 17.8, radius: 7, color: 'B0C8FF', intensity: 0.9 },
+      { x: 10.2, y: 6, z: 16.6, radius: 6, color: 'C0FFF0', intensity: 0.8 }
     ],
     pickups: [
       // the level's crew log (src/source/Comms/CrewLogs.bs)
@@ -188,7 +231,11 @@ module.exports = (lib) => {
       { type: 'ammo', x: -4, z: -3, floor: 7 },
       // guns, and boxes of one gun's ammo
       { type: 'weapon', weapon: 'shotgun', x: 0, z: -3 },
-      { type: 'ammo', weapon: 'shotgun', x: 10, z: 3 }
+      { type: 'ammo', weapon: 'shotgun', x: 10, z: 3 },
+      { type: 'health', x: -14.5, z: -4.8 },
+      { type: 'ammo', x: -9.4, z: 3.2 },
+      { type: 'ammo', weapon: 'shotgun', x: 26, z: 4.5 },
+      { type: 'health', x: 18.5, z: 17.8, floor: 3.5 }
     ],
     drones: [
       { x: -3, y: 2.5, z: -6 },
@@ -203,17 +250,25 @@ module.exports = (lib) => {
       { x: 2.5, y: 5.2, z: 14 },
       { x: 10, y: 5.2, z: 12 },
       { x: -2, y: 8.8, z: -6 },
-      { x: 2.5, y: 8.8, z: -4 }
+      { x: 2.5, y: 8.8, z: -4 },
+      { x: -10, y: 3, z: -7 },
+      { x: -13, y: 2.2, z: -2.5 },
+      { x: -8.4, y: 1.6, z: 4.4 },
+      { x: 20, y: 2.5, z: 2 },
+      { x: 24.5, y: 3, z: 7 },
+      { x: 15, y: 5.2, z: 17.8 }
     ],
     tour: [
       [8.6, -5, 90, 0], [5, -5, 90, 1.5], [0, -4, 90, 2], [0, -4, 0, 1.5], [0, -10.5, 0, 2.5], [0, -14, 0, 2],
-      [0, -14, 180, 2], [0, -6, 180, 3], [4, -1, 180, 2.5], [4, 2.8, 180, 2], [4, 2.8, -90, 1], [8, 2.8, -90, 1.5],
-      [12, 4, -90, 1.5], [12, 4, 90, 2], [4, 2.8, 90, 3], [4, 4.8, 90, 1], [-4.8, 4.8, 90, 4], [-4.8, 4.8, 180, 1],
-      [-4.8, 10.8, 180, 4], [-4.8, 10.8, -90, 1], [0, 10.8, -90, 2], [0, 10.8, 180, 1], [0, 15, 180, 2.5],
-      [0, 15, 0, 2], [-0.8, 10.8, 0, 2], [-0.8, 7.5, 0, 2], [-0.8, 7.5, 180, 2], [-0.8, 10.8, 180, 2],
-      [-0.8, 10.8, -90, 1], [4, 10.8, -90, 2], [7, 10.8, -90, 1.5], [10, 12, -90, 2], [10, 12, 90, 2],
-      [4, 10.8, 90, 3], [4, 10.8, 0, 1], [4, 8, 0, 1.5], [4, 3, 0, 3], [4, -3, 0, 3], [0, -6, 45, 2.5],
-      [0, -8, 0, 2], [0, -8, 0, 3]
+      [0, -14, 180, 2], [0, -4.8, 180, 3.5], [0, -4.8, 90, 1], [-11.4, -4.8, 90, 4], [-11.4, -4.8, 180, 1.5],
+      [-11.4, 1.4, 180, 2.5], [-9.7, 3.9, -145, 1.5], [-6.4, 5, -108, 1.5], [-4.8, 4.8, -90, 1], [4, 4.8, -90, 3.5],
+      [4, 4.8, 0, 1], [4, 2.8, 0, 1], [4, 2.8, -90, 1], [8, 2.8, -90, 1.5], [12, 5.2, -90, 1.5],
+      [22, 5.2, -90, 3.5], [22, 5.2, 0, 1.5], [22, 5.2, 180, 2], [21.2, 8, 180, 1.5], [21.2, 13.6, 180, 2],
+      [21.2, 17.8, 180, 1.5], [21.2, 17.8, 90, 1], [12.6, 17.8, 90, 3], [9.9, 16.9, 72, 1.2], [9, 14.8, 22, 1.2],
+      [9, 12.4, 0, 1.2], [9, 12.4, 90, 1], [6.6, 10.8, 90, 1.5], [4, 10.8, 90, 1], [-0.8, 10.8, 90, 2],
+      [0, 10.8, 180, 1], [0, 15, 180, 2.5], [0, 15, 0, 2], [-0.8, 10.8, 0, 2], [-0.8, 7.5, 0, 2], [-0.8, 7.5, 180, 2],
+      [-0.8, 10.8, 180, 2], [-0.8, 10.8, -90, 1], [4, 10.8, -90, 2], [4, 10.8, 0, 1], [4, 8, 0, 1.5], [4, 3, 0, 3],
+      [4, -3, 0, 3], [0, -6, 45, 2.5], [0, -8, 0, 2], [0, -8, 0, 3]
     ]
   });
 };

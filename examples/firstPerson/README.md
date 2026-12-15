@@ -50,8 +50,8 @@ found.
 
 From the repo root, `npm run run-example -- firstPerson [key=value ...]` builds, sideloads and
 launches it on your Roku (see the `rokubot-examples` skill). On a Roku Ultra at Medium quality its
-tour runs at about 20-29 fps depending on the level (the ship fastest, the command deck slowest);
-on an Express at Low, about 15 fps in the hangar.
+tour runs at about 18-21 fps depending on the level; on an Express at Low, about 15 fps in the
+hangar (measured before the levels grew).
 
 ## Controls
 
@@ -115,16 +115,19 @@ the game's data from it: the level's `title`, `objective` and `tour` properties,
 the player's `spawn`, the `exit` (the room that ends it), the `light`s and `ambient` light, the
 enemies (`drone`, `rammer`, `heavy`), `pickup`s (health packs, ammo crates, keycards, regen
 stations, guns and boxes of one gun's ammo), locked `door`s and `prop`s (a still model, `Prop`:
-your shuttle, `src/models/starfighter.obj`). Rooms whose properties say `"space": true` are
-untextured sky rooms outside the hull, so the skybox shows past the launch pad's railing;
-`"solid": true` closes a room like one (the low plinth under the hangar's shuttle, so nothing
-walks through the model); `"sky": true` leaves a room's ceiling open (the hangar and the habitat's atrium).
+your shuttle, `src/models/starfighter.obj`; static and idle like thirdPerson's houses, its mesh
+drawn as an impostor). Rooms whose properties say `"space": true` are
+untextured sky rooms outside the hull, so the skybox shows past the launch pad's and docking bay's railings and the command deck's windows;
+`"solid": true` closes a room like one (the low plinth under your shuttle in the hangar's
+docking bay, so nothing walks through the model); `"sky": true` leaves a room's ceiling open (the hangar, and the habitat's atrium and observatory dome).
 
 All six are built by the engine's `bge-rooms` tool: `npm run levels` runs
 `node ../../tools/rooms/cli.mjs build tools/levels/<id>.js -o src/levels/<id>.rooms.json` for each.
-`tools/levels/<id>.js` describes each in rectangles with the tool's level-script helpers (rooms,
+`tools/levels/<id>.js` describes each with the tool's level-script helpers (rooms,
 areas with crates, consoles and pillars cut out of them, flights of stairs, windows and wall
-decals) and ends with `shipLevel()` (`tools/ship-objects.js`), which turns the level's player
+decals, polygons) and `tools/ship-objects.js`' shapes (`octagon()`, `roundRoom()` with flat sides
+facing the compass points for doors, and `curvedHall()`, a ring's slice in a few rooms), and ends
+with `shipLevel()` (`tools/ship-objects.js`), which turns the level's player
 start, lights, drones, pickups, doors and tour into the file's objects and properties.
 `npm run validate` checks each file is what its script builds. Props sit against walls where
 they can: one in the middle of a room cuts it into four rooms, and the walls stage pays for each

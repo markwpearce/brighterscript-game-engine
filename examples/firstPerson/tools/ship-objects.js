@@ -37,6 +37,120 @@ const COLORS = ['red', 'blue', 'yellow'];
 // the still models main.bs loads for props
 const PROPS = ['starfighter'];
 
+// Whether (x, z) is inside an outline (any polygon, by crossings)
+function insideOutline(x, z, outline) {
+  let inside = false;
+  for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
+    const [xi, zi] = outline[i];
+    const [xj, zj] = outline[j];
+    if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+const SIDES8 = ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'];
+
+// The `edges` of a poly from options by side name ({n: {...}, se: {...}}), given which edge
+// index faces each side.
+function edgesBySide(sideIndex, bySide) {
+  const edges = [];
+  for (const [side, edgeOpts] of Object.entries(bySide || {})) {
+    if (sideIndex[side] === undefined) {
+      throw new Error(`no ${side} side`);
+    }
+    edges.push({ index: sideIndex[side], ...edgeOpts });
+  }
+  return edges.sort((a, b) => a.index - b.index);
+}
+
+// An octagonal room: rect with each corner cut `cut` metres back along both sides. Its n, e, s
+// and w sides lie on the rect's, so square-on doors join them; opts.sides ({n, ne, ..., nw}:
+// edge options, e.g. {tex: ...} becomes wallTexture) styles each side.
+function octagon(lib, name, rect, cut, opts = {}) {
+  const [x0, z0, x1, z1] = [Math.min(rect[0], rect[2]), Math.min(rect[1], rect[3]), Math.max(rect[0], rect[2]), Math.max(rect[1], rect[3])];
+  const points = [[x0 + cut, z0], [x1 - cut, z0], [x1, z0 + cut], [x1, z1 - cut], [x1 - cut, z1], [x0 + cut, z1], [x0, z1 - cut], [x0, z0 + cut]];
+  const sideIndex = {};
+  SIDES8.forEach((side, i) => { sideIndex[side] = i; });
+  const { sides, ...rest } = opts;
+  return lib.poly(name, points, withEdges(rest, edgesBySide(sideIndex, styleEdges(sides))));
+}
+
+// A round room: a `count`-sided polygon (a multiple of 4, 8 or more) round (cx, cz) whose flat
+// sides face north, east, south and west `apothem` metres out, so square-on doors join them
+// there. opts.sides styles those four sides ({n, e, s, w}), opts.wall the rest.
+function roundRoom(lib, name, cx, cz, apothem, count, opts = {}) {
+  if (count % 4 !== 0 || count < 8) {
+    throw new Error(`${name}: a round room's side count is a multiple of 4, 8 or more`);
+  }
+  const radius = apothem / Math.cos(Math.PI / count);
+  const points = [];
+  // edge i runs between vertices i and i + 1; edge 0 faces north (-z)
+  for (let i = 0; i < count; i++) {
+    const a = -Math.PI / 2 - Math.PI / count + (2 * Math.PI * i) / count;
+    points.push([cx + radius * Math.cos(a), cz + radius * Math.sin(a)]);
+  }
+  const quarter = count / 4;
+  const sideIndex = { n: 0, e: quarter, s: 2 * quarter, w: 3 * quarter };
+  const { sides, ...rest } = opts;
+  return lib.poly(name, points, withEdges(rest, edgesBySide(sideIndex, styleEdges(sides))));
+}
+
+// A curved hall: a ring's slice round (cx, cz) between radii r0 and r1, from angle `from` to `to`
+// degrees (0 east, 90 south, 180 west, 270 north; either way round), as `segments` rooms named
+// "<name> 1" on. Ends on a compass angle are square, so square-on rooms join them. opts.outer
+// and opts.inner: edge options for the curve's outer and inner walls.
+function curvedHall(lib, name, cx, cz, r0, r1, from, to, segments, opts = {}) {
+  const { outer, inner, ...rest } = opts;
+  const at = (r, deg) => [cx + r * Math.cos((deg * Math.PI) / 180), cz + r * Math.sin((deg * Math.PI) / 180)];
+  const out = [];
+  for (let i = 0; i < segments; i++) {
+    const a = from + ((to - from) * i) / segments;
+    const b = from + ((to - from) * (i + 1)) / segments;
+    // wound from `from` to `to`, so either way round: the format accepts both windings
+    const points = [at(r0, a), at(r1, a), at(r1, b), at(r0, b)];
+    const edges = [];
+    const style = styleEdges({ outer, inner });
+    if (style.outer) {
+      edges.push({ index: 1, ...style.outer });
+    }
+    if (style.inner) {
+      edges.push({ index: 3, ...style.inner });
+    }
+    out.push(lib.poly(`${name} ${i + 1}`, points, withEdges(rest, edges)));
+  }
+  return out;
+}
+
+// poly() options with edges only if there are any (a holed poly takes none)
+function withEdges(opts, edges) {
+  return edges.length ? { ...opts, edges } : opts;
+}
+
+// Edge options with `tex` (as deco takes it) as the format's wallTexture
+function styleEdges(bySide) {
+  const out = {};
+  for (const [side, o] of Object.entries(bySide || {})) {
+    if (!o) {
+      continue;
+    }
+    const { tex, w, h, ...rest } = o;
+    const edge = { ...rest };
+    if (tex) {
+      edge.wallTexture = tex;
+    }
+    if (w) {
+      edge.wallTileWidth = w;
+    }
+    if (h) {
+      edge.wallTileHeight = h;
+    }
+    out[side] = edge;
+  }
+  return out;
+}
+
 function shipLevel(lib, level) {
   const { object, properties } = lib;
   const defaults = level.defaults || {};
@@ -49,9 +163,7 @@ function shipLevel(lib, level) {
   const roomAt = (x, y, z) => {
     let best;
     for (const r of rooms) {
-      const xs = r.outline.map((p) => p[0]);
-      const zs = r.outline.map((p) => p[1]);
-      if (x > Math.min(...xs) && x < Math.max(...xs) && z > Math.min(...zs) && z < Math.max(...zs) && y > r.floor && y < r.ceiling && !isSpace(r)) {
+      if (insideOutline(x, z, r.outline) && y > r.floor && y < r.ceiling && !isSpace(r)) {
         if (!best || r.floor > best.floor) {
           best = r;
         }
@@ -173,4 +285,4 @@ function shipLevel(lib, level) {
   return { unitsPerMetre: 32, textures, defaults };
 }
 
-module.exports = { shipLevel };
+module.exports = { shipLevel, octagon, roundRoom, curvedHall };

@@ -1,8 +1,10 @@
-// Level 5: the reactor. Up the turbine access into a pipe-lined access corridor, with a pump room
-// off it, then down steps into the sunken reactor chamber: the glowing core in the middle,
-// coolant tanks in the far corners, a raised control platform up a flight of stairs on the west
-// wall. The coolant tunnel behind the core leads to the transit lift (the exit), up to command.
-const { shipLevel } = require('../ship-objects.js');
+// Level 5: the reactor. Up the turbine access into a pipe-lined access corridor, with an octagonal
+// generator hall west of it and a pump room east, then down steps into the sunken reactor
+// chamber: the glowing core in the middle, coolant tanks in the far corners, a raised control
+// platform up a flight of stairs on the west wall, and a curved coolant loop bowing out of the
+// east wall and back. The coolant tunnel behind the core, past a round valve room, leads to the
+// transit lift (the exit), up to command.
+const { shipLevel, octagon, curvedHall, roundRoom } = require('../ship-objects.js');
 
 module.exports = (lib) => {
   const { room, area, stairs } = lib;
@@ -18,6 +20,13 @@ module.exports = (lib) => {
       { side: 'w', from: -6, to: -4, tex: 'panel', h: 3 },
       { side: 'e', from: -3, to: -2.4, tex: 'warn', h: 3 }
     ]
+  });
+
+  // the generator hall, an octagon west of the corridor
+  room('generator door', [-1, -3, -0.6, -1.4], { floor: 0, ceiling: 2.5, ...door });
+  octagon(lib, 'generator hall', [-10.4, -7, -1, 1.4], 2.4, {
+    floor: 0, ceiling: 4, wall: 'rust', floorTex: 'plate', ceilingTex: 'ceil', tile: [2, 2],
+    sides: { n: { tex: 'pump', w: 2.4 }, s: { tex: 'pump', w: 2.4 }, w: { tex: 'dials', h: 2 }, nw: { tex: 'pipes' }, sw: { tex: 'pipes' } }
   });
 
   // the pump room, east of the corridor
@@ -49,18 +58,29 @@ module.exports = (lib) => {
     deco: [
       { side: 'w', from: -18.6, to: -16.6, tex: 'dials', h: 2.5 },
       { side: 'e', from: -18, to: -17.4, tex: 'amber', h: 8 },
-      { side: 'e', from: -12, to: -11.4, tex: 'amber', h: 8 },
+      { side: 'e', from: -15.4, to: -14.8, tex: 'amber', h: 8 },
       { side: 'n', from: -2, to: -1.4, tex: 'amber', h: 8 },
       { side: 'n', from: 3.4, to: 4, tex: 'amber', h: 8 }
     ]
   });
   stairs('platform stairs', [-6, -14, -4.6, -11], 'n', chamberFloor, 3, { ceiling: 7, wall: 'rust', floorTex: 'grate', ceilingTex: 'ceil' });
 
-  // behind the core: the coolant tunnel to the transit lift
+  // the coolant loop: a half ring bowing out of the chamber's east wall and back in
+  const loop = { floor: chamberFloor, ceiling: chamberFloor + 2.8, wall: 'pipesH', floorTex: 'grate', ceilingTex: 'ceil', tile: [2.4, 2.8] };
+  room('loop north door', [8, -21.4, 8.4, -19.8], { floor: chamberFloor, ceiling: chamberFloor + 2.5, ...door });
+  room('loop south door', [8, -12.2, 8.4, -10.6], { floor: chamberFloor, ceiling: chamberFloor + 2.5, ...door });
+  curvedHall(lib, 'coolant loop', 8.4, -16, 3.6, 5.6, 90, -90, 6, { ...loop, outer: { tex: 'pipes', w: 1.6, h: 3 } });
+
+  // behind the core: the coolant tunnel to the transit lift, a round valve room off its west side
   room('tunnel door', [0, -24, 2, -23.6], { floor: chamberFloor, ceiling: chamberFloor + 2.5, ...door });
   room('coolant tunnel', [-0.2, -31, 2.2, -24], {
-    floor: chamberFloor, ceiling: chamberFloor + 2.8, wall: 'pipesH', floorTex: 'grate', ceilingTex: 'ceil', tile: [2.4, 2.8],
-    deco: [{ side: 'w', from: -28, to: -27.4, tex: 'warn', h: 2.8 }]
+    ...loop,
+    deco: [{ side: 'e', from: -28, to: -27.4, tex: 'warn', h: 2.8 }]
+  });
+  room('valve door', [-0.6, -28.3, -0.2, -26.7], { floor: chamberFloor, ceiling: chamberFloor + 2.5, ...door });
+  roundRoom(lib, 'valve room', -4.1, -27.5, 3.5, 12, {
+    floor: chamberFloor, ceiling: chamberFloor + 3.5, wall: 'rust', floorTex: 'plate', ceilingTex: 'ceil', tile: [2, 2],
+    sides: { n: { tex: 'dials', h: 2 }, w: { tex: 'tank', w: 1, h: 2 }, s: { tex: 'panel', h: 3 } }
   });
   room('transit lift', [0, -33.6, 2, -31], { floor: chamberFloor, ceiling: chamberFloor + 2.8, ...lift });
 
@@ -85,7 +105,11 @@ module.exports = (lib) => {
       { x: -4.8, y: 2.6, z: -16.3, radius: 7, color: 'FFD8A0', intensity: 1.1 },
       { x: 5, y: 5, z: -12, radius: 9, color: 'FF9040', intensity: 0.9 },
       { x: 1, y: 1.4, z: -27.5, radius: 7, color: 'FF3020', intensity: 1.5 },
-      { x: 1, y: 1.4, z: -32.3, radius: 6, color: '60FFB0', intensity: 1.4 }
+      { x: 1, y: 1.4, z: -32.3, radius: 6, color: '60FFB0', intensity: 1.4 },
+      { x: -5.7, y: 3.4, z: -2.8, radius: 9, color: 'FFB060', intensity: 1.2 },
+      { x: 12.4, y: 1.4, z: -13.4, radius: 6, color: '60E0FF', intensity: 1.2 },
+      { x: 12.4, y: 1.4, z: -18.6, radius: 6, color: 'FF8030', intensity: 1.1 },
+      { x: -4.1, y: 2.2, z: -27.5, radius: 7, color: 'FF3020', intensity: 1.3 }
     ],
     pickups: [
       // the level's crew log (src/source/Comms/CrewLogs.bs)
@@ -95,10 +119,15 @@ module.exports = (lib) => {
       { type: 'regen', x: -5.2, z: -17.8, floor: 0.5 },
       { type: 'ammo', x: 6.5, z: -20, floor: -1 },
       { type: 'health', x: 1, z: -26, floor: -1 },
+      { type: 'ammo', x: -9, z: -2.8 },
+      { type: 'health', x: -5.7, z: 0.6 },
+      { type: 'health', x: 13, z: -16, floor: -1 },
+      { type: 'ammo', x: -6.8, z: -27.5, floor: -1 },
       // boxes of one gun's ammo
       { type: 'ammo', weapon: 'machinegun', x: 1, z: -5 },
       { type: 'ammo', weapon: 'rifle', x: -3, z: -12, floor: -1 },
-      { type: 'ammo', weapon: 'shotgun', x: 5, z: -4 }
+      { type: 'ammo', weapon: 'shotgun', x: 5, z: -4 },
+      { type: 'ammo', weapon: 'machinegun', x: 10.7, z: -20, floor: -1 }
     ],
     drones: [
       { x: 1, y: 1.8, z: -5, type: 'rammer' },
@@ -108,14 +137,23 @@ module.exports = (lib) => {
       { x: -2, y: 3.5, z: -21 },
       { x: 4, y: 4, z: -21 },
       { x: -4.8, y: 2.8, z: -16.3 },
-      { x: 1, y: 0.6, z: -28, type: 'rammer' }
+      { x: 1, y: 0.6, z: -28, type: 'rammer' },
+      { x: -5.7, y: 2.4, z: -4.6 },
+      { x: -8.6, y: 1.6, z: -1, type: 'rammer' },
+      { x: 12.4, y: 0.8, z: -14 },
+      { x: 11.4, y: 0.6, z: -19.4, type: 'rammer' },
+      { x: -4.1, y: -0.25, z: -28.6, type: 'heavy' }
     ],
     tour: [
-      [1, 1.6, 0, 0], [1, -5.2, 0, 3], [1, -5.2, -90, 1.5], [5.5, -5, -90, 2], [5.5, -5, 90, 2],
+      [1, 1.6, 0, 0], [1, -2.2, 0, 2], [1, -2.2, 90, 1], [-5.7, -2.2, 90, 3], [-5.7, -2.2, -90, 2],
+      [1, -2.2, -90, 3], [1, -2.2, 0, 1], [1, -5.2, 0, 1.5], [1, -5.2, -90, 1.5], [5.5, -5, -90, 2], [5.5, -5, 90, 2],
       [1, -5.2, 90, 2], [1, -5.2, 0, 1], [1, -11, 0, 2.5], [1, -11, 45, 1.5], [-3.5, -12.5, 90, 2],
       [-5.3, -12.5, 0, 1.2], [-5.3, -16.3, 0, 3], [-5.3, -16.3, -90, 1.5], [-3, -20, 0, 2.5],
-      [1, -22, -90, 2], [5, -19, 180, 2], [5, -12, 180, 2.5], [5, -12, 0, 2], [5, -19, 0, 2.5],
-      [1, -22.6, 0, 2], [1, -32.3, 0, 4], [1, -32.3, 180, 2]
+      [1, -22, -90, 2], [5, -19, 180, 2], [5, -12, 180, 2.5], [7.2, -11.4, -105, 1], [8.4, -11.4, -90, 0.8],
+      [10.7, -12, -75, 1.2], [12.4, -13.7, -45, 1.2], [13, -16, -15, 1.2], [12.4, -18.3, 15, 1.2], [10.7, -20, 45, 1.2],
+      [8.4, -20.6, 75, 1.2], [6.5, -20.6, 90, 1], [1, -22.6, 70, 2.7], [1, -22.6, 0, 1], [1, -27.5, 0, 2.2],
+      [1, -27.5, 90, 1], [-4.1, -27.5, 90, 2.5], [-4.1, -27.5, -90, 2], [1, -27.5, -90, 2.5], [1, -27.5, 0, 1],
+      [1, -32.3, 0, 2.5], [1, -32.3, 180, 2]
     ]
   });
 };
