@@ -49,7 +49,7 @@ module.exports = (lib) => {
   room('lounge door', [8.5, -3, 8.9, -1.4], { floor: 0, ceiling: 2.6, ...door });
   roundRoom(lib, 'observation lounge', 13.3, -2.2, 4.4, 12, {
     floor: 0, ceiling: 4, wall: 'wall', floorTex: 'floor', ceilingTex: 'lightCeil', tile: [2, 4],
-    sides: { e: { openingBottom: 0.8, openingTop: 3.4 }, n: { tex: 'screen' }, s: { tex: 'blue' } }
+    sides: { e: { openingBottom: 0.8, openingTop: 3.4, glassTexture: 'glass' }, n: { tex: 'screen' }, s: { tex: 'blue' } }
   });
   room('space east', [17.7, -18, 40, 20], { floor: -20, ceiling: 20, sky: true, space: true });
 
