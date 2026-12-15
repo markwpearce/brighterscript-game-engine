@@ -20,7 +20,7 @@ reading/editing its source.
 - brs-desktop (the simulator, `--host 127.0.0.1 --password rokudev`): rokubot's `sideload` and
   `screenshot` use the web installer on port 80 only. If the simulator's installer is on another
   port (`services.webPort` in its settings), `sideload`/`screenshot` fail with a 404 or
-  `ECONNREFUSED 127.0.0.1:80` while ECP still works. Start it from `~/redspace/roku/brs-desktop`
+  `ECONNREFUSED 127.0.0.1:80` while ECP still works. Start it from your brs-desktop checkout
   with `npm start -- -w 80` (this saves the port in its settings), or `npm start -- -o <zip>` to
   open a zip with no installer (no screenshots then).
 - rokubot needs its `dist/` built — `npm install` at the repo root handles this automatically
