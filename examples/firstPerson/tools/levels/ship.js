@@ -193,7 +193,7 @@ module.exports = (lib) => {
     },
     // your shuttle on the pad, nose out to space (nothing stops you walking through it: walking
     // onto the pad once the drones are down ends the level)
-    props: [{ model: 'starfighter', x: 0, z: -18.5, yaw: 0, lift: 0.45 }],
+    props: [{ model: 'starfighter', x: 0, z: -18.5, yaw: 0, lift: 0.4 }],
     player: { x: 8.6, z: -5, heading: 90 },
     exit: 'launch pad',
     ambient: { color: '8090B0', intensity: 0.28 },

@@ -21,7 +21,7 @@ module.exports = (lib) => {
     sides: { s: { openingBottom: 1 } },
     blocks: [
       // under your shuttle: solid, so nothing walks or flies through the model
-      { name: 'shuttle plinth', rect: [-2, 10.9, 4.4, 16.1], top: 0.2, wall: 'hazard', w: 2, h: 0.2, topTex: 'crateTop', properties: { solid: true } }
+      { name: 'shuttle plinth', rect: [-2, 11.4, 4.4, 16.8], top: 0.2, wall: 'hazard', w: 2, h: 0.2, topTex: 'crateTop', properties: { solid: true } }
     ],
     deco: [
       { side: 'n', from: -2.4, to: -1.9, tex: 'strip', h: 6 },
@@ -110,7 +110,7 @@ module.exports = (lib) => {
       liftWall: 'tile339', pad: 'teleport_light', strip: 'lightstripe2'
     },
     // your shuttle, nose to space, on its plinth in the docking bay; you start beside it
-    props: [{ model: 'starfighter', x: 1.2, z: 13.5, yaw: 180, lift: 0.45 }],
+    props: [{ model: 'starfighter', x: 1.2, z: 13.5, yaw: 180, lift: 0.4 }],
     player: { x: -4.2, z: 13.2, heading: -20 },
     exit: 'freight lift',
     ambient: { color: '8090B0', intensity: 0.42 },
@@ -158,7 +158,7 @@ module.exports = (lib) => {
       { x: 8, y: 4.8, z: -16.6, type: 'rammer' }
     ],
     tour: [
-      [-4.2, 13.2, -20, 0], [-4.2, 13.2, -150, 2], [-4.2, 13.2, -20, 2], [1.2, 9, 0, 2], [1.2, 5.5, 0, 1.5], [1.2, -1.5, 0, 3], [1.2, -1.5, 60, 1.5],
+      [-4.2, 13.2, -20, 0], [-4.2, 13.2, -150, 2], [-4.2, 13.2, -20, 2], [-4.2, 10.4, 0, 1], [1.2, 9, 0, 1.5], [1.2, 5.5, 0, 1.5], [1.2, -1.5, 0, 3], [1.2, -1.5, 60, 1.5],
       [-7.2, -2.2, 90, 3], [-10.4, -2.2, 90, 2], [-14, -2.4, 90, 2], [-14, -2.4, -90, 2], [-11.2, -2.2, 0, 1.5], [-11.2, -5.4, 0, 1.5],
       [-10, -7.6, -90, 2], [-7.2, -7.6, -90, 1.5], [-7.2, -2.2, -90, 2], [-1.4, -2.2, -90, 2.5], [-1.4, -10.4, 0, 3], [-1.4, -10.4, -90, 1.5], [6, -6, -90, 2.5],
       [9.4, -6, -90, 1.5], [9.4, -6, 0, 1], [9.4, -13.2, 0, 3], [9.4, -13.2, 90, 1.5], [0, -13.2, 90, 3.5], [0, -13.2, 0, 1],
