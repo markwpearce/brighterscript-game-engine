@@ -73,8 +73,8 @@ The pane fills the opening's height range and is drawn from both rooms, over wha
 through it; sprites and models behind it draw under it. It takes the edge's wall tile size and
 fit. Either room's edge setting it glazes the opening. Bodies can't pass it and `raycast()`
 stops at it (a shot hits the pane), but `hasLineOfSight()` sees through unless its options set
-`stopsAtGlass`. On an edge with no
-opening it does nothing, and the build tool warns. A level without glass pays nothing for it.
+`stopsAtGlass`. On an edge with no opening it does nothing, and the build tool warns. A level
+without glass pays nothing for it.
 
 An object has `type`, and optionally `id`, `name`, `x`/`y`/`z` (metres, default 0), `heading`
 (radians, 0 faces -z), `room` (a room's name or id) and `properties`. The engine understands
