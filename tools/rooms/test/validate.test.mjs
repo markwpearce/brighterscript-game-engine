@@ -108,3 +108,29 @@ test('wallTextureFit keys and values match case exactly, as the engine checks th
   assert.deepEqual(validateLevel({ rooms: [{ ...room, wallTextureFit: { verticalFit: 'Repeat' } }] }).errors,
     ['room "a": unknown wallTextureFit.verticalFit "Repeat"']);
 });
+
+test('an edge\'s glassTexture is checked like its wallTexture and counts as used', () => {
+  const room = (x, edges) => ({ name: `r${x}`, outline: [[x, 0], [x + 4, 0], [x + 4, -4], [x, -4]], floor: 0, ceiling: 3, edges });
+  const data = { textures: { glass: 'g.png' }, rooms: [room(0, [{ index: 1, glassTexture: 'nope' }]), room(4, [{ index: 3, glassTexture: 7 }])] };
+  assert.deepEqual(validateLevel(data).errors, ['room "r0" edge 1: unknown glassTexture "nope"', 'room "r4" edge 3: glassTexture must be a texture name']);
+  data.rooms[0].edges[0].glassTexture = 'glass';
+  data.rooms[1].edges = [];
+  assert.deepEqual(validateLevel(data).errors, []);
+  assert.ok(textureNamesUsed(data).has('glass'));
+});
+
+test('glass on an edge with no opening is a warning, not an error', () => {
+  const room = (x, edges) => ({ name: `r${x}`, outline: [[x, 0], [x + 4, 0], [x + 4, -4], [x, -4]], floor: 0, ceiling: 3, edges });
+  // r0's edge 1 (x 4) meets r4's edge 3; its edge 3 (x 0) is a plain wall
+  const data = { unitsPerMetre: 32, rooms: [room(0, [{ index: 1, glassTexture: 'glass' }, { index: 3, glassTexture: 'glass' }]), room(4, [])] };
+  const result = validateLevel(data);
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.warnings, ['room "r0" edge 3: glassTexture on an edge with no opening']);
+  // the other room listed the other way round still joins it
+  data.rooms[1].outline = [...data.rooms[1].outline].reverse();
+  assert.deepEqual(validateLevel(data).warnings, ['room "r0" edge 3: glassTexture on an edge with no opening']);
+  // nor across rooms whose heights don't overlap
+  data.rooms[1].floor = 5;
+  data.rooms[1].ceiling = 8;
+  assert.equal(validateLevel(data).warnings.length, 2);
+});

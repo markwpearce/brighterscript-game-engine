@@ -14,7 +14,7 @@ import { liesAlong, TOLERANCE } from './shapes.mjs';
 
 const ROOM_FIELDS = ['floor', 'ceiling', 'wallTexture', 'floorTexture', 'ceilingTexture', 'sky', 'wallTileWidth', 'wallTileHeight', 'wallTextureFit'];
 const DEFAULT_FIELDS = ['wallTexture', 'floorTexture', 'ceilingTexture', 'wallTileWidth', 'wallTileHeight'];
-const EDGE_FIELDS = ['openingBottom', 'openingTop', 'solid', 'wallTexture', 'wallTileWidth', 'wallTileHeight', 'wallTextureFit'];
+const EDGE_FIELDS = ['openingBottom', 'openingTop', 'solid', 'wallTexture', 'glassTexture', 'wallTileWidth', 'wallTileHeight', 'wallTextureFit'];
 const HEADROOM = 3;
 const TEXTURE_PREFIX = 'texture:';
 

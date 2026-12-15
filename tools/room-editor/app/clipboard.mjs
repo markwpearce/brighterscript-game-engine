@@ -52,8 +52,10 @@ function withTextures(data, clip) {
       }
     }
     for (const edge of room.edges || []) {
-      if (edge && typeof edge.wallTexture === 'string') {
-        names.add(edge.wallTexture);
+      for (const field of ['wallTexture', 'glassTexture']) {
+        if (edge && typeof edge[field] === 'string') {
+          names.add(edge[field]);
+        }
       }
     }
   }

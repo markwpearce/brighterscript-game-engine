@@ -171,7 +171,7 @@ module.exports = (lib) => {
     edges: [
       { index: 1, ...displays },
       { index: 2, ...console },
-      { index: 3, openingBottom: bridgeFloor + 1, openingTop: bridgeFloor + 2.5 },
+      { index: 3, openingBottom: bridgeFloor + 1, openingTop: bridgeFloor + 2.5, glassTexture: 'glass' },
       { index: 4, ...console },
       { index: 5, ...displays }
     ]
@@ -182,6 +182,7 @@ module.exports = (lib) => {
     objective: 'Clear the freighter of drones, then get back to your shuttle on the launch pad',
     defaults: { wallTileWidth: 2.5, wallTileHeight: 2.5, floorTileSize: 2, ceilingTileSize: 2 },
     textures: {
+      glass: 'glass',
       hull: 'tile319', wall: 'tile186', trim: 'tile197', stairSide: 'tile181', hazard: 'tile30',
       hatch: 'bigdoor22', crateG: 'bigdoor5',
       pipes: 'tile505', pump: 'tile504', core: 'lightsquare2',
