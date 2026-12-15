@@ -26,5 +26,6 @@
 | `src/sounds/pickup_health.wav`, `pickup_ammo.wav`, `pickup_key.wav`, `regen.wav`, `door_open.wav`, `door_locked.wav` (synthesised by `tools/make-pickup-sounds.js`), `tools/make-pickup-sounds.js` | - | made for this repo | - |
 | `remote-assets/music/*.mp3` (downloaded at runtime; see [remote-assets/music/CREDITS.md](remote-assets/music/CREDITS.md)), `tools/build-music.js` | Alexandr Zhelanov, Oscmic | CC-BY 3.0 | [Techno Space](https://opengameart.org/content/techno-space), [Space Ambient](https://opengameart.org/content/space-ambient) |
 | `src/sounds/log_open.wav` (`beacon_5.wav`, mono 16 kHz) | dklon | CC-BY 3.0 | [Beacons](https://opengameart.org/content/beacons) |
-| `src/sounds/comms_open.wav`, `archon_static.wav` (synthesised by `tools/make-comms-sounds.js`), `tools/make-comms-sounds.js` | - | made for this repo | - |
+| `src/sounds/radio_noise.wav` (`radio_noise_loop.wav`, edited, first 8 s, mono 16 kHz) | XeonFolf | CC0 | [Radio Noise](https://opengameart.org/content/radio-noise-1) |
+| `src/sounds/archon_radio.wav` (`alienradio.mp3`, edited, first 8 s, mono 16 kHz) | Erich Izdepski | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) | [Alien Radio](https://opengameart.org/content/alien-radio) |
 | `src/fonts/SquadaOne-Regular.ttf` (licence in `src/fonts/SquadaOne-OFL.txt`) | Admix Designs | [SIL OFL 1.1](https://openfontlicense.org) | [Squada One](https://fonts.google.com/specimen/Squada+One) |
