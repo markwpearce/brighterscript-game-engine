@@ -108,7 +108,7 @@ function curvedHall(lib, name, cx, cz, r0, r1, from, to, segments, opts = {}) {
   for (let i = 0; i < segments; i++) {
     const a = from + ((to - from) * i) / segments;
     const b = from + ((to - from) * (i + 1)) / segments;
-    // clockwise from above either way: the format accepts both windings
+    // wound from `from` to `to`, so either way round: the format accepts both windings
     const points = [at(r0, a), at(r1, a), at(r1, b), at(r0, b)];
     const edges = [];
     const style = styleEdges({ outer, inner });

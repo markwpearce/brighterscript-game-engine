@@ -50,8 +50,8 @@ found.
 
 From the repo root, `npm run run-example -- firstPerson [key=value ...]` builds, sideloads and
 launches it on your Roku (see the `rokubot-examples` skill). On a Roku Ultra at Medium quality its
-tour runs at about 20-29 fps depending on the level (the ship fastest, the command deck slowest);
-on an Express at Low, about 15 fps in the hangar.
+tour runs at about 18-21 fps depending on the level; on an Express at Low, about 15 fps in the
+hangar (measured before the levels grew).
 
 ## Controls
 
@@ -117,9 +117,9 @@ enemies (`drone`, `rammer`, `heavy`), `pickup`s (health packs, ammo crates, keyc
 stations, guns and boxes of one gun's ammo), locked `door`s and `prop`s (a still model, `Prop`:
 your shuttle, `src/models/starfighter.obj`; static and idle like thirdPerson's houses, its mesh
 drawn as an impostor). Rooms whose properties say `"space": true` are
-untextured sky rooms outside the hull, so the skybox shows past the launch pad's railing;
+untextured sky rooms outside the hull, so the skybox shows past the launch pad's and docking bay's railings and the command deck's windows;
 `"solid": true` closes a room like one (the low plinth under your shuttle in the hangar's
-docking bay, so nothing walks through the model); `"sky": true` leaves a room's ceiling open (the hangar and the habitat's atrium).
+docking bay, so nothing walks through the model); `"sky": true` leaves a room's ceiling open (the hangar, and the habitat's atrium and observatory dome).
 
 All six are built by the engine's `bge-rooms` tool: `npm run levels` runs
 `node ../../tools/rooms/cli.mjs build tools/levels/<id>.js -o src/levels/<id>.rooms.json` for each.
