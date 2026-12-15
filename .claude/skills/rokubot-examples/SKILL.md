@@ -17,6 +17,12 @@ reading/editing its source.
   vars. Do not `source .env`, `export ROKU_HOST=...`, or otherwise reference those variables in a
   shell command: reading `.env` is blocked by a harness-level guardrail (even a value-free `grep`
   for the key names gets denied), and it's unnecessary.
+- brs-desktop (the simulator, `--host 127.0.0.1 --password rokudev`): rokubot's `sideload` and
+  `screenshot` use the web installer on port 80 only. If the simulator's installer is on another
+  port (`services.webPort` in its settings), `sideload`/`screenshot` fail with a 404 or
+  `ECONNREFUSED 127.0.0.1:80` while ECP still works. Start it from `~/redspace/roku/brs-desktop`
+  with `npm start -- -w 80` (this saves the port in its settings), or `npm start -- -o <zip>` to
+  open a zip with no installer (no screenshots then).
 - rokubot needs its `dist/` built — `npm install` at the repo root handles this automatically
   now (it has a `prepare` script as of rokubot 0.1.1+). If `node_modules/rokubot/dist` is ever
   missing, `cd node_modules/rokubot && npm install && npm run build`.
