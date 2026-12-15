@@ -112,8 +112,84 @@ test('a paste into another level brings the textures it names, without replacing
   const to = ops.newLevel();
   to.textures = { stone: 'other/stone.png' };
   pasteClip(to, clip, [5, 0]);
-  assert.deepEqual(to.textures, { stone: 'other/stone.png', brick: 'textures/brick.png' });
+  assert.deepEqual(to.textures, { stone: 'other/stone.png', brick: 'textures/brick.png', 'stone 2': 'textures/stone.png' });
+  assert.equal(to.rooms[1].wallTexture, 'brick');
+  assert.equal(to.rooms[1].floorTexture, 'stone 2');
   ok(to);
+});
+
+test('a paste into a level in another folder moves the texture paths to it', () => {
+  const from = ops.newLevel();
+  from.textures = { brick: 'textures/brick.png', up: '../shared/up.png', pkg: 'pkg:/images/pkg.png', web: 'http://example.com/w.png' };
+  from.rooms[0].wallTexture = 'brick';
+  from.rooms[0].floorTexture = 'up';
+  from.rooms[0].ceilingTexture = 'pkg';
+  from.rooms[0].edges = [{ index: 0, wallTexture: 'web' }];
+  const clip = roundTrip(copySelection(from, { kind: 'room', room: 0 }, '/game/levels/one'));
+  assert.equal(clip.levelDir, '/game/levels/one');
+  const to = ops.newLevel();
+  pasteClip(to, clip, [5, 0], { levelDir: '/game/other' });
+  assert.deepEqual(to.textures, { brick: '../levels/one/textures/brick.png', up: '../levels/shared/up.png', pkg: 'pkg:/images/pkg.png', web: 'http://example.com/w.png' });
+  ok(to);
+});
+
+test('a pasted texture with a name the level has: the same image reuses it, another is renamed in the rooms, edges and group', () => {
+  const from = ops.newLevel();
+  from.rooms = [];
+  from.textures = { wall: 'textures/brick.png', floor: 'textures/plate.png', glass: 'glass.png' };
+  ops.addArea(from, [0, 0, 6, -6], { wall: 'wall', floorTex: 'floor' }, [{ rect: [2, -2, 3, -3], top: 1, wall: 'wall', topTex: 'wall' }]);
+  from.rooms[0].edges = (from.rooms[0].edges || []).concat({ index: 0, glassTexture: 'glass', openingBottom: 0, openingTop: 1 });
+  const clip = roundTrip(copySelection(from, { kind: 'room', room: 0 }, 'C:\\game\\levels'));
+  const to = ops.newLevel();
+  // the same file, spelt from this level's folder; another image under "wall"; "Glass" ignores case
+  to.textures = { Floor: '../levels/./textures/plate.png', wall: 'textures/wall.png', Glass: 'other.png' };
+  pasteClip(to, clip, [10, 0], { levelDir: 'c:/Game/maps' });
+  assert.deepEqual(to.textures, { Floor: '../levels/./textures/plate.png', wall: 'textures/wall.png', Glass: 'other.png', 'wall 2': '../levels/textures/brick.png', 'glass 2': '../levels/glass.png' });
+  const pasted = to.rooms.slice(1);
+  assert.ok(pasted.length > 1);
+  for (const room of pasted) {
+    assert.equal(room.floorTexture, room.floor === 1 ? 'wall 2' : 'Floor');
+    assert.notEqual(room.wallTexture, 'wall');
+    for (const edge of room.edges || []) {
+      assert.notEqual(edge.wallTexture, 'wall');
+    }
+  }
+  assert.ok(pasted.some((r) => r.wallTexture === 'wall 2'));
+  assert.ok(pasted.some((r) => (r.edges || []).some((e) => e.glassTexture === 'glass 2')));
+  const group = to.editor.groups[0];
+  assert.equal(group.options.wall, 'wall 2');
+  assert.equal(group.options.floorTex, 'Floor');
+  assert.equal(group.blocks[0].wall, 'wall 2');
+  assert.equal(group.blocks[0].topTex, 'wall 2');
+  ok(to);
+  // pasting again reuses the names the first paste added
+  pasteClip(to, clip, [20, 0], { levelDir: 'c:/Game/maps' });
+  assert.equal(Object.keys(to.textures).length, 5);
+});
+
+test('texture names a room spells in another case still copy and rename', () => {
+  const from = ops.newLevel();
+  from.textures = { wall: 'textures/brick.png' };
+  from.rooms[0].wallTexture = 'Wall';
+  from.rooms[0].edges = [{ index: 0, wallTexture: 'WALL' }];
+  const clip = roundTrip(copySelection(from, { kind: 'room', room: 0 }));
+  assert.deepEqual(clip.textures, { wall: 'textures/brick.png' });
+  const to = ops.newLevel();
+  to.textures = { wall: 'textures/stone.png' };
+  pasteClip(to, clip, [5, 0]);
+  assert.equal(to.textures['wall 2'], 'textures/brick.png');
+  assert.equal(to.rooms[1].wallTexture, 'wall 2');
+  assert.equal(to.rooms[1].edges[0].wallTexture, 'wall 2');
+});
+
+test('a paste in the same level (or with no folders) keeps the paths and names as they are', () => {
+  const data = ops.newLevel();
+  data.textures = { brick: 'textures/brick.png' };
+  data.rooms[0].wallTexture = 'brick';
+  pasteClip(data, roundTrip(copySelection(data, { kind: 'room', room: 0 }, '/game/levels')), [5, 0], { levelDir: '/game/levels/' });
+  pasteClip(data, roundTrip(copySelection(data, { kind: 'room', room: 0 })), [10, 0]);
+  assert.deepEqual(data.textures, { brick: 'textures/brick.png' });
+  assert.deepEqual(data.rooms.map((r) => r.wallTexture), ['brick', 'brick', 'brick']);
 });
 
 test('a paste brings the glass textures its edges name', () => {

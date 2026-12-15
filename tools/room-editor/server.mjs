@@ -108,7 +108,13 @@ export function createEditorServer(options) {
       }
       if (route === '/api/level' && req.method === 'GET') {
         const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : formatLevel(newLevel());
-        return send(res, 200, JSON.stringify({ text, file: path.basename(file), levelPath, version: state.version, roku: !!options.roku, levelUrl: levelUrl() }), TYPES['.json']);
+        const body = { text, file: path.basename(file), levelPath, version: state.version, roku: !!options.roku, levelUrl: levelUrl() };
+        if (local) {
+          // for copies, so a paste into a level in another folder can move the texture paths;
+          // the folder goes only to this computer's editor page, not the network
+          body.levelDir = path.dirname(file);
+        }
+        return send(res, 200, JSON.stringify(body), TYPES['.json']);
       }
       if (route === '/api/level' && req.method === 'PUT') {
         if (!local) {

@@ -125,7 +125,8 @@ panel then edits the fields they share (blank or "(mixed)" where they differ), a
 them together. Ctrl+Z / Ctrl+Shift+Z undo
 and redo. Ctrl+C / Ctrl+X / Ctrl+V copy, cut and paste the selected room or object under the
 pointer (a room in an area or stairs copies the whole group), into the same level or another
-editor's, bringing the textures it names; Ctrl+D duplicates. Ctrl+S saves (formatted as `build` writes it), F fits the view. The editor keeps its
+editor's, bringing the textures it names (their paths moved to suit the level's folder; a name the
+level already uses for another image gets a fresh one, such as `wall 2`); Ctrl+D duplicates. Ctrl+S saves (formatted as `build` writes it), F fits the view. The editor keeps its
 own state (grid, storeys, which rooms an area or stairs made) in the file's `editor` field,
 which the engine ignores.
 
