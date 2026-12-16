@@ -80,7 +80,7 @@ The `.json` is what `tools/render-character.py --packed` writes:
 {"sheets": ["orc.png", "orc_1.png"], "frames": [{"sheet": 0, "x": 85, "y": 573, "width": 78, "height": 62, "offsetX": 14, "offsetY": 21, "sourceWidth": 92, "sourceHeight": 88}]}
 ```
 
-Each frame is a `BGE.SpriteFrameRect` (see [Drawables and Scene Objects](/drawables-and-scene-objects)). Sheet files are relative to the `.json`, and they decode side by side through the texture manager, like `loadBitmap()`. Their bitmaps are named `orc#0`, `orc#1` and so on (`game.getSpriteAtlas("orc").sheets`). Loading the same atlas again, say when a scene restarts, reads the `.json` but not the sheets that are still loaded. `game.unloadSpriteAtlas("orc")` frees them.
+Each frame is a `BGE.SpriteFrameRect` (see [Drawables and Scene Objects](/drawables-and-scene-objects)). Sheet files are relative to the `.json`, and they decode side by side through the texture manager, like `loadBitmap()`. Their bitmaps are named `orc#0`, `orc#1` and so on (`game.getSpriteAtlas("orc").sheets`). Loading the same atlas again, say when a scene restarts, reads the `.json` but not the sheets that are still loaded. Loading a different atlas under the name replaces it, unloading the old sheets the new one doesn't have; if the new one fails, the old one stays, sheets and all. `game.unloadSpriteAtlas("orc")` frees them.
 
 A missing or malformed `.json`, or a sheet that won't load, fails the task with a message naming the file, and the atlas isn't registered, so `getSpriteAtlasFrames()` logs a warning and returns `invalid`. Given a URL, the `.json` and its sheets are all downloaded (see [Loading from URLs](#loading-from-urls)). `game.loadSpriteAtlas(name, path)` does the same in one frame, for local files.
 

@@ -690,6 +690,14 @@ namespace BGE
     private sheetErrors as string[]
     ' the .json itself was bad, so a downloaded copy shouldn't be kept
     private jsonBad as boolean = false
+    ' the sheets load under this + their names until the atlas registers, so an atlas already
+    ' loaded under this name (or another load of it) keeps its own
+    private stagingPrefix as string
+    ' indexes of the sheets this load loads (staged), and of those it keeps from the loaded atlas
+    private loadedSheets as integer[]
+    private keptSheets as integer[]
+    ' the atlas was handed to the game, which now owns its sheets
+    private registered as boolean = false
 
     sub new(game as BGE.Game, atlasName as string, path as string)
       super(path)
@@ -699,6 +707,9 @@ namespace BGE
       m.downloadOptions = {}
       m.sheetTasks = []
       m.sheetErrors = []
+      m.stagingPrefix = game.newStagingBitmapPrefix()
+      m.loadedSheets = []
+      m.keptSheets = []
       ' the .json is small next to its sheets
       m.downloadShare = 0.1
     end sub
@@ -715,9 +726,20 @@ namespace BGE
       end if
       if m.sheetErrors.count() > 0
         m.error = "sprite atlas " + m.atlasName + " (" + m.source + "): " + m.sheetErrors.Join("; ")
+        m.unloadSheets()
         return true
       end if
+      missing = m.findMissingSheets()
+      if missing.count() > 0
+        ' something unloaded or replaced them meanwhile
+        m.error = "sprite atlas " + m.atlasName + " (" + m.source + "): sheets unloaded before the atlas was ready: " + missing.Join(", ")
+        m.unloadSheets()
+        return true
+      end if
+      ' before the sheets move, so a throw here leaves the loaded atlas's sheets alone
       m.game.addSpriteAtlas(m.atlas)
+      BGE.moveStagedBitmaps(m.game, m.stagingPrefix, m.getLoadedSheetNames())
+      m.registered = true
       return true
     end function
 
@@ -733,13 +755,64 @@ namespace BGE
       return m.jsonBad
     end function
 
-    ' Also releases the sheets' downloads and texture requests.
+    ' Also releases the sheets' downloads and texture requests, and unloads the sheets that
+    ' loaded (the loader aborts a task that threw, and no atlas is registered to unload them).
     override sub abort()
       super.abort()
       for each sheetTask in m.sheetTasks
         sheetTask.abort()
       end for
       m.sheetTasks = []
+      if not m.registered
+        m.unloadSheets()
+      end if
+    end sub
+
+    ' The paths of the sheets that no longer hold a bitmap: a staged one unloaded, or a kept one
+    ' the loaded atlas no longer has.
+    private function findMissingSheets() as string[]
+      missing = [] as string[]
+      for each i in m.loadedSheets
+        if invalid = m.game.getBitmap(m.stagingPrefix + m.atlas.sheets[i], false)
+          missing.push(m.atlas.sheetPaths[i])
+        end if
+      end for
+      previous = m.game.getSpriteAtlas(m.atlasName)
+      for each i in m.keptSheets
+        if not m.isLoadedSheet(previous, i)
+          missing.push(m.atlas.sheetPaths[i])
+        end if
+      end for
+      return missing
+    end function
+
+    ' Whether `previous` (the atlas loaded under this name) has sheet i loaded from the same file
+    ' at the same size.
+    private function isLoadedSheet(previous as BGE.SpriteAtlas, i as integer) as boolean
+      if invalid = previous or i >= previous.sheetPaths.count() or not m.game.hasBitmap(m.atlas.sheets[i])
+        return false
+      end if
+      return previous.sheetPaths[i] = m.atlas.sheetPaths[i] and BGE.SpriteAtlases.sameSheetLoadSize(previous, m.atlas, i)
+    end function
+
+    private function getLoadedSheetNames() as string[]
+      names = [] as string[]
+      for each i in m.loadedSheets
+        names.push(m.atlas.sheets[i])
+      end for
+      return names
+    end function
+
+    ' No new atlas is registered to unload the sheets that did load.
+    private sub unloadSheets()
+      if invalid = m.atlas
+        return
+      end if
+      stagedNames = [] as string[]
+      for each bitmapName in m.getLoadedSheetNames()
+        stagedNames.push(m.stagingPrefix + bitmapName)
+      end for
+      BGE.unloadBitmaps(m.game, stagedNames)
     end sub
 
     ' Parses the .json and creates the sheet tasks. Returns false with `error` set if it isn't an atlas.
@@ -761,17 +834,16 @@ namespace BGE
         bitmapName = m.atlas.sheets[i]
         sheetPath = m.atlas.sheetPaths[i]
         ' a sheet already loaded from the same file at the same scale isn't loaded again
-        loaded = previous <> invalid and i < previous.sheetPaths.count() and m.game.hasBitmap(bitmapName)
-        if loaded
-          loaded = previous.sheetPaths[i] = sheetPath and BGE.SpriteAtlases.sameSheetLoadSize(previous, m.atlas, i)
-        end if
-        if not loaded
+        if m.isLoadedSheet(previous, i)
+          m.keptSheets.push(i)
+        else
+          m.loadedSheets.push(i)
           sheetOptions = {} as BGE.BitmapLoadOptions
           if invalid <> m.atlas.sheetLoadSizes
             size = m.atlas.sheetLoadSizes[i]
             sheetOptions = {width: size.width, height: size.height}
           end if
-          sheetTask = new BGE.BitmapLoadTask(m.game, bitmapName, sheetPath, sheetOptions)
+          sheetTask = new BGE.BitmapLoadTask(m.game, m.stagingPrefix + bitmapName, sheetPath, sheetOptions)
           if BGE.Urls.isUrl(sheetPath)
             sheetTask.download = m.newDownload(sheetPath)
           end if
