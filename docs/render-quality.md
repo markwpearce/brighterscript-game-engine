@@ -321,8 +321,10 @@ with turn speed, in half steps: none up to `DrawableWalls.turnMinDegreesPerSecon
 full `wallTurnStripScale` from `turnFullDegreesPerSecond` (120, about a full stick's turn in
 `FirstPersonControls`). While the camera still turns, a narrower width waits `turnHoldFrames`
 (4) frames, so an uneven turn doesn't switch widths back and forth. The frame after the camera
-stops (or after a cut), the walls walk again at full width. On a Roku Ultra at Medium, firstPerson's walls took 18.0 ms a frame spinning on the spot
-with strips 1x, 13.2 at 2x and 10.4 at 4x. Past 4x, strip drawing barely gets cheaper.
+stops, the walls walk again at full width. A jump of more than `turnCutDegrees` (30) in one
+frame is a cut (a teleport, a respawn), not a turn, and draws at full width with nothing held.
+On a Roku Ultra at Medium, firstPerson's walls took 18.0 ms a frame spinning on the spot with
+strips 1x, 13.2 at 2x and 10.4 at 4x. Past 4x, strip drawing barely gets cheaper.
 
 | Level  | `wallTurnStripScale` |
 | ------ | -------------------- |
