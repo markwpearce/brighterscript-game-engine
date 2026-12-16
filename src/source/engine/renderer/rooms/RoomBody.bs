@@ -58,6 +58,9 @@ namespace BGE
     private moveZ = 0.0
     private nearRooms = [-1, -1, -1, -1, -1] as integer[]
     private nearCount = 0
+    ' flyFreeStep()'s overlaps where its step starts and where it would end (flyOverlaps())
+    private flyFromDepths = [] as float[]
+    private flyToDepths = [] as float[]
 
     ' @param {BGE.RoomBodyOptions} options `radius`, and optionally `height` (default radius * 4),
     '   `stepUp` (0), `gravity` (0), `flying` (false), `blockedRooms`
@@ -344,10 +347,18 @@ namespace BGE
       sz = dz / steps
       for i = 1 to steps
         if not m.flyTo(level, m.x + sx, m.y + sy, m.z + sz)
-          m.lastResult.blocked = true
-          if not m.flyBlockedStep(level, sx, sy, sz, length / steps)
-            ' it didn't move: every later step would be the same
-            exit for
+          if m.flyBlockedStep(level, sx, sy, sz, length / steps)
+            m.lastResult.blocked = true
+          else
+            freed = m.flyFreeStep(level, sx, sy, sz)
+            ' a flyer that doesn't fit but took the whole step wasn't stopped
+            if freed < 2
+              m.lastResult.blocked = true
+            end if
+            if freed = 0
+              ' it didn't move: every later step would be the same
+              exit for
+            end if
           end if
         end if
       end for
@@ -386,6 +397,135 @@ namespace BGE
         m.flyTo(level, m.x, m.y + sy * left, m.z)
       end if
       return m.x <> x or m.y <> y or m.z <> z
+    end function
+
+    ' A step of fly() that neither fit nor slid, for a flyer that doesn't fit where it is (placed
+    ' within its radius of a wall, say, #1027): takes the step, or else its x, z or y part alone,
+    ' if that keeps it in its room and gets it no deeper into anything (see flyNoDeeper()).
+    ' 2 if it took the whole step, 1 a part, 0 if it didn't move.
+    private function flyFreeStep(level as BGE.RoomLevel, sx as float, sy as float, sz as float) as integer
+      depth = m.flyOverlaps(level, m.x, m.y, m.z, m.flyFromDepths)
+      ' fits (nothing to free), or isn't in its room (nothing to measure against)
+      if depth <= 0 or depth >= 1.0e30
+        return 0
+      end if
+      if m.flyNoDeeper(level, m.x + sx, m.y + sy, m.z + sz)
+        m.x += sx
+        m.y += sy
+        m.z += sz
+        return 2
+      end if
+      moved = 0
+      if sx <> 0 and m.flyNoDeeper(level, m.x + sx, m.y, m.z)
+        m.x += sx
+        moved = 1
+      end if
+      if sz <> 0 and m.flyNoDeeper(level, m.x, m.y, m.z + sz)
+        m.z += sz
+        moved = 1
+      end if
+      if sy <> 0 and m.flyNoDeeper(level, m.x, m.y + sy, m.z)
+        m.y += sy
+        moved = 1
+      end if
+      return moved
+    end function
+
+    ' Whether a flyer centred at (x, y, z) is in its room and reaches no deeper into each thing
+    ' than it did where flyFreeStep() started (flyFromDepths), nor into anything it was clear of.
+    private function flyNoDeeper(level as BGE.RoomLevel, x as float, y as float, z as float) as boolean
+      if m.flyOverlaps(level, x, y, z, m.flyToDepths) >= 1.0e30
+        return false
+      end if
+      from = m.flyFromDepths
+      ends = m.flyToDepths
+      for i = 0 to ends.count() - 1
+        limit = from[i]
+        if limit < 0
+          limit = 0
+        end if
+        if ends[i] > limit
+          return false
+        end if
+      end for
+      return true
+    end function
+
+    ' How far a flyer centred at (x, y, z) reaches into each thing fitsFlying() keeps it clear of,
+    ' by radius less distance, into `depths`: the floor, the ceiling (or room over a sky room),
+    ' then each wall of its room (0 for one not at its height or an opening it may pass). Returns
+    ' the most (0 or less where it fits), or 1e30 out of its room, so it can't leave it while it
+    ' doesn't fit (a step that crossed a wall would land in another).
+    private function flyOverlaps(level as BGE.RoomLevel, x as float, y as float, z as float, depths as float[]) as float
+      r = m.radius
+      room = m.room
+      if level.findRoom(x, y, z, room) <> room
+        return 1.0e30
+      end if
+      depth = level.roomFloor[room] - (y - r)
+      depths[0] = depth
+      top = 0.0
+      if level.roomSky[room]
+        above = level.findRoom(x, y + r, z)
+        if above >= 0 and above <> room
+          aboveFloor = level.roomFloor[above]
+          if aboveFloor < y + r and aboveFloor > y - r
+            top = y + r - aboveFloor
+          end if
+        end if
+      else
+        top = y + r - level.roomCeiling[room]
+      end if
+      depths[1] = top
+      if top > depth
+        depth = top
+      end if
+      segments = level.segments
+      portals = level.segmentPortal
+      openBottom = level.segmentOpenBottom
+      openTop = level.segmentOpenTop
+      blocked = m.blockedRooms
+      blockedCount = blocked.count()
+      first = level.roomFirstSegment[room]
+      slot = 2
+      for s = first to first + level.roomSegmentCount[room] - 1
+        target = portals[s]
+        seg = segments[s]
+        solid = false
+        if target < 0
+          solid = seg.top > y - r and seg.bottom < y + r
+        else if target < blockedCount
+          if blocked[target]
+            solid = openTop[s] > y - r and openBottom[s] < y + r
+          end if
+        end if
+        d = 0.0
+        if solid
+          qx = seg.bx - seg.ax
+          qz = seg.bz - seg.az
+          px = x - seg.ax
+          pz = z - seg.az
+          t = 0.0
+          len2 = qx * qx + qz * qz
+          if len2 > 0
+            t = (px * qx + pz * qz) / len2
+            if t < 0
+              t = 0
+            else if t > 1
+              t = 1
+            end if
+          end if
+          ex = px - qx * t
+          ez = pz - qz * t
+          d = r - Sqr(ex * ex + ez * ez)
+          if d > depth
+            depth = d
+          end if
+        end if
+        depths[slot] = d
+        slot++
+      end for
+      return depth
     end function
 
     ' Moves the flyer to (x, y, z) if it fits there; true if it moved.
