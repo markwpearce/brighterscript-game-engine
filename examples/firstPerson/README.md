@@ -259,7 +259,7 @@ about 8 m at High, further at Ultra), as a model only up close. While the player
 another part of the ship they don't move at all. Once the player is within two openings of a
 drone's room, it bobs while on screen; within 15 m and in sight, or once shot, it turns alert,
 closes to 6-8 m, strafes, and fires a slow phaser bolt (`DroneShot.bs`, 6 m/s, 10 damage) every
-1.5-2.5 s: a bright red-violet streak of two glows with a pink-white flash at its nose and a phaser sound, sparks where it hits a wall, and a hit sound when it hits you. A drone keeps to its room and the rooms joined to it, clear of the walls (a flying `BGE.RoomBody`). Three hits bring one down in a burst of sparks. Down every drone to win; health 0 is death;
+1.5-2.5 s: a bright red-violet streak of two glows with a pink-white flash at its nose and a phaser sound, sparks where it hits a wall, and a hit sound when it hits you. A drone keeps to its room and the rooms joined to it, clear of the walls (a flying `BGE.RoomBody`). It sees you through glass (and turns alert), but holds its fire until no pane is in the way, since glass stops its bolts; a rammer won't charge through one, and a heavy drives round through a door. Three hits bring one down in a burst of sparks. Down every drone to win; health 0 is death;
 either way OK restarts. On the tour (`tour=1`) the player takes no damage.
 
 Two more kinds extend `Drone` (a level's drone entry takes `type: 'rammer'` or `'heavy'`; the
