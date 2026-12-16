@@ -315,6 +315,23 @@ it is. Every ray still closes exactly, so hiding and floors are unchanged.
 | High   | 0.6                       |
 | Ultra  | 1 (never)                 |
 
+While the camera turns, walls widen their strips, up to `wallTurnStripScale` times. That means
+fewer rays to walk and shade, on the frames where motion hides the detail. The widening ramps
+with turn speed, in half steps: none up to `DrawableWalls.turnMinDegreesPerSecond` (15), the
+full `wallTurnStripScale` from `turnFullDegreesPerSecond` (120, about a full stick's turn in
+`FirstPersonControls`). While the camera still turns, a narrower width waits `turnHoldFrames`
+(4) frames, so an uneven turn doesn't switch widths back and forth. The frame after the camera
+stops (or after a cut), the walls walk again at full width. On a Roku Ultra at Medium, firstPerson's walls took 18.0 ms a frame spinning on the spot
+with strips 1x, 13.2 at 2x and 10.4 at 4x. Past 4x, strip drawing barely gets cheaper.
+
+| Level  | `wallTurnStripScale` |
+| ------ | -------------------- |
+| Basic  | 4                    |
+| Low    | 4                    |
+| Medium | 4                    |
+| High   | 2                    |
+| Ultra  | 1 (never)            |
+
 With the camera pitched, a wall strip's depth changes along it, so its texture, stretched
 evenly from foot to top, bends away from where perspective puts it: most on near walls, where
 horizontal detail sags (#952). A strip straying more than `wallMaxAffineErrorPixels` is drawn
