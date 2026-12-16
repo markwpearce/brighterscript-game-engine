@@ -452,7 +452,8 @@ fast move can't cross a wall. A step that doesn't fit closes in on what stopped 
 `BGE.ROOM_CONTACT_GAP`), then the rest is tried along each axis alone. An opening into a room
 in its `blockedRooms` stops it like a wall. A flyer that doesn't fit where it is (placed
 within its radius of a wall, say) isn't pushed out, but may take any step that keeps it in its
-room and gets it no deeper into what it overlaps, so it can always move away.
+room, gets it no deeper into what it overlaps and doesn't touch anything else, so it can always
+move away.
 
 `blockedRooms` (a boolean per room) keeps a body out of rooms. For example, a drone that keeps
 to its own rooms:
