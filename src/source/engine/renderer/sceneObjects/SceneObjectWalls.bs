@@ -1,3 +1,4 @@
+import "../../../math/math.bs"
 import "../../../math/vector.bs"
 import "../../drawables/DrawableWalls.bs"
 import "../cameras/Camera3d.bs"
@@ -38,6 +39,17 @@ namespace BGE
     ' Bumped on each view update; the shade cache keys off it.
     private viewStamp as integer = 0
     private viewStripWidth as integer = -1
+    ' getTurnScale()'s answer for frame turnFrame (Renderer.renderCount), the orientation it
+    ' compared against, the clock timing the turn, and how many more frames the scale holds
+    private turnFrame as integer = -1
+    private turnScale as float = 1
+    private turnX as float = 0
+    private turnY as float = 0
+    private turnZ as float = 1
+    private turnClock as roTimespan = invalid
+    private turnHoldLeft as integer = 0
+    ' 1 while prepareView() runs: it walks for the coming frame, before render() counts it
+    private turnFrameAhead as integer = 0
     private viewGeometryVersion as integer = -1
     private shadeStamp as integer = -1
     private shadeBase as integer = 0
@@ -279,10 +291,14 @@ namespace BGE
       if not m.hasCamera3d(rendererObj)
         return false
       end if
+      m.turnFrameAhead = 1
       if m.viewMatches(rendererObj, rendererObj.camera as Camera3d)
+        m.turnFrameAhead = 0
         return m.view.rayCount > 0
       end if
-      return m.updateView(rendererObj)
+      walked = m.updateView(rendererObj)
+      m.turnFrameAhead = 0
+      return walked
     end function
 
     ' Hands the drawable's new walls to the view (after its geometry changed).
@@ -355,6 +371,13 @@ namespace BGE
       depths = view.pieceDepth
       nexts = view.pieceNext
       unsorted = view.anyRayUnsorted
+      ' a wide piece also covers the ray left of its own, where the wall may be farther than
+      ' nearerThan: one draw covers both, so it's redrawn only if nearer on both (as
+      ' isPointHidden() hides). Only possible past lodDepth and short of wideFarDepth.
+      checkWide = nearerThan > view.lodDepth and nearerThan <= view.wideFarDepth
+      plain = not glassy and not checkWide
+      wides = view.pieceWide
+      wideDepths = view.pieceWideDepth
       for i = firstRay to lastRay
         if unsorted
           view.ensureRaySorted(i)
@@ -364,10 +387,14 @@ namespace BGE
         while k >= 0 and depths[k] < nearerThan
           ' not glass: blended twice over, a whole strip shows as a band (and its room's visit
           ' already drew it over the room behind)
-          if not glassy
+          if plain
             order.push(k)
-          else if not segGlass[pSegment[k]]
-            order.push(k)
+          else if not (glassy and segGlass[pSegment[k]])
+            if not checkWide
+              order.push(k)
+            else if not wides[k] or wideDepths[k] < nearerThan
+              order.push(k)
+            end if
           end if
           k = nexts[k]
         end while
@@ -1862,12 +1889,98 @@ namespace BGE
 
     private function getStripWidth(rendererObj as Renderer) as integer
       width = rendererObj.qualitySettings.wallStripWidth
+      if rendererObj.qualitySettings.wallTurnStripScale > 1
+        width = int(width * m.getTurnScale(rendererObj) + 0.5)
+      end if
       if width < 1
         width = 1
       end if
       return width
     end function
 
+    ' How much wider strips are this frame for how fast the camera turns (see
+    ' BGE.getWallTurnStripScale()). While it still turns, a drop waits
+    ' DrawableWalls.turnHoldFrames, so an uneven turn doesn't switch widths back and forth.
+    ' Worked out once a frame, so every walk in it agrees.
+    private function getTurnScale(rendererObj as Renderer) as float
+      frame = rendererObj.renderCount + m.turnFrameAhead
+      if frame = m.turnFrame
+        return m.turnScale
+      end if
+      d = m.drawable
+      o = rendererObj.camera.orientation
+      if invalid = m.turnClock
+        m.turnClock = CreateObject("roTimespan")
+        m.turnX = o.x
+        m.turnY = o.y
+        m.turnZ = o.z
+      end if
+      ' at least a millisecond: two frames in the same one would read as no turn
+      seconds = m.turnClock.TotalMilliseconds() / 1000.0
+      m.turnClock.Mark()
+      if seconds < 0.001
+        seconds = 0.001
+      end if
+      ' the turn's angle from its cosine (dot) and sine (cross length), orientation being unit
+      dot = o.x * m.turnX + o.y * m.turnY + o.z * m.turnZ
+      cx = o.y * m.turnZ - o.z * m.turnY
+      cy = o.z * m.turnX - o.x * m.turnZ
+      cz = o.x * m.turnY - o.y * m.turnX
+      degrees = BGE.Math.RadiansToDegrees(BGE.Math.Atan2(Sqr(cx * cx + cy * cy + cz * cz), dot))
+      degreesPerSecond = degrees / seconds
+      maxScale = rendererObj.qualitySettings.wallTurnStripScale
+      target = BGE.getWallTurnStripScale(degreesPerSecond, d.turnMinDegreesPerSecond, d.turnFullDegreesPerSecond, maxScale)
+      ' a quality change mid-hold caps it at the new level's widest
+      if m.turnScale > maxScale
+        m.turnScale = maxScale
+      end if
+      if degrees > d.turnCutDegrees
+        ' a cut (teleport, respawn, another camera), not a turn: usual width, nothing held
+        m.turnHoldLeft = 0
+        m.turnScale = 1
+      else if target >= m.turnScale
+        m.turnScale = target
+        if target > 1
+          m.turnHoldLeft = d.turnHoldFrames
+        end if
+      else if m.turnHoldLeft > 0 and m.turnFrame = frame - 1 and degreesPerSecond > 0
+        ' still turning, slower: hold (a camera that stopped, or a cut, narrows at once)
+        m.turnHoldLeft--
+      else
+        m.turnHoldLeft = 0
+        m.turnScale = target
+      end if
+      m.turnX = o.x
+      m.turnY = o.y
+      m.turnZ = o.z
+      m.turnFrame = frame
+      return m.turnScale
+    end function
+
   end class
+
+  ' How much wider wall strips are for a camera turning this fast: 1 up to minDegrees a second,
+  ' rising to maxScale at fullDegrees a second and past, in half steps (so strip widths don't
+  ' change with every small change of speed).
+  '
+  ' @param {float} degreesPerSecond how fast the camera turns
+  ' @param {float} minDegrees the speed strips start widening at
+  ' @param {float} fullDegrees the speed strips reach maxScale at
+  ' @param {float} maxScale the widest (RenderQualitySettings.wallTurnStripScale)
+  ' @return {float}
+  function getWallTurnStripScale(degreesPerSecond as float, minDegrees as float, fullDegrees as float, maxScale as float) as float
+    if maxScale <= 1 or degreesPerSecond <= minDegrees
+      return 1.0
+    end if
+    if degreesPerSecond >= fullDegrees or fullDegrees <= minDegrees
+      return maxScale
+    end if
+    scale = 1 + (maxScale - 1) * (degreesPerSecond - minDegrees) / (fullDegrees - minDegrees)
+    scale = int(scale * 2 + 0.5) / 2.0
+    if scale > maxScale
+      return maxScale
+    end if
+    return scale
+  end function
 
 end namespace
