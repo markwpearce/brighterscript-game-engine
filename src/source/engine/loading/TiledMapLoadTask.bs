@@ -38,8 +38,9 @@ namespace BGE
     private imageTasks as BGE.BitmapLoadTask[]
     private imageCount as integer = 0
     private imageErrors as string[]
-    ' the bitmaps already loaded under the images' names (a map loaded under this name), put back if this load fails
-    private previousBitmaps as roAssociativeArray
+    ' the images load under this + their names until the map registers, so a map already loaded
+    ' under this name (or another load of it) keeps its own
+    private stagingPrefix as string
     ' the map was handed to the game, which now owns its images
     private registered as boolean = false
     ' the map file itself was bad, so a downloaded copy shouldn't be kept
@@ -56,7 +57,7 @@ namespace BGE
       m.imagePaths = []
       m.imageTasks = []
       m.imageErrors = []
-      m.previousBitmaps = {}
+      m.stagingPrefix = game.newStagingBitmapPrefix()
       ' the map is small next to its images
       m.downloadShare = 0.1
     end sub
@@ -89,12 +90,26 @@ namespace BGE
         return true
       end if
       bitmaps = {}
+      missing = [] as string[]
       for each imagePath in m.imagePaths
-        bitmaps[imagePath] = m.game.getBitmap(BGE.getTiledMapBitmapName(m.mapName, imagePath))
+        bitmap = m.game.getBitmap(m.stagingPrefix + BGE.getTiledMapBitmapName(m.mapName, imagePath), false)
+        if invalid = bitmap
+          missing.push(imagePath)
+        else
+          bitmaps[imagePath] = bitmap
+        end if
       end for
+      if missing.count() > 0
+        ' something unloaded them meanwhile
+        m.error = "tiled map " + m.mapName + " (" + m.source + "): images unloaded before the map was ready: " + missing.Join(", ")
+        m.releaseImages()
+        return true
+      end if
       m.map.name = m.mapName
       m.map.bitmaps = bitmaps
+      ' before the images move, so a throw here leaves the loaded map's images alone
       m.game.addTiledMap(m.map)
+      BGE.moveStagedBitmaps(m.game, m.stagingPrefix, m.getBitmapNames())
       m.registered = true
       return true
     end function
@@ -200,9 +215,8 @@ namespace BGE
         return false
       end if
       m.imagePaths = BGE.Tiled.listTiledMapImages(m.map)
-      m.previousBitmaps = BGE.snapshotBitmaps(m.game, m.getBitmapNames())
       for each imagePath in m.imagePaths
-        imageTask = new BGE.BitmapLoadTask(m.game, BGE.getTiledMapBitmapName(m.mapName, imagePath), imagePath)
+        imageTask = new BGE.BitmapLoadTask(m.game, m.stagingPrefix + BGE.getTiledMapBitmapName(m.mapName, imagePath), imagePath)
         if BGE.Urls.isUrl(imagePath)
           imageTask.download = m.newDownload(imagePath)
         end if
@@ -235,14 +249,9 @@ namespace BGE
       return m.imageTasks.count() = 0
     end function
 
-    ' No new map is registered to unload the images that did load, and a map already loaded under
-    ' this name shares their names: its bitmaps go back.
+    ' No new map is registered to unload the images that did load.
     private sub releaseImages()
-      previous = m.previousBitmaps
-      if invalid = m.game.getTiledMap(m.mapName)
-        previous = {}
-      end if
-      BGE.restoreBitmaps(m.game, m.getBitmapNames(), previous)
+      BGE.unloadBitmaps(m.game, m.getStagedBitmapNames())
     end sub
 
     private function getBitmapNames() as string[]
@@ -251,6 +260,14 @@ namespace BGE
         bitmapNames.push(BGE.getTiledMapBitmapName(m.mapName, imagePath))
       end for
       return bitmapNames
+    end function
+
+    private function getStagedBitmapNames() as string[]
+      stagedNames = [] as string[]
+      for each bitmapName in m.getBitmapNames()
+        stagedNames.push(m.stagingPrefix + bitmapName)
+      end for
+      return stagedNames
     end function
 
     private function newDownload(url as string) as BGE.DownloadTask
