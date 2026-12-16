@@ -162,6 +162,7 @@ namespace tests
       tests.runLoader(m.loader)
       m.assertTrue(task.error.Instr("threw") >= 0)
       m.assertInvalid(m.game.getBitmap(BGE.getTiledMapBitmapName("level", "tmp:/bge_tmap/art/ground.png"), false))
+      m.assertEqual(0, tests.countStagedBitmaps(m.game))
     end function
 
     @it("keeps the loaded map's images when a reload throws")
@@ -179,6 +180,70 @@ namespace tests
       bitmap = m.game.getBitmap(BGE.getTiledMapBitmapName("level", "tmp:/bge_tmap/art/ground.png"), false)
       m.assertNotInvalid(bitmap)
       m.assertEqual(32, bitmap.GetWidth())
+    end function
+
+    @describe("overlapping loads of a map's name")
+
+    @it("leaves a newer map's images alone when an older overlapping load fails")
+    function _()
+      ground = BGE.getTiledMapBitmapName("level", "tmp:/bge_tmap/art/ground.png")
+      grass = BGE.getTiledMapBitmapName("level", "tmp:/bge_tmap/art/grass.png")
+      tests.writeAtlasSheet("tmp:/bge_tmap/art/grass.png", 32, 32)
+      WriteAsciiFile("tmp:/bge_tmap/tilesets/grass.tsj", FormatJson({type: "tileset", name: "grass", tilecount: 4, columns: 2, tilewidth: 16, tileheight: 16, image: "../art/grass.png", imagewidth: 32, imageheight: 32}))
+      WriteAsciiFile("tmp:/bge_tmap/tilesets/missing.tsj", FormatJson({type: "tileset", name: "missing", tilecount: 4, columns: 2, tilewidth: 16, tileheight: 16, image: "../art/missing.png", imagewidth: 32, imageheight: 32}))
+      WriteAsciiFile("tmp:/bge_tmap/maps/both.tmj", tests.tiledLoaderMapJsonWith(["../tilesets/ground.tsj", "../tilesets/grass.tsj"]))
+      WriteAsciiFile("tmp:/bge_tmap/maps/broken.tmj", tests.tiledLoaderMapJsonWith(["../tilesets/ground.tsj", "../tilesets/grass.tsj", "../tilesets/missing.tsj"]))
+      m.loader.loadTiledMap("level", "tmp:/bge_tmap/maps/both.tmj")
+      tests.runLoader(m.loader)
+      m.textureLoader.pendingPolls = 1
+      ' A uses ground only; B uses ground, grass and a missing image
+      taskA = new BGE.TiledMapLoadTask(m.game, "level", "tmp:/bge_tmap/maps/level.tmj")
+      taskB = new BGE.TiledMapLoadTask(m.game, "level", "tmp:/bge_tmap/maps/broken.tmj")
+      m.assertFalse(taskA.step(100))
+      m.assertFalse(taskB.step(100))
+      ' each load's copy of ground.png is a different size, so they're told apart
+      tests.writeAtlasSheet("tmp:/bge_tmap/art/ground.png", 48, 48)
+      m.assertTrue(taskA.step(100))
+      m.assertInvalid(taskA.error)
+      tests.writeAtlasSheet("tmp:/bge_tmap/art/ground.png", 64, 64)
+      m.assertTrue(taskB.step(100))
+      m.assertNotInvalid(taskB.error)
+      map = m.game.getTiledMap("level")
+      m.assertEqual(48, map.bitmaps["tmp:/bge_tmap/art/ground.png"].GetWidth())
+      m.assertEqual(48, m.game.getBitmap(ground, false).GetWidth())
+      m.assertInvalid(m.game.getBitmap(grass, false))
+    end function
+
+    @it("finishes a reload with all its images when the map is unloaded meanwhile")
+    function _()
+      tests.writeAtlasSheet("tmp:/bge_tmap/art/grass.png", 32, 32)
+      WriteAsciiFile("tmp:/bge_tmap/tilesets/grass.tsj", FormatJson({type: "tileset", name: "grass", tilecount: 4, columns: 2, tilewidth: 16, tileheight: 16, image: "../art/grass.png", imagewidth: 32, imageheight: 32}))
+      WriteAsciiFile("tmp:/bge_tmap/maps/both.tmj", tests.tiledLoaderMapJsonWith(["../tilesets/ground.tsj", "../tilesets/grass.tsj"]))
+      m.loader.loadTiledMap("level", "tmp:/bge_tmap/maps/both.tmj")
+      tests.runLoader(m.loader)
+      task = new BGE.TiledMapLoadTask(m.game, "level", "tmp:/bge_tmap/maps/both.tmj")
+      ' a zero budget steps one image a call: ground loads, grass waits
+      m.assertFalse(task.step(0))
+      m.game.unloadTiledMap("level")
+      m.assertTrue(task.step(0))
+      m.assertInvalid(task.error)
+      map = m.game.getTiledMap("level")
+      m.assertNotInvalid(map)
+      for each imagePath in ["tmp:/bge_tmap/art/ground.png", "tmp:/bge_tmap/art/grass.png"]
+        m.assertNotInvalid(map.bitmaps[imagePath])
+        m.assertNotInvalid(m.game.getBitmap(BGE.getTiledMapBitmapName("level", imagePath), false))
+      end for
+    end function
+
+    @it("fails, without registering, when a loaded image's bitmap is gone")
+    function _()
+      m.game.getBitmap = function(bitmapName as string, warnIfMissing = true as boolean) as dynamic
+        return invalid
+      end function
+      task = m.loader.loadTiledMap("level", "tmp:/bge_tmap/maps/level.tmj")
+      tests.runLoader(m.loader)
+      m.assertTrue(task.error.Instr("ground.png") >= 0)
+      m.assertInvalid(m.game.getTiledMap("level"))
     end function
 
     @describe("unloadTiledMap")
@@ -201,6 +266,19 @@ namespace tests
     return FormatJson({type: "map", orientation: "orthogonal", infinite: false, width: 3, height: 1, tilewidth: 16, tileheight: 16,
       tilesets: [{firstgid: 1, source: "../tilesets/ground.tsj"}],
       layers: [{type: "tilelayer", id: 1, name: "ground", width: 3, height: 1, visible: true, opacity: 1, x: 0, y: 0, data: [1, 2, 3]}]})
+  end function
+
+  ' A map using these external 4-tile tilesets, with a "ground" layer of each one's first tile.
+  function tiledLoaderMapJsonWith(tilesetSources as string[]) as string
+    tilesets = []
+    data = []
+    for i = 0 to tilesetSources.count() - 1
+      tilesets.push({firstgid: 1 + i * 4, source: tilesetSources[i]})
+      data.push(1 + i * 4)
+    end for
+    return FormatJson({type: "map", orientation: "orthogonal", infinite: false, width: data.count(), height: 1, tilewidth: 16, tileheight: 16,
+      tilesets: tilesets,
+      layers: [{type: "tilelayer", id: 1, name: "ground", width: data.count(), height: 1, visible: true, opacity: 1, x: 0, y: 0, data: data}]})
   end function
 
 end namespace

@@ -33,8 +33,9 @@ namespace BGE
     private imageTasks as BGE.BitmapLoadTask[]
     private imageCount as integer = 0
     private imageErrors as string[]
-    ' the bitmaps already loaded under the textures' names (a level loaded under this name), put back if this load fails
-    private previousBitmaps as roAssociativeArray
+    ' the textures load under this + their names until the level registers, so a level already
+    ' loaded under this name (or another load of it) keeps its own
+    private stagingPrefix as string
     ' the level file itself was bad, so a downloaded copy shouldn't be kept
     private fileBad as boolean = false
     ' the level was handed to the game, which now owns its textures
@@ -49,7 +50,7 @@ namespace BGE
       m.paths = {}
       m.imageTasks = []
       m.imageErrors = []
-      m.previousBitmaps = {}
+      m.stagingPrefix = game.newStagingBitmapPrefix()
       m.downloadShare = 0.1
     end sub
 
@@ -63,26 +64,40 @@ namespace BGE
         m.waitingForNextFrame = true
         return false
       end if
-      bitmapNames = m.getBitmapNames()
       if m.imageErrors.count() > 0
         m.error = "room level " + m.levelName + " (" + m.source + "): " + m.imageErrors.Join("; ")
-        m.unloadImages(bitmapNames)
+        m.unloadImages()
         return true
       end if
       regions = {}
+      missing = [] as string[]
       for each name in m.paths
-        bitmap = m.game.getBitmap(BGE.getRoomLevelBitmapName(m.levelName, m.paths[name]))
-        regions[name] = CreateObject("roRegion", bitmap, 0, 0, bitmap.GetWidth(), bitmap.GetHeight())
+        imagePath = m.paths[name]
+        bitmap = m.game.getBitmap(m.stagingPrefix + BGE.getRoomLevelBitmapName(m.levelName, imagePath), false)
+        if invalid = bitmap
+          missing.push(imagePath)
+        else
+          regions[name] = CreateObject("roRegion", bitmap, 0, 0, bitmap.GetWidth(), bitmap.GetHeight())
+        end if
       end for
+      if missing.count() > 0
+        ' something unloaded them meanwhile
+        m.error = "room level " + m.levelName + " (" + m.source + "): textures unloaded before the level was ready: " + missing.Join(", ")
+        m.unloadImages()
+        return true
+      end if
       errors = [] as string[]
       level = BGE.RoomLevels.fromData(m.data, {textures: regions, source: m.source}, errors)
       if invalid = level
         m.fileBad = true
         m.error = "room level " + m.source + ": " + errors.Join("; ")
-        m.unloadImages(bitmapNames)
+        m.unloadImages()
         return true
       end if
+      bitmapNames = m.getBitmapNames()
+      ' before the textures move, so a throw here leaves the loaded level's textures alone
       m.game.addRoomLevel(m.levelName, level, bitmapNames)
+      BGE.moveStagedBitmaps(m.game, m.stagingPrefix, bitmapNames)
       m.registered = true
       return true
     end function
@@ -110,7 +125,7 @@ namespace BGE
       end for
       m.imageTasks = []
       if not m.registered
-        m.unloadImages(m.getBitmapNames())
+        m.unloadImages()
       end if
     end sub
 
@@ -145,14 +160,13 @@ namespace BGE
         return false
       end if
       m.data = parsed
-      m.previousBitmaps = BGE.snapshotBitmaps(m.game, m.getBitmapNames())
       ' one task per file: names sharing a file share its bitmap
       started = {}
       for each name in m.paths
         imagePath = m.paths[name]
         if not started.doesExist(imagePath)
           started[imagePath] = true
-          imageTask = new BGE.BitmapLoadTask(m.game, BGE.getRoomLevelBitmapName(m.levelName, imagePath), imagePath)
+          imageTask = new BGE.BitmapLoadTask(m.game, m.stagingPrefix + BGE.getRoomLevelBitmapName(m.levelName, imagePath), imagePath)
           if BGE.Urls.isUrl(imagePath)
             imageTask.download = m.newDownload(imagePath)
           end if
@@ -200,14 +214,13 @@ namespace BGE
       return bitmapNames
     end function
 
-    ' No new level is registered to unload the textures that did load, and a level already loaded
-    ' under this name shares their names: its bitmaps go back.
-    private sub unloadImages(bitmapNames as string[])
-      previous = m.previousBitmaps
-      if invalid = m.game.getRoomLevel(m.levelName)
-        previous = {}
-      end if
-      BGE.restoreBitmaps(m.game, bitmapNames, previous)
+    ' No new level is registered to unload the textures that did load.
+    private sub unloadImages()
+      stagedNames = [] as string[]
+      for each bitmapName in m.getBitmapNames()
+        stagedNames.push(m.stagingPrefix + bitmapName)
+      end for
+      BGE.unloadBitmaps(m.game, stagedNames)
     end sub
 
     private function newDownload(url as string) as BGE.DownloadTask

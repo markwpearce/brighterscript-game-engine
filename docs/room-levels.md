@@ -280,8 +280,9 @@ end sub
 
 A level that won't load fails its task and isn't registered. Loading a level under a name that's
 already loaded replaces it, unloading the old textures the new level doesn't use; if the new one
-fails, the old one stays, textures and all. `m.game.unloadRoomLevel("reactor")` frees it and its
-textures.
+fails, the old one stays, textures and all. The new level's textures only take the name once it
+loads, so loads of one name can overlap (the last to finish wins). `m.game.unloadRoomLevel("reactor")`
+frees it and its textures; a reload still running then finishes and registers its level.
 
 `BGE.RoomLevels.fromData(data, options, errors)` builds a level from data you've parsed or
 made yourself; pass already loaded textures as `options.textures` (name to `roRegion`). `fromFile` doesn't

@@ -525,8 +525,10 @@ The images are in `map.bitmaps` (path to bitmap). A map that won't load (or
 whose tileset or an image won't) fails the task and isn't registered, so
 `getTiledMap()` returns `invalid`. Loading a map under a name that's already
 loaded replaces it, unloading the old images the new map doesn't use; if the
-new one fails, the old one stays, images and all. `game.unloadTiledMap("level1")`
-frees it and its images. `examples/platformer` loads level 1 this way, and
+new one fails, the old one stays, images and all. The new map's images only
+take the name once it loads, so loads of one name can overlap (the last to
+finish wins). `game.unloadTiledMap("level1")` frees it and its images; a reload
+still running then finishes and registers its map. `examples/platformer` loads level 1 this way, and
 `examples/loading`'s Remote assets scene downloads one.
 
 The map's layers are in `map.layers`, in Tiled's order. Layers inside a group

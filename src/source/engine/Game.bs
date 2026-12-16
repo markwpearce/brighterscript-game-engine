@@ -237,6 +237,8 @@ namespace BGE
     ' BGE.RoomLevel by name, and the bitmap names of each one's textures
     private roomLevels as roAssociativeArray = {}
     private roomLevelBitmaps as roAssociativeArray = {}
+    ' Counts newStagingBitmapPrefix() calls
+    private stagingCount as integer = 0
     ' Scene names in the order defineScene() first saw them (Scenes.Keys() is alphabetical)
     private sceneNamesInOrder as string[] = []
     ' ****END - For Internal Use, Do Not Manually Alter****
@@ -3830,8 +3832,45 @@ namespace BGE
     sub unloadBitmap(bitmapName as string)
       m.releaseTexture(bitmapName)
       m.forgetSpriteFrames(bitmapName)
-      m.Bitmaps[bitmapName] = invalid
+      ' deleted, not set invalid: loads stage bitmaps under one-off names (see moveBitmap())
+      m.Bitmaps.Delete(bitmapName)
     end sub
+
+    ' Moves a loaded bitmap to another name, replacing (and unloading) whatever was there. Used
+    ' by BGE.AssetLoader and loadSpriteAtlas().
+    '
+    ' @param {string} fromName
+    ' @param {string} toName
+    ' @return {boolean} false if no bitmap is loaded under fromName
+    function moveBitmap(fromName as string, toName as string) as boolean
+      ' map, level and atlas loads stage images under one-off names and move them here when they
+      ' register, so overlapping loads of one name can't touch each other's images
+      bitmap = m.Bitmaps[fromName]
+      if invalid = bitmap
+        return false
+      end if
+      ' released while fromName still holds its path, so a shared file stays in the texture manager
+      m.releaseTexture(toName)
+      m.forgetSpriteFrames(toName)
+      m.forgetSpriteFrames(fromName)
+      path = m.textureLoaderPaths[fromName]
+      m.textureLoaderPaths.Delete(fromName)
+      m.Bitmaps.Delete(fromName)
+      m.Bitmaps[toName] = bitmap
+      if invalid <> path
+        m.textureLoaderPaths[toName] = path
+      end if
+      return true
+    end function
+
+    ' A prefix for the one-off bitmap names a load stages its images under, unique in this game.
+    ' Used by BGE.AssetLoader.
+    '
+    ' @return {string}
+    function newStagingBitmapPrefix() as string
+      m.stagingCount++
+      return "loading:" + m.stagingCount.toStr() + ":"
+    end function
 
     ' The texture loader the game's AssetLoaders decode bitmaps with.
     '
@@ -3911,23 +3950,33 @@ namespace BGE
         scale = options.scale
       end if
       atlas = BGE.SpriteAtlases.create(atlasName, jsonPath, parsed, scale)
+      ' staged until every sheet loads, so a failed reload leaves the loaded atlas's sheets alone
+      prefix = m.newStagingBitmapPrefix()
       for i = 0 to atlas.sheets.count() - 1
+        stagedName = prefix + atlas.sheets[i]
         if invalid <> atlas.sheetLoadSizes
           size = atlas.sheetLoadSizes[i] as BGE.SizeWH
-          reason = m.loadBitmapFileAtSize(atlas.sheets[i], atlas.sheetPaths[i], size.width, size.height)
+          reason = m.loadBitmapFileAtSize(stagedName, atlas.sheetPaths[i], size.width, size.height)
         else
-          reason = m.loadBitmapFile(atlas.sheets[i], atlas.sheetPaths[i])
+          reason = m.loadBitmapFile(stagedName, atlas.sheetPaths[i])
         end if
         if reason <> ""
           m.log("Game.loadSpriteAtlas() - sprite atlas " + atlasName + " (" + jsonPath + "): sheet " + atlas.sheetPaths[i] + ": " + reason, BGE.Debug.LogLevel.error)
+          for j = 0 to i - 1
+            m.unloadBitmap(prefix + atlas.sheets[j])
+          end for
           return false
         end if
       end for
       m.addSpriteAtlas(atlas)
+      for each sheet in atlas.sheets
+        m.moveBitmap(prefix + sheet, sheet)
+      end for
       return true
     end function
 
     ' Registers a loaded sprite atlas whose sheets are already loaded. Used by BGE.AssetLoader.
+    ' Replacing an atlas unloads the old one's sheets the new one doesn't have.
     '
     ' @param {BGE.SpriteAtlas} atlas
     sub addSpriteAtlas(atlas as BGE.SpriteAtlas)
@@ -3936,6 +3985,17 @@ namespace BGE
       if previous <> invalid and (previous.source <> atlas.source or not BGE.SpriteAtlases.sameLoadSizes(previous, atlas))
         for each sheet in previous.sheets
           m.forgetSpriteFrames(sheet)
+        end for
+      end if
+      if previous <> invalid
+        kept = {}
+        for each sheet in atlas.sheets
+          kept[sheet] = true
+        end for
+        for each sheet in previous.sheets
+          if not kept.DoesExist(sheet)
+            m.unloadBitmap(sheet)
+          end if
         end for
       end if
       m.spriteAtlases[atlas.name] = atlas

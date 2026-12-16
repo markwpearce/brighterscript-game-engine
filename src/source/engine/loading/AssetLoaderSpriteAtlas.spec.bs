@@ -160,6 +160,82 @@ namespace tests
       m.assertEqual(2.0, m.game.getSpriteAtlasFrames("hero").texelScale)
     end function
 
+    @describe("reloading an atlas under its name")
+
+    @it("keeps the loaded atlas's sheets when a reload fails")
+    function _()
+      WriteAsciiFile("tmp:/bge_atlas/hero.json", tests.atlasJsonWithSizes())
+      m.loader.loadSpriteAtlas("hero", "tmp:/bge_atlas/hero.json", {scale: 1})
+      tests.runLoader(m.loader)
+      CreateObject("roFileSystem").Delete("tmp:/bge_atlas/hero_1.png")
+      ' a new scale loads hero.png again, at half size; hero_1.png fails
+      task = m.loader.loadSpriteAtlas("hero", "tmp:/bge_atlas/hero.json", {scale: 0.5})
+      tests.runLoader(m.loader)
+      m.assertTrue(task.error.Instr("hero_1.png") >= 0)
+      m.assertEqual(8, m.game.getBitmap("hero#0").GetWidth())
+      m.assertEqual(6, m.game.getBitmap("hero#1").GetWidth())
+      m.assertEqual(1.0, m.game.getSpriteAtlasFrames("hero").texelScale)
+      m.assertEqual(0, tests.countStagedBitmaps(m.game))
+    end function
+
+    @it("unloads the sheets that loaded when the task throws")
+    function _()
+      m.game.addSpriteAtlas = sub(atlas as BGE.SpriteAtlas)
+        throw "boom"
+      end sub
+      task = m.loader.loadSpriteAtlas("hero", "tmp:/bge_atlas/hero.json")
+      tests.runLoader(m.loader)
+      m.assertTrue(task.error.Instr("threw") >= 0)
+      m.assertInvalid(m.game.Bitmaps["hero#0"])
+      m.assertInvalid(m.game.Bitmaps["hero#1"])
+      m.assertEqual(0, tests.countStagedBitmaps(m.game))
+    end function
+
+    @it("keeps the loaded atlas's sheets when a reload throws")
+    function _()
+      WriteAsciiFile("tmp:/bge_atlas/hero.json", tests.atlasJsonWithSizes())
+      m.loader.loadSpriteAtlas("hero", "tmp:/bge_atlas/hero.json", {scale: 1})
+      tests.runLoader(m.loader)
+      m.game.addSpriteAtlas = sub(atlas as BGE.SpriteAtlas)
+        throw "boom"
+      end sub
+      task = m.loader.loadSpriteAtlas("hero", "tmp:/bge_atlas/hero.json", {scale: 0.5})
+      tests.runLoader(m.loader)
+      m.assertTrue(task.error.Instr("threw") >= 0)
+      m.assertEqual(8, m.game.getBitmap("hero#0").GetWidth())
+      m.assertEqual(0, tests.countStagedBitmaps(m.game))
+    end function
+
+    @it("unloads the old atlas's sheets that a reload with fewer doesn't have")
+    function _()
+      m.loader.loadSpriteAtlas("hero", "tmp:/bge_atlas/hero.json")
+      tests.runLoader(m.loader)
+      WriteAsciiFile("tmp:/bge_atlas/one.json", FormatJson({sheets: ["hero.png"], frames: [{sheet: 0, x: 0, y: 0, width: 4, height: 4}]}))
+      m.loader.loadSpriteAtlas("hero", "tmp:/bge_atlas/one.json")
+      tests.runLoader(m.loader)
+      m.assertEqual(0, m.loader.getErrors().count())
+      m.assertNotInvalid(m.game.getBitmap("hero#0", false))
+      m.assertInvalid(m.game.getBitmap("hero#1", false))
+    end function
+
+    @it("fails, without registering, when a sheet it kept is unloaded before it's ready")
+    function _()
+      m.loader.loadSpriteAtlas("hero", "tmp:/bge_atlas/hero.json")
+      tests.runLoader(m.loader)
+      tests.writeAtlasSheet("tmp:/bge_atlas/hero_2.png", 6, 2)
+      WriteAsciiFile("tmp:/bge_atlas/two.json", FormatJson({sheets: ["hero.png", "hero_2.png"], frames: [{sheet: 0, x: 0, y: 0, width: 4, height: 4}, {sheet: 1, x: 0, y: 0, width: 6, height: 2}]}))
+      m.textureLoader.pendingPolls = 1
+      ' keeps the loaded hero.png, loads hero_2.png
+      task = new BGE.SpriteAtlasLoadTask(m.game, "hero", "tmp:/bge_atlas/two.json")
+      m.assertFalse(task.step(100))
+      m.game.unloadSpriteAtlas("hero")
+      m.assertTrue(task.step(100))
+      m.assertTrue(task.error.Instr("hero.png") >= 0)
+      m.assertInvalid(m.game.getSpriteAtlas("hero"))
+      m.assertInvalid(m.game.getBitmap("hero#1", false))
+      m.assertEqual(0, tests.countStagedBitmaps(m.game))
+    end function
+
     @describe("Game")
 
     @it("loads an atlas synchronously")
@@ -205,6 +281,17 @@ namespace tests
       m.assertInvalid(m.game.getSpriteAtlas("hero"))
     end function
 
+    @it("keeps the loaded atlas's sheets when a synchronous reload fails")
+    function _()
+      m.assertTrue(m.game.loadSpriteAtlas("hero", "tmp:/bge_atlas/hero.json"))
+      tests.writeAtlasSheet("tmp:/bge_atlas/hero.png", 16, 4)
+      CreateObject("roFileSystem").Delete("tmp:/bge_atlas/hero_1.png")
+      m.assertFalse(m.game.loadSpriteAtlas("hero", "tmp:/bge_atlas/hero.json"))
+      m.assertEqual(8, m.game.getBitmap("hero#0").GetWidth())
+      m.assertEqual(6, m.game.getBitmap("hero#1").GetWidth())
+      m.assertEqual(0, tests.countStagedBitmaps(m.game))
+    end function
+
     @it("gives no frames for an atlas that isn't loaded")
     function _()
       m.assertInvalid(m.game.getSpriteAtlasFrames("nobody"))
@@ -226,6 +313,24 @@ namespace tests
     bitmap = CreateObject("roBitmap", {width: width, height: height, AlphaEnable: true})
     bitmap.GetPng(0, 0, width, height).WriteFile(path)
   end sub
+
+  ' atlasJson() with its sheets' sizes, so it can load at a scale.
+  function atlasJsonWithSizes() as string
+    parsed = ParseJson(tests.atlasJson())
+    parsed.sheetSizes = [[8, 4], [6, 2]]
+    return FormatJson(parsed)
+  end function
+
+  ' How many bitmaps are loaded under a load's staging names (Game.newStagingBitmapPrefix()).
+  function countStagedBitmaps(game as BGE.Game) as integer
+    count = 0
+    for each bitmapName in game.Bitmaps
+      if bitmapName.StartsWith("loading:") and invalid <> game.Bitmaps[bitmapName]
+        count++
+      end if
+    end for
+    return count
+  end function
 
   ' An atlas of two sheets: two frames on the first, one on the second.
   function atlasJson() as string
