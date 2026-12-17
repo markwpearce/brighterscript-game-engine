@@ -40,14 +40,14 @@ const normRect = ([a, b, c, d]) => [Math.min(a, c), Math.min(b, d), Math.max(a, 
  *   is ignored) and returns it.
  * - properties(fields): merges fields into the level's properties.
  *
- * deco: [{side, from, to, tex, h, w, openingBottom, openingTop, solid, glassTexture}] gives a
- * stretch of a wall its own texture and/or edge options (a window: openingBottom/openingTop,
- * glazed with glassTexture): side 'n', 's',
+ * deco: [{side, from, to, tex, h, w, openingBottom, openingTop, wallTop, solid, glassTexture}]
+ * gives a stretch of a wall its own texture and/or edge options (a window: openingBottom/openingTop,
+ * glazed with glassTexture; a sky room's wall height there: wallTop): side 'n', 's',
  * 'e' or 'w'; from/to the metres along that side (x for n/s, z for e/w; absolute, not relative).
  * One copy of tex fills from..to across (or one every w metres) and repeats every h metres up
  * from the floor (default the level's wallTileHeight, else the engine's). On an area it's split
  * over the rooms along that side.
- * sides: {n: {openingBottom, openingTop, solid, glassTexture}, ...}: edge options for every edge on that side
+ * sides: {n: {openingBottom, openingTop, wallTop, solid, glassTexture}, ...}: edge options for every edge on that side
  * (absolute heights).
  */
 export function makeLib() {
@@ -243,7 +243,7 @@ function sideEdges(r, side, defaults) {
     for (const d of r.opts.deco || []) {
       if (d.side === side) {
         const edgeOpts = {};
-        for (const k of ['openingBottom', 'openingTop', 'solid', 'glassTexture']) {
+        for (const k of ['openingBottom', 'openingTop', 'wallTop', 'solid', 'glassTexture']) {
           if (d[k] !== undefined) {
             edgeOpts[k] = d[k];
           }

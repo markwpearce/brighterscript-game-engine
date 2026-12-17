@@ -375,6 +375,9 @@ export class Panel {
     this.number('openingBottom', entry.openingBottom, set('openingBottom'));
     this.number('openingTop', entry.openingTop, set('openingTop'));
     this.note('A window: openingBottom and openingTop (absolute heights) narrow the opening into the room beyond.');
+    this.number('wallTop', entry.wallTop, set('wallTop'));
+    this.note('A sky room\'s wall height along this edge (absolute), over its ceiling: a building\'s face beside a railed terrace. Rooms still join by the ceiling.');
+    this.texture('glassTexture', entry.glassTexture, set('glassTexture'), '(none)');
     this.texture('wallTexture', entry.wallTexture, set('wallTexture'));
     this.number('wallTileWidth', entry.wallTileWidth, set('wallTileWidth'));
     this.number('wallTileHeight', entry.wallTileHeight, set('wallTileHeight'));
@@ -454,6 +457,8 @@ export class Panel {
     this.check('solid', shared(entries.map((e) => !!e.solid)), set('solid'));
     this.number('openingBottom', value('openingBottom'), set('openingBottom'));
     this.number('openingTop', value('openingTop'), set('openingTop'));
+    this.number('wallTop', value('wallTop'), set('wallTop'));
+    this.texture('glassTexture', value('glassTexture'), set('glassTexture'), '(none)');
     this.texture('wallTexture', value('wallTexture'), set('wallTexture'));
     this.number('wallTileWidth', value('wallTileWidth'), set('wallTileWidth'));
     this.number('wallTileHeight', value('wallTileHeight'), set('wallTileHeight'));

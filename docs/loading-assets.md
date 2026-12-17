@@ -342,6 +342,11 @@ are already loaded, such as through an `AssetLoader` or from URLs, make the pool
 `addLoadedSoundPool(name, soundNames, options)`. `unloadSoundPool(name)` unloads its sounds
 and forgets the pool. Playing an unknown pool logs a warning and returns `false`.
 
+`stopSound()` and `isSoundPlaying()` take one sound's key, and a pool doesn't say which of its
+sounds it played, so use `game.stopSoundPool("gunFire")` to stop whichever is playing (on a
+scene change, say) and `game.isSoundPoolPlaying("gunFire")` to check. Both return `false` for
+an unknown pool.
+
 ## Errors
 
 A failed task is logged and its message kept. Check for them in `onCreate()`:
@@ -409,6 +414,8 @@ end sub
 ```
 
 `onComplete` is called once when the queue empties. Adding more tasks afterwards starts a new batch, with progress and errors starting over.
+
+A loader you make yourself (`new BGE.AssetLoader(game)`, updated from your own code) only runs while you keep calling `update()`. If you stop partway, for example because the menu that owned it closed, call `loader.cancel()`. Its unfinished tasks give back their downloads and texture requests, and a map, room level or sprite atlas load unloads the images it had loaded so far. Without `cancel()` those images stay in memory for the rest of the game, under names nothing else can unload. A cancelled loader is empty and doesn't call `onComplete`.
 
 One native call can't be split up, so reading a huge file or loading one sound still takes a single frame and will hitch the frame it lands in. Models are parsed a slice at a time, and images decode off the main thread (see [Images](#images)). On the BrightScript Simulator, though, the texture manager decodes on the main thread, so images hitch there just as `game.loadBitmap()` does.
 
