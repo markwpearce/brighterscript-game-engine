@@ -15,7 +15,8 @@ wall. The engine has a piece for each:
 - `BGE.Math.cameraRelativeMove()` turns the move stick into a direction on the ground, relative
   to the camera, so pushing up always runs away from the camera.
 
-`examples/thirdPerson` uses all three.
+`examples/thirdPerson` uses all three. For a hands-free walk round a level, see
+[Camera tours](#camera-tours).
 
 ![examples/thirdPerson: the orbit camera behind and above the knight in a torch-lit town square at night, with health and stamina bars top left](images/third-person-chase-camera.jpg)
 
@@ -288,6 +289,41 @@ end sub
 The rig-specific methods (`OrbitCamera.recenter()`/`lockOn()`, the typed `update()` calls)
 still need the concrete class: cast back, or keep a second field typed as it. Any other class
 with the same fields and methods counts as a `FollowCamera` too.
+
+## Camera tours
+
+`BGE.CameraTourController` walks a camera round a loop of stops, for hands-free checks on a
+device and benchmarks: every run of the tour draws the same views. It sits next to
+`BGE.FreeFlyCameraController` (`engine/controllers/`) and, like it, isn't an entity: call
+`update(dt)` from your own `onUpdate()`.
+
+```brighterscript
+stops = [
+  {x: 0, z: 0, heading: 0, seconds: 0},
+  {x: 0, z: -10, heading: 0, seconds: 4},
+  {x: 0, z: -10, heading: 90, seconds: 1.5, dwell: 1},
+  {x: -8, z: -10, heading: 90, seconds: 3}
+] as BGE.CameraTourStop[]
+m.tour = new BGE.CameraTourController(stops, {scale: 32, height: 1.6 * 32, camera: camera})
+
+' each frame
+m.tour.update(dt)
+```
+
+Each stop has `x`, `z` (and optionally `y`) in stop units, scaled to world units by `scale`
+(metres in a level file, say), a `heading` in degrees (0 faces -z, 90 faces -x, as
+`BGE.FirstPersonControls.yaw`), `seconds` to get there from the stop before, and an optional
+`dwell` to stay there. The camera moves in straight lines and eases the heading the short way
+round, so 170 to -170 turns 20 degrees, not 340. The loop ends with the walk back to the first
+stop, over the first stop's `seconds`: 0 cuts straight back. An optional `pitch` (degrees up)
+eases like heading, and the `pitch` option (degrees too) is added to all of it.
+
+With a `camera`, `update()` puts it at the pose. Without one, read the pose it returns
+(`x`, `y`, `z`, `heading`, `yaw` in radians, `pitch`, and `leg`, the stop being walked to) and
+apply it yourself. examples/firstPerson hands it to its player (`tour=1`), which keeps its eye
+on the floor and opens doors on the way. `setTime(seconds)` puts the tour at an exact time, for
+a benchmark stepping by a fixed time a frame, and `getLegAt(seconds)` says which leg a frame
+belongs to (rendererTest's `room-level` bench reports each leg).
 
 ## Camera-relative movement
 

@@ -1,7 +1,8 @@
 // Turns a level into triangles for the editor's 3D preview: each room's floor and ceiling (none
 // for a sky room) and the walls round its openings, joined as BGE.RoomLevel joins rooms (edges
 // of two rooms on one line, running opposite ways, open where their heights overlap; an edge's
-// openingBottom/openingTop narrow it, solid closes it, a sky room doesn't cap it). Close enough
+// openingBottom/openingTop narrow it, solid closes it, a sky room doesn't cap it, and a sky
+// room's wallTop sets that wall's height). Close enough
 // to preview: the engine is the authority. Metres, y up. No DOM.
 
 import { outlineOf, centreOf } from './geometry.mjs';
@@ -48,7 +49,9 @@ export function buildPieces(data) {
       }
       const options = edges[e] || {};
       const openings = options.solid ? [] : findOpenings(rooms, outlines, r, a, b, length, floor, ceiling, options);
-      const pieces = wallPieces(openings, length, floor, ceiling);
+      // joining goes by the ceiling; a sky room's edge may set its own wall height
+      const wallTop = room.sky && typeof options.wallTop === 'number' && Number.isFinite(options.wallTop) ? options.wallTop : ceiling;
+      const pieces = wallPieces(openings, length, floor, wallTop);
       const texture = options.wallTexture ?? room.wallTexture ?? defaults.wallTexture;
       const tileW = num(options.wallTileWidth ?? room.wallTileWidth ?? defaults.wallTileWidth, 0);
       const tileH = num(options.wallTileHeight ?? room.wallTileHeight ?? defaults.wallTileHeight, 0);
@@ -142,8 +145,10 @@ export function findOpenings(rooms, outlines, r, a, b, length, floor, ceiling, o
   return found;
 }
 
-// The wall left round the openings: [{from, to, bottom, top}] over floor..ceiling
-export function wallPieces(openings, length, floor, ceiling) {
+// The wall left round the openings: [{from, to, bottom, top}]. As the engine builds it: from
+// the floor up to each opening and between them, then on up to wallTop (a sky room's edge may
+// set it under an opening)
+export function wallPieces(openings, length, floor, wallTop) {
   const cuts = new Set([0, length]);
   for (const o of openings) {
     cuts.add(o.from);
@@ -162,15 +167,12 @@ export function wallPieces(openings, length, floor, ceiling) {
     let y = floor;
     for (const [bottom, top] of gaps) {
       if (bottom > y + TOLERANCE / 2) {
-        pieces.push({ from, to, bottom: y, top: Math.min(bottom, ceiling) });
+        pieces.push({ from, to, bottom: y, top: bottom });
       }
       y = Math.max(y, top);
-      if (y >= ceiling) {
-        break;
-      }
     }
-    if (y < ceiling - TOLERANCE / 2) {
-      pieces.push({ from, to, bottom: y, top: ceiling });
+    if (y < wallTop - TOLERANCE / 2) {
+      pieces.push({ from, to, bottom: y, top: wallTop });
     }
   }
   return pieces.filter((p) => p.top - p.bottom > TOLERANCE / 2);

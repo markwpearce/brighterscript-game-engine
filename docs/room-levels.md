@@ -76,6 +76,27 @@ stops at it (a shot hits the pane), but `hasLineOfSight()` sees through unless i
 `stopsAtGlass`. On an edge with no opening it does nothing, and the build tool warns. A level
 without glass pays nothing for it.
 
+### Sky room wall heights
+
+A `sky: true` room's `ceiling` is the height of the walls round it. An edge's `wallTop` (an
+absolute height, like `openingTop`) sets the wall's height along that edge only, so a terrace
+can have a 1 m railing on three sides and the building's face on the fourth:
+
+```json
+{ "name": "terrace", "sky": true, "floor": 0, "ceiling": 1,
+  "outline": [[-8.5, -2], [-0.5, -2], [-0.5, -10], [-0.5, -12], [-8.5, -12]],
+  "edges": [ { "index": 1, "wallTop": 7.5 } ] }
+```
+
+A room's walls face into it, so without this the building's own walls are never drawn from
+the terrace: you'd see its doorway standing alone against the sky. Rooms still join by the
+`ceiling`, so a raised edge doesn't open onto a room higher up; over an opening into a lower
+room, the wall rises from that room's ceiling to `wallTop`. To end the face where the building
+does, cut the edge there with a straight-on outline point, as above. Rays (`raycast()`,
+`hasLineOfSight()`) hit the raised wall, and pass over a lowered one. `wallTop` does nothing in
+a room without sky; the build tool warns about that, and about a `wallTop` at or under the
+room's floor (no wall at all: it's a height, not a size).
+
 An object has `type`, and optionally `id`, `name`, `x`/`y`/`z` (metres, default 0), `heading`
 (radians, 0 faces -z), `room` (a room's name or id) and `properties`. The engine understands
 four types; every other type is yours to read with `getObjects()`:
@@ -175,8 +196,8 @@ module.exports = ({ room, area, stairs, poly, deco, sides, object, properties })
 | `area(name, rect, opts)` | A room with blocks in it, cut into as few rectangles as the blocks allow. A block with `top` is a room of its own (a crate's top is its floor), its `properties` merged over the area's; without, it's solid (a pillar) |
 | `stairs(name, rect, dir, floor0, steps, opts)` | A flight of rooms rising `rise` (default 0.5) each towards `dir` (`'n'`, `'s'`, `'e'`, `'w'`) |
 | `poly(name, points, opts)` | A room from `[x, z]` points (at least 3, enclosing some area). A concave outline, or one with `opts.holes`, is split into convex rooms: `name`, `name 2`, ... It takes no `deco` or `sides`: on a convex poly without holes, give `edges` (edge `index` i runs from point i to point i + 1, as written) |
-| `deco(side, from, to, opts)` | A stretch of a side with its own texture (`tex`, `w`, `h`) and edge options (`openingBottom`, `openingTop`, `solid`, `glassTexture`) |
-| `sides(map)` | Edge options for whole sides: `{n: {openingBottom, openingTop, solid, glassTexture}, ...}` |
+| `deco(side, from, to, opts)` | A stretch of a side with its own texture (`tex`, `w`, `h`) and edge options (`openingBottom`, `openingTop`, `wallTop`, `solid`, `glassTexture`) |
+| `sides(map)` | Edge options for whole sides: `{n: {openingBottom, openingTop, wallTop, solid, glassTexture}, ...}` |
 | `object(type, fields)` | A level object: `name`, `x`, `y`, `z`, `heading`, `room`, `properties` |
 | `properties(fields)` | The level's own data |
 
@@ -200,7 +221,7 @@ if you like) and polygons, on object layers:
 | An object layer | A storey (`editor.storeys`); its `floor`, `ceiling`, textures and tile sizes are its rooms' defaults, its other properties go into each room's `properties` |
 | A group layer | Its offset and properties apply to the layers in it |
 | A rectangle or polygon | A room named by the object's name (`room <id>` without one); custom properties are room fields (`floor`, `ceiling`, `wallTexture`, `floorTexture`, `ceilingTexture`, `sky`, `wallTileWidth`, `wallTileHeight`, `wallTextureFit`) or go into its `properties` |
-| A polyline along rooms' edges | Its `openingBottom`, `openingTop`, `solid`, `wallTexture`, `glassTexture`, `wallTextureFit` and tile sizes set the options of the edges it lies along, in rooms on its layer. Each segment must lie along one room's edge: put a vertex where the line crosses from one room's wall to the next |
+| A polyline along rooms' edges | Its `openingBottom`, `openingTop`, `wallTop`, `solid`, `wallTexture`, `glassTexture`, `wallTextureFit` and tile sizes set the options of the edges it lies along, in rooms on its layer. Each segment must lie along one room's edge: put a vertex where the line crosses from one room's wall to the next |
 | A point | An object: Class is `type`; `y` (metres, default the layer's floor), `heading` (radians, default the rotation) and `room` from custom properties, the rest its `properties` |
 
 A room's floor defaults to 0 and its ceiling to 3 m over its floor. Concave polygons are split,

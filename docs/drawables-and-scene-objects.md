@@ -1581,8 +1581,9 @@ the sky has no lintel, so it never caps an opening: a doorway from a 3 m hall on
 1 m railing is 3 m tall, the railing either side of it, and an opening between two outdoor rooms
 is open upwards. A courtyard whose walls are taller than the room beside it still draws them
 above the doorway: they're the building's outside wall. For a lower doorway, narrow the edge
-with `openingTop`. Its walls are one height all round, so from a railed terrace the building
-beside it isn't drawn above the railing.
+with `openingTop`. An edge's `wallTop` sets its wall's height along that edge only (rooms still
+join by the `ceiling`), so a railed terrace can have the building's face on one side: see
+[Room Levels](/room-levels#sky-room-wall-heights).
 
 **Wall textures.** Walls stretch their texture up and repeat it along from each wall's start, as
 with `DrawableWalls`, so a lintel or step squashes a whole copy and the pattern restarts either

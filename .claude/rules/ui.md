@@ -13,4 +13,5 @@ paths:
 - Buttons report clicks via `actionId` + `listener.onUiAction(actionId, button)`; `scene.addUi()` widgets are removed on scene change (guide: `docs/ui-menus.md`).
 - Theme via `Game.defaultTheme` or `UiContainer.theme`.
 - `BGE.UI.Keyboard` is one focusable widget running its own grid navigation (it consumes the d-pad so focus can't leave); it types through `TextInput.insertChar()`/`deleteBeforeCursor()` and bakes its key grid into a bitmap.
+- HUD widgets (`Meter`, `Banner` and its `LevelTitleCard`, `NoticeLine`, `CreditsView`; guide `docs/hud-widgets.md`) draw from `gameUi` or by hand (`update(dt)` + `drawOn()`/`drawAt()`); timed text keeps inside the title-safe area.
 - Lay out `gameUi` widgets from `Game.uiCanvas` (screen-sized by default), never `Game.canvas`.

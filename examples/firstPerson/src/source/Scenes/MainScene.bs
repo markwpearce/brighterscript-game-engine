@@ -30,6 +30,10 @@ import "../Menus/CrewLogPanel.bs"
 import "../ShipMusic.bs"
 import "../ShipFonts.bs"
 import "../Comms/CrewLogs.bs"
+import "pkg:/source/engine/LevelSequence.bs"
+import "pkg:/source/engine/controllers/CameraTourController.bs"
+import "pkg:/source/engine/ui/LevelTitleCard.bs"
+import "pkg:/source/engine/ui/NoticeLine.bs"
 
 ' One level of the campaign (Campaign.bs), walked by the Player.
 '
@@ -86,15 +90,15 @@ class MainScene extends BGE.GameScene
   ' debug: the target / position panel, while a debug level shows it
   private debugPanel as ShipDebugPanel = invalid
   private sceneArgs as roAssociativeArray
-  ' the level (index into campaignLevels()), and the health and guns it started with
+  ' the campaign's levels, and this one's index into them (carried in the scene args with the
+  ' health and guns it started with, which a death replays from)
+  private levels as BGE.LevelSequence
   private levelIndex = 0
   private startHealth = 100.0
   private startLoadout = ""
-  ' seconds into the level (its title shows for the first few), and the last notice and seconds
-  ' since it showed
-  private levelSeconds = 0.0
-  private notice = ""
-  private noticeSeconds = 99.0
+  ' the level's title as it starts, and the notice line under the crosshair
+  private titleCard as BGE.UI.LevelTitleCard
+  private notice as BGE.UI.NoticeLine
   private exitOpen = false
   ' drones placed; "" while playing, else "next" (walked into the exit), "won" (the last
   ' level's) or "dead", and seconds since
@@ -124,20 +128,14 @@ class MainScene extends BGE.GameScene
   private floorY = 0.0
   private lift = 0.0
   private roomHint = -1
-  ' debug: walking the tour, or turning on the spot
-  private touring = false
+  ' debug: turning on the spot
   private spinning = false
   ' radians a second spin=1 turns at (spinRate=<degrees a second>, default about 29)
   private spinRate = 0.5
   ' the keycard colours, in the HUD's order (a field, not a literal built every frame)
   private keyColors = ["red", "blue", "yellow"] as string[]
-  private tourTime = 0.0
-  ' one loop's length, worked out on the first frame
-  private tourSeconds = 0.0
-  ' where the tour is this frame: world units, radians
-  private tourX = 0.0
-  private tourZ = 0.0
-  private tourYaw = 0.0
+  ' the level's tour (tour=1), made in onCreate()
+  private tour as BGE.CameraTourController
   ' the look speeds before the options' sensitivity scales them, and the options' revision applied
   private baseTurnSpeed = 0.0
   private basePitchSpeed = 0.0
@@ -156,8 +154,8 @@ class MainScene extends BGE.GameScene
   ' yet (SpriteBakes.bs).
   override sub onLoad(loader as BGE.AssetLoader, args as roAssociativeArray)
     params = new BGE.LaunchParams(args)
-    levels = campaignLevels()
-    m.levelIndex = params.getInt("level", 1, 1, levels.count()) - 1
+    m.levels = m.newLevelSequence(args)
+    m.levelIndex = m.levels.index
     fit = {
       verticalFit: BGE.WallTextureFit.repeat,
       verticalAnchor: BGE.WallVerticalAnchor.world,
@@ -167,7 +165,7 @@ class MainScene extends BGE.GameScene
     if params.getString("fit") = "stretch"
       fit = {} as BGE.WallTextureFitOptions
     end if
-    m.ship = new ShipLevel(m, fit, "pkg:/levels/" + levels[m.levelIndex] + ".rooms.json")
+    m.ship = new ShipLevel(m, fit, "pkg:/levels/" + m.levels.getLevel() + ".rooms.json")
     if not m.ship.ok
       return
     end if
@@ -212,16 +210,14 @@ class MainScene extends BGE.GameScene
     m.droneCount = 0
     m.endState = ""
     m.endSeconds = 0
-    m.tourTime = 0
-    m.tourSeconds = 0
+    m.tour = invalid
     m.lift = 0
     m.roomHint = -1
     m.visitSeconds = 0
-    m.levelSeconds = 0
-    m.notice = ""
-    m.noticeSeconds = 99
     m.exitOpen = false
     params = new BGE.LaunchParams(args)
+    m.levels = m.newLevelSequence(args)
+    m.levelIndex = m.levels.index
     m.startHealth = params.getFloat("health", 100)
     m.startLoadout = params.getString("loadout")
     if m.startLoadout = ""
@@ -292,7 +288,9 @@ class MainScene extends BGE.GameScene
         m.fps.pitch = BGE.Math.Clamp(val(parts[4]) * BGE.Math.PI / 180, m.fps.minPitch, m.fps.maxPitch)
       end if
     end if
-    m.touring = params.getString("tour") = "1"
+    if params.getString("tour") = "1" and m.ship.tour.count() > 0
+      m.tour = new BGE.CameraTourController(m.ship.tour, {scale: m.metre} as BGE.CameraTourOptions)
+    end if
     m.spinning = params.getString("spin") = "1"
     m.spinRate = params.getFloat("spinRate", 28.6479) * BGE.Math.PI / 180
     m.flying = params.getString("fly") = "1"
@@ -333,6 +331,8 @@ class MainScene extends BGE.GameScene
     weapon.canSwitch = not m.flying
     ' what it's really carrying (a bad loadout falls back to the pistol): a death replays from it
     m.startLoadout = weapon.getLoadout()
+    m.levels.setStart("health", m.startHealth)
+    m.levels.setStart("loadout", m.startLoadout)
     m.gun = weapon
     m.addProps()
     m.applySettings()
@@ -354,8 +354,15 @@ class MainScene extends BGE.GameScene
       end for
     end if
     uiScale = m.game.uiCanvas.getHeight() / 720
-    m.titleFont = shipFont(m.game, Int(56 * uiScale))
-    m.messageFont = shipFont(m.game, Int(24 * uiScale))
+    titleFontName = shipFontName(m.game, Int(56 * uiScale))
+    messageFontName = shipFontName(m.game, Int(24 * uiScale))
+    m.titleFont = m.game.getFont(titleFontName)
+    m.messageFont = m.game.getFont(messageFontName)
+    m.titleCard = m.newTitleCard(titleFontName, messageFontName)
+    m.notice = new BGE.UI.NoticeLine(m.game)
+    m.notice.fontName = messageFontName
+    ' under the crosshair
+    m.notice.topY = 7 / 12.0
     m.hud = new Hud(m.game)
     m.hudState = {health: 100, maxHealth: 100, weaponLabel: "", ammo: 0, magazineSize: 0, reserve: 0, slotsOwned: [] as boolean[], slot: 0, reloading: false, dronesLeft: 0, hitMarker: false, killMarker: false, regen: false, keys: [] as string[]} as HudState
     m.hudState.health = m.currentHealth()
@@ -433,27 +440,27 @@ class MainScene extends BGE.GameScene
       end if
     end if
     m.updateHud(dt)
-    m.levelSeconds += dt
-    m.noticeSeconds += dt
+    m.titleCard.update(dt)
+    m.notice.update(dt)
     if not m.flying
       m.updateEnd(dt)
       ' the gun traces shots from the eye's room
       m.gun.room = m.player.room
       ' the player moves itself (it updates after the scene), and its controls use the assist
       m.gun.updateAim()
-      if m.touring
-        m.advanceTour(dt)
-        m.player.setTourPose(m.tourX, m.tourZ, m.tourYaw)
+      if invalid <> m.tour
+        pose = m.tour.update(dt)
+        m.player.setTourPose(pose.x, pose.z, pose.yaw)
       else if m.spinning
         m.fps.yaw = BGE.Math.wrapAngle(m.fps.yaw + dt * m.spinRate)
       end if
       return
     end if
-    if m.touring
-      m.advanceTour(dt)
-      m.eye.x = m.tourX
-      m.eye.z = m.tourZ
-      m.fps.yaw = m.tourYaw
+    if invalid <> m.tour
+      pose = m.tour.update(dt)
+      m.eye.x = pose.x
+      m.eye.z = pose.z
+      m.fps.yaw = pose.yaw
       m.fps.pitch = 0
     else
       m.fps.update(dt)
@@ -581,10 +588,10 @@ class MainScene extends BGE.GameScene
       else if m.player.room = m.ship.exitRoom and m.ship.exitRoom >= 0
         if m.exitOpen
           m.endState = "next"
-          if m.levelIndex >= campaignLevels().count() - 1
+          if m.levels.isLast()
             m.endState = "won"
           end if
-        else if m.noticeSeconds > 3
+        else if not m.notice.isShowing()
           m.showNotice("EXIT LOCKED - " + m.gun.targetsLeft().toStr() + " DRONES LEFT")
         end if
       end if
@@ -600,14 +607,14 @@ class MainScene extends BGE.GameScene
     m.endSeconds += dt
     if m.endState = "won" and m.campaignRun
       if m.endSeconds > 2
-        m.game.changeScene("BriefingScene", {epilogue: true, seconds: m.runSeconds, kills: m.runKills + m.startTargets - m.gun.targetsLeft(), deaths: m.runDeaths})
+        m.game.changeScene("BriefingScene", {epilogue: true, seconds: m.runSeconds, kills: m.runKillsSoFar(), deaths: m.runDeaths})
       end if
       return
     end if
     if m.endState = "next"
       if m.endSeconds > 2
         ' a reload under way (stopped with the gun) finishes on the way
-        m.goToLevel(m.levelIndex + 1, m.player.health, m.gun.getLoadout())
+        m.goToLevel(m.levelIndex + 1, m.levels.nextArgs({health: m.player.health, loadout: m.gun.getLoadout(), runSeconds: m.runSeconds, runKills: m.runKillsSoFar(), runDeaths: m.runDeaths}))
       end if
       return
     end if
@@ -619,42 +626,30 @@ class MainScene extends BGE.GameScene
     end if
     if m.endSeconds > 1 and m.game.controls.isActionPressed("fire")
       if m.endState = "won"
-        m.goToLevel(0, 100, "")
+        ' a fresh campaign: full health, the pistol alone (not the debug guns either), no run
+        ' stats
+        m.goToLevel(0, m.levels.newRunArgs())
       else
-        m.goToLevel(m.levelIndex, m.startHealth, m.startLoadout)
+        ' from how the level started; drones downed on a failed attempt count too
+        m.goToLevel(m.levelIndex, m.levels.restartArgs({runSeconds: m.runSeconds, runKills: m.runKillsSoFar(), runDeaths: m.runDeaths + 1}))
       end if
     end if
   end sub
 
-  ' Starts level `index` (from 0) with that health and those guns (Gun.getLoadout(); "": the
-  ' pistol alone), keeping the other launch params.
-  private sub goToLevel(index as integer, health as float, loadout as string)
-    args = {}
-    args.append(m.sceneArgs)
-    if index <> m.levelIndex
-      ' a debug start spot is this level's (elsewhere it's in no room)
-      args.Delete("at")
-    end if
-    args.level = index + 1
-    args.health = health
-    args.loadout = loadout
-    args.runSeconds = m.runSeconds
-    ' drones downed on a failed attempt count too
-    args.runKills = m.runKills + m.startTargets - m.gun.targetsLeft()
-    args.runDeaths = m.runDeaths
-    if index = m.levelIndex
-      args.runDeaths = m.runDeaths + 1
-    end if
-    if loadout = ""
-      ' a fresh campaign: not the debug guns either
-      args.Delete("weapons")
-      args.Delete("weapon")
-      args.Delete("ammo")
-      args.Delete("reserve")
-      args.runSeconds = 0
-      args.runKills = 0
-      args.runDeaths = 0
-    end if
+  ' The campaign's levels from these scene args: health, loadout and the run's stats carry
+  ' from level to level, a debug start spot (at=) only to a replay of the same level, and a new
+  ' campaign drops the debug guns.
+  private function newLevelSequence(args as roAssociativeArray) as BGE.LevelSequence
+    return new BGE.LevelSequence(campaignLevels(), args, {
+      stateParams: ["health", "loadout", "runSeconds", "runKills", "runDeaths"],
+      replayParams: ["at"],
+      newRunDrops: ["weapons", "weapon", "ammo", "reserve"]
+    } as BGE.LevelSequenceOptions)
+  end function
+
+  ' Starts level `index` (from 0) with `args` (from m.levels): another level of a campaign run
+  ' goes by its briefing.
+  private sub goToLevel(index as integer, args as roAssociativeArray)
     if index <> m.levelIndex and m.campaignRun
       m.game.changeScene("BriefingScene", {level: index + 1, play: args})
     else
@@ -662,10 +657,31 @@ class MainScene extends BGE.GameScene
     end if
   end sub
 
+  ' The run's drones downed, this level's included.
+  private function runKillsSoFar() as integer
+    return m.runKills + m.startTargets - m.gun.targetsLeft()
+  end function
+
+  ' The level's title card: its number, title and objective, fading out over the first few
+  ' seconds (well inside the title-safe area, above the crosshair).
+  private function newTitleCard(titleFontName as string, messageFontName as string) as BGE.UI.LevelTitleCard
+    card = new BGE.UI.LevelTitleCard(m.game)
+    card.fontName = titleFontName
+    card.kickerFontName = messageFontName
+    card.subtitleFontName = messageFontName
+    card.kickerColor = &h9CE8FFFF
+    card.textColor = &h9CE8FFFF
+    card.subtitleColor = &hFFFFFFE0
+    ' the lines end 40 px (at 720) above the middle
+    card.anchorY = 1
+    card.centerY = 4 / 9.0
+    card.showLevel(m.levels.getNumber(), m.levels.count(), m.ship.title, m.ship.objective)
+    return card
+  end function
+
   ' Shows a line of text under the crosshair for a few seconds.
   private sub showNotice(text as string)
-    m.notice = text
-    m.noticeSeconds = 0
+    m.notice.show(text)
   end sub
 
   private function currentHealth() as float
@@ -772,11 +788,11 @@ class MainScene extends BGE.GameScene
     m.hud.draw(uiRenderObj, m.hudState)
     if m.endState <> ""
       m.drawEndMessage(uiRenderObj)
-    else if m.levelSeconds < 4 and not m.game.isPaused()
-      m.drawLevelTitle(uiRenderObj)
-    end if
-    if m.noticeSeconds < 3 and m.endState = ""
-      m.drawNotice(uiRenderObj)
+    else
+      if not m.game.isPaused()
+        m.titleCard.drawOn(uiRenderObj)
+      end if
+      m.notice.drawOn(uiRenderObj)
     end if
   end sub
 
@@ -810,43 +826,6 @@ class MainScene extends BGE.GameScene
     end if
   end sub
 
-  ' The level's number and title, and its objective under them, over the first seconds, fading
-  ' out (well inside the title-safe area).
-  private sub drawLevelTitle(ui as BGE.Renderer)
-    alpha = 255
-    if m.levelSeconds > 3
-      alpha = Int(255 * (4 - m.levelSeconds))
-    end if
-    center = ui.getCanvasCenter()
-    shadow = BGE.Math.Max(1, Int(2 * center.y / 360))
-    lineHeight = m.messageFont.GetOneLineHeight()
-    titleHeight = m.titleFont.GetOneLineHeight()
-    top = center.y - titleHeight - lineHeight * 2 - Int(40 * center.y / 360)
-    shadowColor = &h00000000 + Int(alpha * 0.75)
-    deck = "LEVEL " + (m.levelIndex + 1).toStr() + " OF " + campaignLevels().count().toStr()
-    ui.drawText(deck, center.x + shadow, top + shadow, shadowColor, m.messageFont, "center")
-    ui.drawText(deck, center.x, top, &h9CE8FF00 + alpha, m.messageFont, "center")
-    top += lineHeight
-    ui.drawText(m.ship.title, center.x + shadow, top + shadow, shadowColor, m.titleFont, "center")
-    ui.drawText(m.ship.title, center.x, top, &h9CE8FF00 + alpha, m.titleFont, "center")
-    top += titleHeight
-    ui.drawText(m.ship.objective, center.x + shadow, top + shadow, shadowColor, m.messageFont, "center")
-    ui.drawText(m.ship.objective, center.x, top, &hFFFFFF00 + Int(alpha * 0.88), m.messageFont, "center")
-  end sub
-
-  ' The notice (showNotice()), under the crosshair, fading over its last half second.
-  private sub drawNotice(ui as BGE.Renderer)
-    alpha = 240
-    if m.noticeSeconds > 2.5
-      alpha = Int(480 * (3 - m.noticeSeconds))
-    end if
-    center = ui.getCanvasCenter()
-    shadow = BGE.Math.Max(1, Int(2 * center.y / 360))
-    top = center.y + Int(60 * center.y / 360)
-    ui.drawText(m.notice, center.x + shadow, top + shadow, &h00000000 + Int(alpha * 0.75), m.messageFont, "center")
-    ui.drawText(m.notice, center.x, top, &hFFE07000 + alpha, m.messageFont, "center")
-  end sub
-
   ' Eases the eye to eyeHeight (plus the lift) over the floor of the room it's in; out of every
   ' room, or over open space, it stays at the last floor.
   private sub followFloor(dt as float, snap as boolean)
@@ -862,43 +841,6 @@ class MainScene extends BGE.GameScene
     else
       m.eye.y += (target - m.eye.y) * BGE.Math.Min(1, dt * 8)
     end if
-  end sub
-
-  ' Works out where the tour is (the level's, looping), easing heading by the short way round.
-  private sub advanceTour(dt as float)
-    tour = m.ship.tour
-    if tour.count() < 2
-      return
-    end if
-    m.tourTime += dt
-    total = m.tourSeconds
-    if total <= 0
-      for each tourStop in tour
-        total += tourStop.seconds
-      end for
-      m.tourSeconds = total
-    end if
-    t = m.tourTime - int(m.tourTime / total) * total
-    prev = tour[0]
-    for i = 1 to tour.count() - 1
-      tourStop = tour[i]
-      if t <= tourStop.seconds
-        f = t / tourStop.seconds
-        m.tourX = (prev.x + (tourStop.x - prev.x) * f) * m.metre
-        m.tourZ = (prev.z + (tourStop.z - prev.z) * f) * m.metre
-        dh = tourStop.heading - prev.heading
-        while dh > 180
-          dh -= 360
-        end while
-        while dh < -180
-          dh += 360
-        end while
-        m.tourYaw = (prev.heading + dh * f) * BGE.Math.PI / 180
-        return
-      end if
-      t -= tourStop.seconds
-      prev = tourStop
-    end for
   end sub
 
   ' Opens this level's crew log, just picked up, paused, and notes it found.
