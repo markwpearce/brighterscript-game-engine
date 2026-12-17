@@ -26,6 +26,37 @@ namespace BGE
     optional drift as float[]
   end interface
 
+  ' How BGE.ProceduralFrames.glow() draws a soft round glow. Only the colours are required.
+  interface GlowFrameOptions extends roAssociativeArray
+    ' RGB: the solid centre, ramping out to haloColor at the rim
+    coreColor as integer
+    haloColor as integer
+    ' Pixels across (square); default 32
+    optional size as integer
+    ' Fraction of the radius that is solid coreColor; default 0.2
+    optional coreRadius as float
+    ' How fast the halo fades past the core: alpha is (1 - t) ^ falloff, t 0 at the core's edge
+    ' and 1 at the rim; default 2
+    optional falloff as float
+  end interface
+
+  ' How BGE.ProceduralFrames.starburst() draws a muzzle flash: a soft core and four spikes along
+  ' the axes. Every field is optional; the defaults draw a pink-white flash.
+  interface StarburstFrameOptions extends roAssociativeArray
+    ' RGB at full strength (the centre) and at none (the tips, the core's edge); default
+    ' &hFFFFFF and &hFF78BE
+    optional centerColor as integer
+    optional edgeColor as integer
+    ' Pixels across (square); default 32
+    optional size as integer
+    ' Pixels out from the centre the core fades to nothing; default 9 (scaled with size)
+    optional coreRadius as float
+    ' Pixels either side of each axis that a spike covers; default 1.5 (scaled with size)
+    optional spikeHalfWidth as float
+    ' Alpha is 255 * strength * this, at most 255; default 1.4
+    optional alphaBoost as float
+  end interface
+
 end namespace
 
 ' Animation frames drawn in code instead of loaded from art.
@@ -116,6 +147,133 @@ namespace BGE.ProceduralFrames
       startAlpha: options.startAlpha ?? 250.0, ' nullish-ok: load time
       drift: drift
     }
+  end function
+
+  ' A soft round glow: solid coreColor in the middle, ramping to haloColor and fading out to
+  ' the rim, for shots, tracers and lights. Drawn once and kept in the game under `bitmapName`
+  ' (later calls with that name reuse it and ignore the options). Show it in an unshaded
+  ' camera-facing Image anchored at its centre.
+  '
+  ' @example
+  ' glow = BGE.ProceduralFrames.glow(m.game, "plasmaGlow", {coreColor: &hFFE0F0, haloColor: &hF01E98})
+  '
+  ' @param {BGE.Game} game - keeps the bitmap
+  ' @param {string} bitmapName
+  ' @param {BGE.GlowFrameOptions} options
+  ' @return {roRegion} the whole glow
+  function glow(game as BGE.Game, bitmapName as string, options as BGE.GlowFrameOptions) as roRegion
+    bmp = game.getBitmap(bitmapName, false)
+    if invalid = bmp
+      bmp = BGE.ProceduralFrames.drawGlow(options)
+      game.loadBitmap(bitmapName, bmp)
+    end if
+    return CreateObject("roRegion", bmp, 0, 0, bmp.GetWidth(), bmp.GetHeight())
+  end function
+
+  ' Draws glow()'s bitmap without caching it.
+  '
+  ' @param {BGE.GlowFrameOptions} options
+  ' @return {roBitmap}
+  function drawGlow(options as BGE.GlowFrameOptions) as roBitmap
+    size = options.size ?? 32 ' nullish-ok: load time
+    core = options.coreRadius ?? 0.2 ' nullish-ok: load time
+    falloff = options.falloff ?? 2.0 ' nullish-ok: load time
+    ' Written straight, not blended, so each pixel keeps its own alpha
+    bmp = CreateObject("roBitmap", {width: size, height: size, AlphaEnable: false})
+    bmp.Clear(0)
+    centre = (size - 1) / 2
+    radius = size / 2
+    for y = 0 to size - 1
+      for x = 0 to size - 1
+        dx = x - centre
+        dy = y - centre
+        d = Sqr(dx * dx + dy * dy) / radius
+        if d < 1
+          t = 0.0
+          if d > core
+            t = (d - core) / (1 - core)
+          end if
+          alpha = Int(255 * ((1 - t) ^ falloff))
+          if alpha > 0
+            color = BGE.lerpColorRGB(options.coreColor, options.haloColor, t)
+            bmp.DrawRect(x, y, 1, 1, (color << 8) + alpha)
+          end if
+        end if
+      end for
+    end for
+    bmp.Finish()
+    return bmp
+  end function
+
+  ' A starburst muzzle flash: a soft round core and four spikes along the axes, thinning out to
+  ' the edge, from edgeColor to centerColor by strength. Drawn once and kept in the game under
+  ' `bitmapName` (later calls with that name reuse it and ignore the options).
+  '
+  ' @example
+  ' flash = BGE.ProceduralFrames.starburst(m.game, "droneFlash", {})
+  '
+  ' @param {BGE.Game} game - keeps the bitmap
+  ' @param {string} bitmapName
+  ' @param {BGE.StarburstFrameOptions} [options={}]
+  ' @return {roRegion} the whole flash
+  function starburst(game as BGE.Game, bitmapName as string, options = {} as BGE.StarburstFrameOptions) as roRegion
+    bmp = game.getBitmap(bitmapName, false)
+    if invalid = bmp
+      bmp = BGE.ProceduralFrames.drawStarburst(options)
+      game.loadBitmap(bitmapName, bmp)
+    end if
+    return CreateObject("roRegion", bmp, 0, 0, bmp.GetWidth(), bmp.GetHeight())
+  end function
+
+  ' Draws starburst()'s bitmap without caching it.
+  '
+  ' @param {BGE.StarburstFrameOptions} [options={}]
+  ' @return {roBitmap}
+  function drawStarburst(options = {} as BGE.StarburstFrameOptions) as roBitmap
+    size = options.size ?? 32 ' nullish-ok: load time
+    scale = size / 32
+    coreRadius = options.coreRadius ?? 9.0 * scale ' nullish-ok: load time
+    spikeHalfWidth = options.spikeHalfWidth ?? 1.5 * scale ' nullish-ok: load time
+    boost = options.alphaBoost ?? 1.4 ' nullish-ok: load time
+    centerColor = options.centerColor ?? &hFFFFFF ' nullish-ok: load time
+    edgeColor = options.edgeColor ?? &hFF78BE ' nullish-ok: load time
+    r0 = (edgeColor >> 16) and &hFF
+    g0 = (edgeColor >> 8) and &hFF
+    b0 = edgeColor and &hFF
+    rSpan = ((centerColor >> 16) and &hFF) - r0
+    gSpan = ((centerColor >> 8) and &hFF) - g0
+    bSpan = (centerColor and &hFF) - b0
+    half = size / 2
+    centre = (size - 1) / 2
+    bmp = CreateObject("roBitmap", {width: size, height: size, alphaEnable: true})
+    bmp.Clear(&h00000000)
+    for y = 0 to size - 1
+      for x = 0 to size - 1
+        dx = abs(x - centre)
+        dy = abs(y - centre)
+        core = 1 - sqr(dx * dx + dy * dy) / coreRadius
+        ' spikes along both axes, thinning out to the edge
+        spike = 0.0
+        if dx < spikeHalfWidth
+          spike = 1 - dy / half
+        else if dy < spikeHalfWidth
+          spike = 1 - dx / half
+        end if
+        strength = core
+        if spike > strength
+          strength = spike
+        end if
+        if strength > 0
+          alpha = Int(255 * BGE.Math.Min(1, strength * boost))
+          red = Int(r0 + rSpan * strength)
+          green = Int(g0 + gSpan * strength)
+          blue = Int(b0 + bSpan * strength)
+          bmp.DrawRect(x, y, 1, 1, (red << 24) + (green << 16) + (blue << 8) + alpha)
+        end if
+      end for
+    end for
+    bmp.Finish()
+    return bmp
   end function
 
   ' How far through its life (0-1) item `index` of `count` is in `frame` of `frameCount`: each

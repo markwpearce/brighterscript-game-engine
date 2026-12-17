@@ -1,0 +1,356 @@
+import "../../math/math.bs"
+import "../../math/vector.bs"
+import "../Game.bs"
+import "../GameEntity.bs"
+import "Drawable.bs"
+import "Image.bs"
+
+namespace BGE
+
+  ' How a BGE.TracerPool looks and what it calls. Pass it to Game.addEntity(). Only `glow` is
+  ' required; lengths are in world units.
+  interface TracerPoolOptions extends roAssociativeArray
+    ' Each glow's image, drawn camera-facing and unshaded. Every glow shares it.
+    glow as roRegion
+    ' Tracers in the pool; default 4
+    optional poolSize as integer
+    ' 0-255, one per glow, head first: also sets how many glows a tracer has. Default [255, 170, 90]
+    optional glowAlphas as float[]
+    ' Width of the head glow; default the region's width
+    optional size as float
+    ' Each glow behind the head is this fraction of `size` smaller than the one before; default 0.2
+    optional shrink as float
+    ' Seconds from start to finish, whatever the length; default 0.08
+    optional seconds as float
+    ' Between glows; default `size`
+    optional spacing as float
+    ' How far out from the muzzle a tracer starts (never past half the way); default 0
+    optional leadDistance as float
+    ' The lead varies by up to this fraction either way, at random; default 0
+    optional leadSpread as float
+    ' How far a tracer's start may stray across its path, at random; default 0
+    optional startJitter as float
+    ' The glows' Drawable.room; default BGE.NO_ROOM (drawn after a room level's rooms, as a
+    ' tracer crosses between them)
+    optional room as integer
+    ' Called when a tracer that hit something arrives (or is reused before it arrives): where
+    ' it landed, its unit direction of travel (don't keep either: both are reused) and the tag
+    ' fire() was given
+    optional onImpact as sub(context as dynamic, point as BGE.Math.Vector, direction as BGE.Math.Vector, tag as integer) as void
+    ' The same, for a miss
+    optional onMiss as sub(context as dynamic, point as BGE.Math.Vector, direction as BGE.Math.Vector, tag as integer) as void
+    ' Passed to the callbacks first, e.g. the entity that handles them
+    optional context as dynamic
+  end interface
+
+  ' One BGE.TracerPool tracer.
+  interface PooledTracer extends roAssociativeArray
+    glows as BGE.Image[]
+    start as BGE.Math.Vector
+    finish as BGE.Math.Vector
+    direction as BGE.Math.Vector
+    ' 0-1 along the path between glows (a fixed spacing, so set per shot)
+    trail as float
+    elapsed as float
+    active as boolean
+    ' fired this frame: drawn at the start once before it first moves
+    fresh as boolean
+    hit as boolean
+    tag as integer
+    ' fire() order, to find the oldest
+    sequence as integer
+  end interface
+
+  ' Shot tracers from a fixed pool: each is a short run of camera-facing glows that slides from
+  ' the muzzle to where the shot landed in `seconds`, each glow a fixed spacing behind the one
+  ' before. A hit's impact (sparks, a sound) waits for the tracer to arrive: onImpact is called
+  ' then. A miss fades as it runs out, then calls onMiss. When every tracer is busy, fire()
+  ' reuses the oldest, calling its callback early. Make one per look, e.g. in a scene's or
+  ' weapon's onCreate():
+  '
+  '   m.tracers = new BGE.TracerPool(m.game)
+  '   m.game.addEntity(m.tracers, {glow: glowRegion, size: 5, spacing: 19, leadDistance: 48, onImpact: onTracerImpact, context: m} as BGE.TracerPoolOptions)
+  '   m.tracers.fire(muzzle, hitPoint, true)
+  '
+  ' The pool never moves. It updates after entities added later (the game updates newest
+  ' first), so add it before whatever fires it: a tracer fired this frame is drawn at its start
+  ' before it first moves.
+  class TracerPool extends GameEntity
+
+    ' Seconds from start to finish
+    seconds = 0.08
+
+    protected tracers as BGE.PooledTracer[] = []
+    protected glowAlphas as float[] = [255.0, 170.0, 90.0]
+    protected spacing = 0.0
+    protected leadDistance = 0.0
+    protected leadSpread = 0.0
+    protected startJitter = 0.0
+    protected onImpact as sub(context as dynamic, point as BGE.Math.Vector, direction as BGE.Math.Vector, tag as integer) as void = invalid
+    protected onMiss as sub(context as dynamic, point as BGE.Math.Vector, direction as BGE.Math.Vector, tag as integer) as void = invalid
+    protected context as dynamic = invalid
+    protected sequence = 0
+
+    sub new(game as BGE.Game, args = {} as roAssociativeArray)
+      super(game, args)
+      if invalid = args.name
+        m.name = "TracerPool"
+      end if
+    end sub
+
+    ' @param {BGE.TracerPoolOptions} args
+    override sub onCreate(args as roAssociativeArray)
+      options = args as BGE.TracerPoolOptions
+      glow = options.glow
+      if invalid <> options.glowAlphas
+        m.glowAlphas = options.glowAlphas
+      end if
+      if invalid <> options.seconds
+        m.seconds = options.seconds
+      end if
+      size = options.size
+      if invalid = size
+        size = glow.GetWidth()
+      end if
+      shrink = options.shrink
+      if invalid = shrink
+        shrink = 0.2
+      end if
+      m.spacing = size
+      if invalid <> options.spacing
+        m.spacing = options.spacing
+      end if
+      if invalid <> options.leadDistance
+        m.leadDistance = options.leadDistance
+      end if
+      if invalid <> options.leadSpread
+        m.leadSpread = options.leadSpread
+      end if
+      if invalid <> options.startJitter
+        m.startJitter = options.startJitter
+      end if
+      room = BGE.NO_ROOM
+      if invalid <> options.room
+        room = options.room
+      end if
+      m.onImpact = options.onImpact
+      m.onMiss = options.onMiss
+      m.context = options.context
+      count = 4
+      if invalid <> options.poolSize
+        count = options.poolSize
+      end if
+      for i = 0 to count - 1
+        tracer = {glows: [] as BGE.Image[], start: BGE.Math.VectorOps.create(), finish: BGE.Math.VectorOps.create(), direction: BGE.Math.VectorOps.create(), trail: 0.0, elapsed: 0.0, active: false, fresh: false, hit: false, tag: 0, sequence: 0} as BGE.PooledTracer
+        for j = 0 to m.glowAlphas.count() - 1
+          image = new BGE.Image(m, glow, {drawMode: BGE.SceneObjectDrawMode.directScaled, isShaded: false, room: room})
+          ' each glow behind the head a little smaller
+          image.scale = BGE.Math.createScaleVector(size * (1 - j * shrink) / glow.GetWidth())
+          image.setAnchor(0.5, 0.5)
+          image.offset = BGE.Math.VectorOps.create()
+          image.enabled = false
+          m.addDrawable("tracer" + i.toStr() + "_" + j.toStr(), image)
+          tracer.glows.push(image)
+        end for
+        m.tracers.push(tracer)
+      end for
+    end sub
+
+    ' Fires a tracer from `muzzle` to `finish`, where the shot landed (or, for a miss, ran out).
+    '
+    ' @param {BGE.Math.Vector} muzzle - world space
+    ' @param {BGE.Math.Vector} finish - world space
+    ' @param {boolean} hit - false: it fades as it runs out, then calls onMiss instead of onImpact
+    ' @param {integer} [tag=0] - passed to the callback, e.g. what was hit
+    sub fire(muzzle as BGE.Math.Vector, finish as BGE.Math.Vector, hit as boolean, tag = 0 as integer)
+      tracer = m.freeTracer()
+      tracer.finish.x = finish.x
+      tracer.finish.y = finish.y
+      tracer.finish.z = finish.z
+      dx = finish.x - muzzle.x
+      dy = finish.y - muzzle.y
+      dz = finish.z - muzzle.z
+      length = sqr(dx * dx + dy * dy + dz * dz)
+      if length < 1
+        length = 1
+      end if
+      direction = tracer.direction
+      direction.x = dx / length
+      direction.y = dy / length
+      direction.z = dz / length
+      lead = m.leadDistance
+      if m.leadSpread <> 0
+        lead = lead * (1 - m.leadSpread + 2 * m.leadSpread * Rnd(0))
+      end if
+      if lead > length / 2
+        lead = length / 2
+      end if
+      if m.startJitter <> 0
+        BGE.Tracers.startPoint(muzzle, direction, lead, m.startJitter, Rnd(0) * 2 - 1, Rnd(0) * 2 - 1, tracer.start)
+      else
+        tracer.start.x = muzzle.x + direction.x * lead
+        tracer.start.y = muzzle.y + direction.y * lead
+        tracer.start.z = muzzle.z + direction.z * lead
+      end if
+      tracer.trail = m.spacing / (length - lead)
+      tracer.elapsed = 0
+      tracer.active = true
+      tracer.fresh = true
+      tracer.hit = hit
+      tracer.tag = tag
+      m.sequence++
+      tracer.sequence = m.sequence
+      m.placeTracer(tracer)
+    end sub
+
+    ' How many tracers are in flight.
+    '
+    ' @return {integer}
+    function activeCount() as integer
+      count = 0
+      for each tracer in m.tracers
+        if tracer.active
+          count++
+        end if
+      end for
+      return count
+    end function
+
+    ' Hides every tracer at once, without calling back.
+    sub clear()
+      for each tracer in m.tracers
+        if tracer.active
+          tracer.active = false
+          for each image in tracer.glows
+            image.enabled = false
+          end for
+        end if
+      end for
+    end sub
+
+    override sub onUpdate(dt as float)
+      for each tracer in m.tracers
+        if tracer.active
+          if tracer.fresh
+            tracer.fresh = false
+          else
+            tracer.elapsed += dt
+            if tracer.elapsed >= m.seconds
+              m.endTracer(tracer)
+            else
+              m.placeTracer(tracer)
+            end if
+          end if
+        end if
+      end for
+    end sub
+
+    ' The glows where the tracer is now: the head, then each glow a spacing behind it, none
+    ' behind the start. The pool never moves, so offsets are world positions.
+    protected sub placeTracer(tracer as BGE.PooledTracer)
+      t = tracer.elapsed / m.seconds
+      fade = 1.0
+      if not tracer.hit
+        fade = 1 - t
+      end if
+      start = tracer.start
+      finish = tracer.finish
+      sx = start.x - m.position.x
+      sy = start.y - m.position.y
+      sz = start.z - m.position.z
+      ex = finish.x - start.x
+      ey = finish.y - start.y
+      ez = finish.z - start.z
+      glows = tracer.glows
+      alphas = m.glowAlphas
+      for j = 0 to glows.count() - 1
+        image = glows[j]
+        along = t - j * tracer.trail
+        if along < 0
+          along = 0
+        else if along > 1
+          along = 1
+        end if
+        offset = image.offset
+        offset.x = sx + ex * along
+        offset.y = sy + ey * along
+        offset.z = sz + ez * along
+        image.alpha = alphas[j] * fade
+        image.enabled = true
+      end for
+    end sub
+
+    ' Arrived (or reused): hide it, then call back.
+    protected sub endTracer(tracer as BGE.PooledTracer)
+      tracer.active = false
+      for each image in tracer.glows
+        image.enabled = false
+      end for
+      callback = m.onMiss
+      if tracer.hit
+        callback = m.onImpact
+      end if
+      if invalid <> callback
+        callback(m.context, tracer.finish, tracer.direction, tracer.tag)
+      end if
+    end sub
+
+    ' An idle tracer, else the oldest (its callback runs now, early).
+    protected function freeTracer() as BGE.PooledTracer
+      oldest = invalid as BGE.PooledTracer
+      for each tracer in m.tracers
+        if not tracer.active
+          return tracer
+        end if
+        if invalid = oldest
+          oldest = tracer
+        else if tracer.sequence < oldest.sequence
+          oldest = tracer
+        end if
+      end for
+      m.endTracer(oldest)
+      return oldest
+    end function
+
+  end class
+
+end namespace
+
+' Path helpers for tracers and other shots.
+namespace BGE.Tracers
+
+  ' Where a tracer starts: `lead` out from the muzzle along `direction` (a unit vector), then up
+  ' to `jitter` to either side and up or down across it, so tracers don't all leave from one
+  ' spot. `side` and `rise` are -1 to 1 (random per shot). Written into `out`.
+  '
+  ' @param {BGE.Math.Vector} muzzle
+  ' @param {BGE.Math.Vector} direction - unit length
+  ' @param {float} lead
+  ' @param {float} jitter
+  ' @param {float} side - -1 to 1
+  ' @param {float} rise - -1 to 1
+  ' @param {BGE.Math.Vector} out
+  sub startPoint(muzzle as BGE.Math.Vector, direction as BGE.Math.Vector, lead as float, jitter as float, side as float, rise as float, out as BGE.Math.Vector)
+    ' across the path: flat sideways (direction x world up), then up (sideways x direction)
+    sx = -direction.z
+    sz = direction.x
+    flat = sqr(sx * sx + sz * sz)
+    if flat < 0.0001
+      ' straight up or down: any flat sideways will do
+      sx = 1.0
+      sz = 0.0
+    else
+      sx = sx / flat
+      sz = sz / flat
+    end if
+    ux = -direction.y * sz
+    uy = sz * direction.x - sx * direction.z
+    uz = direction.y * sx
+    a = side * jitter
+    b = rise * jitter
+    out.x = muzzle.x + direction.x * lead + sx * a + ux * b
+    out.y = muzzle.y + direction.y * lead + uy * b
+    out.z = muzzle.z + direction.z * lead + sz * a + uz * b
+  end sub
+
+end namespace

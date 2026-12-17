@@ -1,0 +1,346 @@
+import "../../math/math.bs"
+import "../../math/vector.bs"
+import "../Game.bs"
+import "../GameEntity.bs"
+import "../renderer/rooms/RoomLevel.bs"
+import "../renderer/rooms/RoomQueries.bs"
+import "Drawable.bs"
+import "Image.bs"
+
+namespace BGE
+
+  ' How a BGE.ProjectilePool's shots look, fly and what they call. Pass it to Game.addEntity().
+  ' Lengths are in world units.
+  interface ProjectilePoolOptions extends roAssociativeArray
+    ' Each glow's image, drawn camera-facing and unshaded. Every glow shares it.
+    glow as roRegion
+    ' World units a second
+    speed as float
+    ' How far a shot flies before it's gone
+    range as float
+    ' Shots in the pool; default 8
+    optional poolSize as integer
+    ' 0-255, one per glow, head first: also sets how many glows a shot has. Default [255, 150]
+    optional glowAlphas as float[]
+    ' Width of the head glow; default the region's width
+    optional size as float
+    ' Each glow behind the head is this fraction of `size` smaller than the one before; default 0.3
+    optional shrink as float
+    ' Between glows in the trail; default `size`
+    optional spacing as float
+    ' The shot's radius, passed to hitTest; default 0
+    optional radius as float
+    ' A room level: launch() traces each shot's path through it once (RoomLevel.raycast()), and
+    ' the shot stops at the wall it finds
+    optional level as BGE.RoomLevel
+    ' Query options for that trace (pass rooms, blocked rooms). launch() sets its `room`.
+    optional query as BGE.RoomQueryOptions
+    ' True: launch() reuses the oldest shot when every one is flying (no callback). Default
+    ' false: launch() returns false and nothing is fired.
+    optional reusesOldest as boolean
+    ' The glows' Drawable.room; default BGE.NO_ROOM (drawn after a room level's rooms, as a
+    ' shot crosses between them)
+    optional room as integer
+    ' Called every frame for each flying shot, after it moves: true stops it (it hit something;
+    ' the callback deals with it). Don't keep `position`: it's reused.
+    optional hitTest as function(context as dynamic, position as BGE.Math.Vector, radius as float) as boolean
+    ' Called when a shot reaches the wall launch() found: the point on the wall and the shot's
+    ' unit direction (don't keep either: both are reused)
+    optional onImpact as sub(context as dynamic, point as BGE.Math.Vector, direction as BGE.Math.Vector) as void
+    ' The same, when a shot runs out of range
+    optional onMiss as sub(context as dynamic, point as BGE.Math.Vector, direction as BGE.Math.Vector) as void
+    ' Passed to the callbacks first, e.g. the entity that handles them
+    optional context as dynamic
+  end interface
+
+  ' One BGE.ProjectilePool shot.
+  interface PooledProjectile extends roAssociativeArray
+    glows as BGE.Image[]
+    position as BGE.Math.Vector
+    ' unit length
+    direction as BGE.Math.Vector
+    ' world units flown since launch
+    flown as float
+    ' world units left before the wall or the end of the range
+    travelLeft as float
+    endsAtWall as boolean
+    active as boolean
+    ' launch() order, to find the oldest
+    sequence as integer
+  end interface
+
+  ' Straight-flying shots (bolts, plasma, slow bullets) from a fixed pool: each is a head glow
+  ' with trailing glows a fixed spacing behind it (grown out from the launch point), all
+  ' camera-facing images. On a room level, launch() traces the shot's path once and it stops at
+  ' the wall in its way, calling onImpact there; past its range it calls onMiss. hitTest checks
+  ' anything that moves (the player, say) every frame. Add one to the game, e.g. in a scene's
+  ' onCreate():
+  '
+  '   m.shots = new BGE.ProjectilePool(m.game)
+  '   m.game.addEntity(m.shots, {glow: glowRegion, speed: 192, range: 800, size: 13, level: roomLevel, hitTest: shotHitsPlayer, onImpact: shotHitsWall, context: m} as BGE.ProjectilePoolOptions)
+  '   m.shots.launch(room, x, y, z, dx, dy, dz)
+  '
+  ' The pool never moves. It updates after entities added later (the game updates newest
+  ' first), so a shot launched this frame by one of them moves this frame too.
+  class ProjectilePool extends GameEntity
+
+    ' World units a second
+    speed = 0.0
+    ' How far a shot flies
+    range = 0.0
+    ' The shot's radius, passed to hitTest
+    radius = 0.0
+    ' True: launch() reuses the oldest shot when every one is flying
+    reusesOldest = false
+
+    protected projectiles as BGE.PooledProjectile[] = []
+    protected glowAlphas as float[] = [255.0, 150.0]
+    protected spacing = 0.0
+    protected level as BGE.RoomLevel = invalid
+    protected query as BGE.RoomQueryOptions = invalid
+    protected hitTest as function(context as dynamic, position as BGE.Math.Vector, radius as float) as boolean = invalid
+    protected onImpact as sub(context as dynamic, point as BGE.Math.Vector, direction as BGE.Math.Vector) as void = invalid
+    protected onMiss as sub(context as dynamic, point as BGE.Math.Vector, direction as BGE.Math.Vector) as void = invalid
+    protected context as dynamic = invalid
+    protected sequence = 0
+
+    sub new(game as BGE.Game, args = {} as roAssociativeArray)
+      super(game, args)
+      if invalid = args.name
+        m.name = "ProjectilePool"
+      end if
+    end sub
+
+    ' @param {BGE.ProjectilePoolOptions} args
+    override sub onCreate(args as roAssociativeArray)
+      options = args as BGE.ProjectilePoolOptions
+      glow = options.glow
+      m.speed = options.speed
+      m.range = options.range
+      if invalid <> options.glowAlphas
+        m.glowAlphas = options.glowAlphas
+      end if
+      size = options.size
+      if invalid = size
+        size = glow.GetWidth()
+      end if
+      shrink = options.shrink
+      if invalid = shrink
+        shrink = 0.3
+      end if
+      m.spacing = size
+      if invalid <> options.spacing
+        m.spacing = options.spacing
+      end if
+      if invalid <> options.radius
+        m.radius = options.radius
+      end if
+      m.level = options.level
+      m.query = options.query
+      if invalid = m.query
+        m.query = {room: -1}
+      end if
+      if options.reusesOldest = true
+        m.reusesOldest = true
+      end if
+      room = BGE.NO_ROOM
+      if invalid <> options.room
+        room = options.room
+      end if
+      m.hitTest = options.hitTest
+      m.onImpact = options.onImpact
+      m.onMiss = options.onMiss
+      m.context = options.context
+      count = 8
+      if invalid <> options.poolSize
+        count = options.poolSize
+      end if
+      for i = 0 to count - 1
+        shot = {glows: [] as BGE.Image[], position: BGE.Math.VectorOps.create(), direction: BGE.Math.VectorOps.create(), flown: 0.0, travelLeft: 0.0, endsAtWall: false, active: false, sequence: 0} as BGE.PooledProjectile
+        for j = 0 to m.glowAlphas.count() - 1
+          image = new BGE.Image(m, glow, {drawMode: BGE.SceneObjectDrawMode.directScaled, isShaded: false, room: room})
+          ' each glow behind the head a little smaller
+          image.scale = BGE.Math.createScaleVector(size * (1 - j * shrink) / glow.GetWidth())
+          image.setAnchor(0.5, 0.5)
+          image.offset = BGE.Math.VectorOps.create()
+          image.alpha = m.glowAlphas[j]
+          image.enabled = false
+          m.addDrawable("shot" + i.toStr() + "_" + j.toStr(), image)
+          shot.glows.push(image)
+        end for
+        m.projectiles.push(shot)
+      end for
+    end sub
+
+    ' Whether launch() would fire a shot now: one is free, or reusesOldest.
+    '
+    ' @return {boolean}
+    function hasIdle() as boolean
+      if m.reusesOldest
+        return m.projectiles.count() > 0
+      end if
+      for each shot in m.projectiles
+        if not shot.active
+          return true
+        end if
+      end for
+      return false
+    end function
+
+    ' How many shots are flying.
+    '
+    ' @return {integer}
+    function activeCount() as integer
+      count = 0
+      for each shot in m.projectiles
+        if shot.active
+          count++
+        end if
+      end for
+      return count
+    end function
+
+    ' Fires a shot from (x, y, z), in `room` (-1: not known, or no level), along the unit
+    ' direction (dx, dy, dz).
+    '
+    ' @param {integer} room
+    ' @param {float} x
+    ' @param {float} y
+    ' @param {float} z
+    ' @param {float} dx
+    ' @param {float} dy
+    ' @param {float} dz
+    ' @return {boolean} false if every shot was flying (and not reusesOldest): nothing fired
+    function launch(room as integer, x as float, y as float, z as float, dx as float, dy as float, dz as float) as boolean
+      shot = m.freeProjectile()
+      if invalid = shot
+        return false
+      end if
+      position = shot.position
+      position.x = x
+      position.y = y
+      position.z = z
+      direction = shot.direction
+      direction.x = dx
+      direction.y = dy
+      direction.z = dz
+      shot.flown = 0
+      ' nothing in range (or out into open space): it flies its whole range
+      shot.travelLeft = m.range
+      shot.endsAtWall = false
+      if invalid <> m.level
+        m.query.room = room
+        wall = m.level.raycast(position, direction, m.range, m.query)
+        if invalid <> wall
+          shot.travelLeft = wall.distance
+          shot.endsAtWall = true
+        end if
+      end if
+      m.sequence++
+      shot.sequence = m.sequence
+      shot.active = true
+      m.placeGlows(shot)
+      for each image in shot.glows
+        image.enabled = true
+      end for
+      return true
+    end function
+
+    ' Stops every shot at once, without calling back.
+    sub clear()
+      for each shot in m.projectiles
+        if shot.active
+          m.stopProjectile(shot)
+        end if
+      end for
+    end sub
+
+    override sub onUpdate(dt as float)
+      stepLength = m.speed * dt
+      for each shot in m.projectiles
+        if shot.active
+          position = shot.position
+          direction = shot.direction
+          position.x += direction.x * stepLength
+          position.y += direction.y * stepLength
+          position.z += direction.z * stepLength
+          shot.travelLeft -= stepLength
+          shot.flown += stepLength
+          if shot.travelLeft <= 0
+            ' back from past the end (travelLeft is the overshoot, negative) onto it
+            back = shot.travelLeft
+            position.x += direction.x * back
+            position.y += direction.y * back
+            position.z += direction.z * back
+            m.stopProjectile(shot)
+            callback = m.onMiss
+            if shot.endsAtWall
+              callback = m.onImpact
+            end if
+            if invalid <> callback
+              callback(m.context, position, direction)
+            end if
+          else
+            m.placeGlows(shot)
+            hitTest = m.hitTest
+            if invalid <> hitTest
+              if hitTest(m.context, position, m.radius)
+                m.stopProjectile(shot)
+              end if
+            end if
+          end if
+        end if
+      end for
+    end sub
+
+    ' The head at the shot's position, each glow behind it a spacing further back, none behind
+    ' where it launched. The pool never moves, so offsets are world positions.
+    protected sub placeGlows(shot as BGE.PooledProjectile)
+      position = shot.position
+      direction = shot.direction
+      hx = position.x - m.position.x
+      hy = position.y - m.position.y
+      hz = position.z - m.position.z
+      flown = shot.flown
+      glows = shot.glows
+      for i = 0 to glows.count() - 1
+        back = m.spacing * i
+        if back > flown
+          back = flown
+        end if
+        offset = glows[i].offset
+        offset.x = hx - direction.x * back
+        offset.y = hy - direction.y * back
+        offset.z = hz - direction.z * back
+      end for
+    end sub
+
+    protected sub stopProjectile(shot as BGE.PooledProjectile)
+      shot.active = false
+      for each image in shot.glows
+        image.enabled = false
+      end for
+    end sub
+
+    ' An idle shot; else the oldest if reusesOldest, else invalid.
+    protected function freeProjectile() as BGE.PooledProjectile
+      oldest = invalid as BGE.PooledProjectile
+      for each shot in m.projectiles
+        if not shot.active
+          return shot
+        end if
+        if invalid = oldest
+          oldest = shot
+        else if shot.sequence < oldest.sequence
+          oldest = shot
+        end if
+      end for
+      if not m.reusesOldest
+        return invalid
+      end if
+      return oldest
+    end function
+
+  end class
+
+end namespace

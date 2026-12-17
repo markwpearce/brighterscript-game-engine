@@ -1,0 +1,184 @@
+import "pkg:/source/engine/drawables/TracerPool.bs"
+
+namespace tests
+
+  ' Records each callback: [kind, x, y, z, dx, tag]
+  sub tracerPoolRecordImpact(context as dynamic, point as BGE.Math.Vector, direction as BGE.Math.Vector, tag as integer)
+    context.calls.push(["impact", point.x, point.y, point.z, direction.x, tag])
+  end sub
+
+  sub tracerPoolRecordMiss(context as dynamic, point as BGE.Math.Vector, direction as BGE.Math.Vector, tag as integer)
+    context.calls.push(["miss", point.x, point.y, point.z, direction.x, tag])
+  end sub
+
+  @suite("BGE.TracerPool")
+  class TracerPoolTests extends rooibos.BaseTestSuite
+
+    game as BGE.Game
+    pool as BGE.TracerPool
+    record as roAssociativeArray
+
+    protected override function beforeEach()
+      m.game = new BGE.Game(320, 240)
+      m.record = {calls: []}
+      m.pool = m.makePool({})
+    end function
+
+    private function makePool(extra as roAssociativeArray) as BGE.TracerPool
+      bmp = CreateObject("roBitmap", {width: 16, height: 16, alphaEnable: true})
+      options = {
+        glow: CreateObject("roRegion", bmp, 0, 0, 16, 16),
+        poolSize: 2,
+        size: 4,
+        spacing: 10,
+        seconds: 0.1,
+        onImpact: tests.tracerPoolRecordImpact,
+        onMiss: tests.tracerPoolRecordMiss,
+        context: m.record
+      } as BGE.TracerPoolOptions
+      for each key in extra
+        options[key] = extra[key]
+      end for
+      pool = new BGE.TracerPool(m.game)
+      m.game.addEntity(pool, options)
+      return pool
+    end function
+
+    private function glow(tracer as integer, index as integer) as BGE.Image
+      return m.pool.getDrawable("tracer" + tracer.toStr() + "_" + index.toStr()) as BGE.Image
+    end function
+
+    private function v(x as float, y as float, z as float) as BGE.Math.Vector
+      return BGE.Math.VectorOps.create(x, y, z)
+    end function
+
+    private function assertNear(actual as float, expected as float, message = "" as string)
+      m.assertTrue(Abs(actual - expected) < 0.01, `${message} expected ${expected}, got ${actual}`)
+    end function
+
+    @describe("setup")
+
+    @it("makes count tracers of one glow per alpha, hidden, each smaller than the last")
+    function _()
+      m.assertEqual(m.pool.drawables.count(), 6)
+      head = m.glow(1, 0)
+      last = m.glow(1, 2)
+      m.assertFalse(head.enabled)
+      m.assertEqual(head.room, BGE.NO_ROOM)
+      m.assertFalse(head.isShaded)
+      m.assertNear(head.scale.x, 4 / 16)
+      m.assertNear(last.scale.x, 4 * 0.6 / 16)
+    end function
+
+    @describe("fire")
+
+    @it("draws the glows at the start the frame it fires, then slides them to the finish")
+    function _()
+      m.pool.fire(m.v(0, 0, 0), m.v(100, 0, 0), true, 7)
+      head = m.glow(0, 0)
+      second = m.glow(0, 1)
+      m.assertTrue(head.enabled)
+      m.assertNear(head.offset.x, 0, "fresh head")
+      m.assertEqual(head.alpha, 255.0)
+      ' the frame it fired: still at the start
+      m.pool.onUpdate(0.05)
+      m.assertNear(head.offset.x, 0, "first update")
+      m.pool.onUpdate(0.05)
+      m.assertNear(head.offset.x, 50, "half way")
+      ' a fixed spacing behind
+      m.assertNear(second.offset.x, 40, "second glow")
+      m.assertEqual(m.record.calls.count(), 0)
+      m.assertEqual(m.pool.activeCount(), 1)
+    end function
+
+    @it("calls onImpact with the finish, direction and tag when it arrives, and hides it")
+    function _()
+      m.pool.fire(m.v(0, 0, 0), m.v(100, 0, 0), true, 7)
+      m.pool.onUpdate(0.05)
+      m.pool.onUpdate(0.05)
+      m.pool.onUpdate(0.06)
+      m.assertEqual(m.record.calls.count(), 1)
+      call = m.record.calls[0]
+      m.assertEqual(call[0], "impact")
+      m.assertNear(call[1], 100)
+      m.assertNear(call[4], 1)
+      m.assertEqual(call[5], 7)
+      m.assertFalse(m.glow(0, 0).enabled)
+      m.assertEqual(m.pool.activeCount(), 0)
+    end function
+
+    @it("fades a miss as it runs out, then calls onMiss")
+    function _()
+      m.pool.fire(m.v(0, 0, 0), m.v(100, 0, 0), false)
+      m.pool.onUpdate(0.01)
+      m.pool.onUpdate(0.05)
+      m.assertNear(m.glow(0, 0).alpha, 127.5, "half faded")
+      m.assertNear(m.glow(0, 2).alpha, 45, "tail half faded")
+      m.pool.onUpdate(0.06)
+      m.assertEqual(m.record.calls[0][0], "miss")
+    end function
+
+    @it("starts leadDistance out from the muzzle, never past half way")
+    function _()
+      m.pool = m.makePool({leadDistance: 20})
+      m.pool.fire(m.v(0, 0, 0), m.v(100, 0, 0), true)
+      m.assertNear(m.glow(0, 0).offset.x, 20, "lead")
+      m.pool.fire(m.v(0, 0, 0), m.v(0, 0, 30), true)
+      m.assertNear(m.glow(1, 0).offset.z, 15, "half way")
+    end function
+
+    @it("reuses the oldest tracer when all are busy, calling its impact early")
+    function _()
+      m.pool.fire(m.v(0, 0, 0), m.v(100, 0, 0), true, 1)
+      m.pool.onUpdate(0.01)
+      m.pool.fire(m.v(0, 0, 0), m.v(200, 0, 0), true, 2)
+      m.pool.fire(m.v(0, 0, 0), m.v(300, 0, 0), true, 3)
+      m.assertEqual(m.record.calls.count(), 1)
+      m.assertEqual(m.record.calls[0][5], 1)
+      m.pool.fire(m.v(0, 0, 0), m.v(400, 0, 0), true, 4)
+      m.assertEqual(m.record.calls[1][5], 2)
+      m.assertEqual(m.pool.activeCount(), 2)
+    end function
+
+    @it("clear() hides every tracer without calling back")
+    function _()
+      m.pool.fire(m.v(0, 0, 0), m.v(100, 0, 0), true)
+      m.pool.clear()
+      m.assertEqual(m.pool.activeCount(), 0)
+      m.assertFalse(m.glow(0, 0).enabled)
+      m.assertEqual(m.record.calls.count(), 0)
+    end function
+
+    @describe("BGE.Tracers.startPoint")
+
+    @it("starts lead out along the path with no jitter")
+    function _()
+      out = m.v(0, 0, 0)
+      BGE.Tracers.startPoint(m.v(1, 2, 3), m.v(0, 0, -1), 5, 0, 1, 1, out)
+      m.assertNear(out.x, 1, "x")
+      m.assertNear(out.y, 2, "y")
+      m.assertNear(out.z, -2, "z")
+    end function
+
+    @it("strays across the path, never along it")
+    function _()
+      ' heading +x and a little up
+      direction = m.v(0.8, 0.6, 0)
+      out = m.v(0, 0, 0)
+      BGE.Tracers.startPoint(m.v(0, 0, 0), direction, 0, 0.5, 1, -1, out)
+      ' the offset is perpendicular to the path and sqrt(2) * jitter long
+      m.assertNear(out.x * direction.x + out.y * direction.y + out.z * direction.z, 0, "along")
+      m.assertNear(Sqr(out.x * out.x + out.y * out.y + out.z * out.z), 0.7071, "length")
+    end function
+
+    @it("still strays when firing straight up")
+    function _()
+      out = m.v(0, 0, 0)
+      BGE.Tracers.startPoint(m.v(0, 0, 0), m.v(0, 1, 0), 2, 0.5, 1, 0, out)
+      m.assertNear(out.x, 0.5, "x")
+      m.assertNear(out.y, 2, "y")
+    end function
+
+  end class
+
+end namespace

@@ -1,0 +1,184 @@
+import "pkg:/source/engine/drawables/ProjectilePool.bs"
+
+namespace tests
+
+  ' Records each callback: [kind, x, y, z, dx]
+  sub projectilePoolRecordImpact(context as dynamic, point as BGE.Math.Vector, direction as BGE.Math.Vector)
+    context.calls.push(["impact", point.x, point.y, point.z, direction.x])
+  end sub
+
+  sub projectilePoolRecordMiss(context as dynamic, point as BGE.Math.Vector, direction as BGE.Math.Vector)
+    context.calls.push(["miss", point.x, point.y, point.z, direction.x])
+  end sub
+
+  ' Hits anything past context.hitX
+  function projectilePoolHitTest(context as dynamic, position as BGE.Math.Vector, radius as float) as boolean
+    if position.x + radius >= context.hitX
+      context.calls.push(["hit", position.x, position.y, position.z, radius])
+      return true
+    end if
+    return false
+  end function
+
+  @suite("BGE.ProjectilePool")
+  class ProjectilePoolTests extends rooibos.BaseTestSuite
+
+    game as BGE.Game
+    pool as BGE.ProjectilePool
+    record as roAssociativeArray
+
+    protected override function beforeEach()
+      m.game = new BGE.Game(320, 240)
+      m.record = {calls: [], hitX: 100000}
+      m.pool = m.makePool({})
+    end function
+
+    private function makePool(extra as roAssociativeArray) as BGE.ProjectilePool
+      bmp = CreateObject("roBitmap", {width: 16, height: 16, alphaEnable: true})
+      options = {
+        glow: CreateObject("roRegion", bmp, 0, 0, 16, 16),
+        speed: 100,
+        range: 50,
+        poolSize: 2,
+        size: 8,
+        spacing: 5,
+        onImpact: tests.projectilePoolRecordImpact,
+        onMiss: tests.projectilePoolRecordMiss,
+        hitTest: tests.projectilePoolHitTest,
+        context: m.record
+      } as BGE.ProjectilePoolOptions
+      for each key in extra
+        options[key] = extra[key]
+      end for
+      pool = new BGE.ProjectilePool(m.game)
+      m.game.addEntity(pool, options)
+      return pool
+    end function
+
+    private function glow(shot as integer, index as integer) as BGE.Image
+      return m.pool.getDrawable("shot" + shot.toStr() + "_" + index.toStr()) as BGE.Image
+    end function
+
+    ' One room, 0..100 in x and z 0..-100, floor 0, ceiling 100.
+    private function room() as BGE.RoomLevel
+      return new BGE.RoomLevel([{
+        outline: [
+          BGE.Math.VectorOps.create(0, 0, 0)
+          BGE.Math.VectorOps.create(100, 0, 0)
+          BGE.Math.VectorOps.create(100, 0, -100)
+          BGE.Math.VectorOps.create(0, 0, -100)
+        ],
+        floor: 0,
+        ceiling: 100
+      } as BGE.Room])
+    end function
+
+    private function assertNear(actual as float, expected as float, message = "" as string)
+      m.assertTrue(Abs(actual - expected) < 0.01, `${message} expected ${expected}, got ${actual}`)
+    end function
+
+    @describe("setup")
+
+    @it("makes count shots of one glow per alpha, hidden, each smaller than the last")
+    function _()
+      m.assertEqual(m.pool.drawables.count(), 4)
+      m.assertFalse(m.glow(0, 0).enabled)
+      m.assertEqual(m.glow(0, 1).alpha, 150.0)
+      m.assertNear(m.glow(0, 0).scale.x, 0.5)
+      m.assertNear(m.glow(0, 1).scale.x, 0.35)
+      m.assertEqual(m.glow(0, 0).room, BGE.NO_ROOM)
+    end function
+
+    @describe("launch")
+
+    @it("shows the shot at the launch point, the trail growing out behind it as it flies")
+    function _()
+      m.assertTrue(m.pool.launch(-1, 10, 20, 30, 1, 0, 0))
+      head = m.glow(0, 0)
+      tail = m.glow(0, 1)
+      m.assertTrue(head.enabled)
+      m.assertNear(head.offset.x, 10, "head at launch")
+      m.assertNear(tail.offset.x, 10, "tail at launch")
+      m.pool.onUpdate(0.02)
+      m.assertNear(head.offset.x, 12, "head")
+      m.assertNear(tail.offset.x, 10, "tail held at the launch point")
+      m.pool.onUpdate(0.1)
+      m.assertNear(head.offset.x, 22, "head later")
+      m.assertNear(tail.offset.x, 17, "tail a spacing behind")
+      m.assertNear(tail.offset.y, 20)
+      m.assertEqual(m.pool.activeCount(), 1)
+    end function
+
+    @it("calls onMiss at the end of its range with no level")
+    function _()
+      m.pool.launch(-1, 0, 0, 0, 1, 0, 0)
+      m.pool.onUpdate(0.3)
+      m.pool.onUpdate(0.3)
+      m.assertEqual(m.record.calls.count(), 1)
+      m.assertEqual(m.record.calls[0][0], "miss")
+      m.assertNear(m.record.calls[0][1], 50)
+      m.assertFalse(m.glow(0, 0).enabled)
+      m.assertEqual(m.pool.activeCount(), 0)
+    end function
+
+    @it("stops at the wall a room level's ray finds, calling onImpact on the wall")
+    function _()
+      m.pool = m.makePool({level: m.room(), range: 1000})
+      m.pool.launch(0, 50, 50, -50, 1, 0, 0)
+      m.pool.onUpdate(0.3)
+      m.assertEqual(m.record.calls.count(), 0)
+      m.pool.onUpdate(0.3)
+      m.assertEqual(m.record.calls.count(), 1)
+      call = m.record.calls[0]
+      m.assertEqual(call[0], "impact")
+      m.assertNear(call[1], 100, "x on the wall")
+      m.assertNear(call[3], -50, "z")
+      m.assertNear(call[4], 1, "direction")
+    end function
+
+    @it("stops when hitTest says it hit, passing its radius")
+    function _()
+      m.pool = m.makePool({radius: 2})
+      m.record.hitX = 20
+      m.pool.launch(-1, 0, 0, 0, 1, 0, 0)
+      m.pool.onUpdate(0.1)
+      m.assertEqual(m.record.calls.count(), 0)
+      m.pool.onUpdate(0.1)
+      m.assertEqual(m.record.calls[0][0], "hit")
+      m.assertNear(m.record.calls[0][4], 2, "radius")
+      m.assertEqual(m.pool.activeCount(), 0)
+    end function
+
+    @it("refuses a launch when every shot is flying")
+    function _()
+      m.assertTrue(m.pool.launch(-1, 0, 0, 0, 1, 0, 0))
+      m.assertTrue(m.pool.launch(-1, 0, 0, 0, 1, 0, 0))
+      m.assertFalse(m.pool.hasIdle())
+      m.assertFalse(m.pool.launch(-1, 0, 0, 0, 1, 0, 0))
+      m.assertEqual(m.pool.activeCount(), 2)
+    end function
+
+    @it("reuses the oldest shot when reusesOldest")
+    function _()
+      m.pool = m.makePool({reusesOldest: true})
+      m.pool.launch(-1, 0, 0, 0, 1, 0, 0)
+      m.pool.launch(-1, 5, 0, 0, 1, 0, 0)
+      m.assertTrue(m.pool.hasIdle())
+      m.assertTrue(m.pool.launch(-1, 40, 0, 0, 1, 0, 0))
+      m.assertNear(m.glow(0, 0).offset.x, 40, "the first shot, relaunched")
+      m.assertNear(m.glow(1, 0).offset.x, 5, "the second, untouched")
+      m.assertEqual(m.record.calls.count(), 0)
+    end function
+
+    @it("clear() stops every shot without calling back")
+    function _()
+      m.pool.launch(-1, 0, 0, 0, 1, 0, 0)
+      m.pool.clear()
+      m.assertEqual(m.pool.activeCount(), 0)
+      m.assertFalse(m.glow(0, 0).enabled)
+      m.assertEqual(m.record.calls.count(), 0)
+    end function
+
+  end class
+
+end namespace
