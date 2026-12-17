@@ -260,6 +260,13 @@ test('walls: a sky room edge\'s wallTop sets that wall\'s height, and does nothi
   assert.ok(Math.abs(wallArea(data) - (72 + 28)) < 1e-6);
 });
 
+test('walls: under and between openings the wall goes up to them, past a lowered wallTop, as the engine builds it', () => {
+  // a riser up to a 0.5 step with the wall's top at 0.3
+  assert.deepEqual(wallPieces([{ from: 0, to: 4, bottom: 0.5, top: 3 }], 4, 0, 0.3), [{ from: 0, to: 4, bottom: 0, top: 0.5 }]);
+  // stacked openings 0-3 and 4-7 with the wall's top at 2: the band between them stays
+  assert.deepEqual(wallPieces([{ from: 0, to: 4, bottom: 0, top: 3 }, { from: 0, to: 4, bottom: 4, top: 7 }], 4, 0, 2), [{ from: 0, to: 4, bottom: 3, top: 4 }]);
+});
+
 test('walls: a sky room has no ceiling and two sky rooms open all the way up', () => {
   const data = ops.newLevel();
   data.rooms[0].sky = true;

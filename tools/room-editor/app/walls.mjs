@@ -145,8 +145,10 @@ export function findOpenings(rooms, outlines, r, a, b, length, floor, ceiling, o
   return found;
 }
 
-// The wall left round the openings: [{from, to, bottom, top}] over floor..ceiling
-export function wallPieces(openings, length, floor, ceiling) {
+// The wall left round the openings: [{from, to, bottom, top}]. As the engine builds it: from
+// the floor up to each opening and between them, then on up to wallTop (a sky room's edge may
+// set it under an opening)
+export function wallPieces(openings, length, floor, wallTop) {
   const cuts = new Set([0, length]);
   for (const o of openings) {
     cuts.add(o.from);
@@ -165,15 +167,12 @@ export function wallPieces(openings, length, floor, ceiling) {
     let y = floor;
     for (const [bottom, top] of gaps) {
       if (bottom > y + TOLERANCE / 2) {
-        pieces.push({ from, to, bottom: y, top: Math.min(bottom, ceiling) });
+        pieces.push({ from, to, bottom: y, top: bottom });
       }
       y = Math.max(y, top);
-      if (y >= ceiling) {
-        break;
-      }
     }
-    if (y < ceiling - TOLERANCE / 2) {
-      pieces.push({ from, to, bottom: y, top: ceiling });
+    if (y < wallTop - TOLERANCE / 2) {
+      pieces.push({ from, to, bottom: y, top: wallTop });
     }
   }
   return pieces.filter((p) => p.top - p.bottom > TOLERANCE / 2);
