@@ -1930,6 +1930,65 @@ m.bursts.play(hitPoint, awayFromAttacker, BGE.ParticlePresets.parrySparks({units
 In a 2D game whose y grows downward, add `yDown: true` so the lift and gravity point up the
 screen. `examples/thirdPerson`'s fighters spray all three.
 
+### Tracer and projectile pools
+
+Shooters fire two kinds of short-lived moving glows, and both come from a fixed pool so a shot
+doesn't create an entity or images. Each glow is an unshaded camera-facing `Image` of one shared
+region. Each pool is a `GameEntity` you add with its options (`BGE.TracerPoolOptions`,
+`BGE.ProjectilePoolOptions`; lengths in world units), and calls you back with a `context` you
+pass, such as the entity that plays the sparks and sounds.
+
+A `BGE.TracerPool` draws hitscan tracers: a short run of glows that slides from the muzzle to
+where the shot landed in `seconds` (default 0.08), each glow `spacing` behind the one before and
+`shrink` smaller. A hit's `onImpact` waits for the tracer to arrive. A miss fades as it runs out,
+then calls `onMiss`. `leadDistance` starts it a way out from the muzzle (never past half way),
+varied by `leadSpread`, and `startJitter` moves the start across the path at random, so tracers
+don't all leave from one spot. When every tracer is busy, `fire()` reuses the oldest and calls
+its callback early. A callback may fire again (a ricochet, say), but read `point` and
+`direction` first: the pool reuses them.
+
+```brighterscript
+import "pkg:/source/engine/drawables/TracerPool.bs"
+
+sub onTracerImpact(context as dynamic, point as BGE.Math.Vector, direction as BGE.Math.Vector, tag as integer)
+  ' sparks thrown back toward the shooter; don't keep point or direction, they're reused
+  context.bursts.play(point, BGE.Math.VectorOps.scale(direction, -1), context.sparks)
+end sub
+
+m.tracers = new BGE.TracerPool(m.game)
+m.game.addEntity(m.tracers, {glow: glowRegion, size: 5, spacing: 19, leadDistance: 48, leadSpread: 0.3, onImpact: onTracerImpact, context: m} as BGE.TracerPoolOptions)
+
+' hit: false fades it out and calls onMiss; the tag is passed to the callback
+m.tracers.fire(muzzle, hitPoint, true, hitKind)
+```
+
+A `BGE.ProjectilePool` flies shots you can see coming: a head glow at `speed` with trailing
+glows that grow out behind it from the launch point. On a room level (`level`, with `query`'s
+pass and blocked rooms), `launch()` traces the path once with `RoomLevel.raycast()` and the
+shot stops at the wall it finds, calling `onImpact` on the wall. Past its `range` it calls
+`onMiss`. `hitTest` runs every frame for each flying shot after it moves, with its `radius`
+(at the wall or the end of the range too, before `onImpact` or `onMiss`): return true when it
+hit something (the callback deals the damage) to stop it. When every shot is
+flying, `launch()` returns false and fires nothing, unless `reusesOldest` is set.
+
+```brighterscript
+import "pkg:/source/engine/drawables/ProjectilePool.bs"
+
+m.shots = new BGE.ProjectilePool(m.game)
+m.game.addEntity(m.shots, {glow: glowRegion, speed: 192, range: 800, radius: 4, size: 13, spacing: 14, level: roomLevel, hitTest: shotHitsPlayer, onImpact: shotHitsWall, context: m} as BGE.ProjectilePoolOptions)
+
+if m.shots.launch(room, x, y, z, dx, dy, dz)
+  ' show a muzzle flash
+end if
+```
+
+The glows' `room` defaults to `BGE.NO_ROOM`, so on a room level they're drawn after the rooms,
+since shots cross between them. A pool never moves. The game updates the newest entities first,
+so add a pool before whatever fires it, so it updates after: a tracer fired this frame is then
+drawn once at its start before it moves, and a projectile moves on the frame it's launched.
+`clear()` stops every shot without calling back. `BGE.Tracers.startPoint()` is the jittered start on its own.
+`examples/firstPerson`'s guns (`GunEffects.bs`) and drones (`DroneShot.bs`) use them.
+
 ### Procedural flame frames
 
 A particle emitter costs about 1 ms a frame on a device, too much for a scene full of torches.
@@ -1949,6 +2008,23 @@ The strip is kept in the game under its name and reused by later calls with that
 each look its own name. `BGE.FlameFrameOptions` sets the frame count and size, how many squares
 are in flight, their sizes, alpha and sideways drift. `drawFlameStrip()` draws a strip without
 caching it. `examples/thirdPerson`'s `Torch` draws its fire, spirit and grave flames this way.
+
+Two still images for shots come the same way, each one region kept under its name:
+
+- `glow(game, name, {coreColor, haloColor})`: a soft round glow, solid `coreColor` in the
+  middle ramping to `haloColor` and fading to the rim (`BGE.GlowFrameOptions`: `size`,
+  `coreRadius` as a fraction of the radius, `falloff`). A pool's `glow` for a game without art.
+- `starburst(game, name, options)`: a muzzle flash, a soft core and four spikes along the axes,
+  from `edgeColor` at the tips to `centerColor` in the middle (`BGE.StarburstFrameOptions`:
+  `size`, `coreRadius`, `spikeHalfWidth`, `alphaBoost`). The defaults are firstPerson's
+  pink-white drone flash.
+
+```brighterscript
+glow = BGE.ProceduralFrames.glow(m.game, "plasmaGlow", {coreColor: &hFFE0F0, haloColor: &hF01E98})
+flash = BGE.ProceduralFrames.starburst(m.game, "blueFlash", {centerColor: &hFFFFFF, edgeColor: &h3070FF})
+```
+
+`drawGlow()` and `drawStarburst()` draw them without caching.
 
 ### Animated sprite-sheet particles (`shape = BGE.ParticleShape.Image`)
 

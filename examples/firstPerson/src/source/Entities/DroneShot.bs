@@ -3,204 +3,122 @@
 ' learn from it and reuse snippets freely, but don't publish this example, or a
 ' reskin of it, to the Roku Channel Store or any other game store.
 
+import "pkg:/source/engine/drawables/ProceduralFrames.bs"
+import "pkg:/source/engine/drawables/ProjectilePool.bs"
 import "../Level/ShipLevel.bs"
 import "Player.bs"
 import "ImageRegion.bs"
 
-' What MainScene hands each pooled shot when it adds it.
-interface DroneShotArgs extends roAssociativeArray
-  ship as ShipLevel
-  player as Player
-  ' the glow, shared by every shot
-  glow as roRegion
-  ' the shared pool for wall sparks, and their style (made once)
-  bursts as BGE.ParticleBurstPool
-  sparks as BGE.ParticleBurstStyle
-end interface
+' What a drone's shots hit: the player's body, and the walls of the ship (sparks and a thud).
+' The context of the shot pool's callbacks (droneShotHitTest(), droneShotHitWall()).
+class DroneShotHits
 
-' A drone's phaser bolt: a red-violet streak of two unshaded camera-facing glows (a head and a
-' fading trail; each glow is a moving billboard, ~0.8 ms a frame on a Roku Express), drawn after the rooms (`NO_ROOM`) since it crosses between them. Shots are pooled: MainScene adds a few, disabled,
-' and drones launch() a free one. It flies straight until it reaches the wall in its way (found
-' once, at launch, with BGE.RoomLevel.raycast()), passes its range, or hits the player. A wall
-' hit throws sparks and sounds; sounds play on channel 1 (0 is the player's gun) where the device has one.
-class DroneShot extends BGE.GameEntity
-
-  ' metres; scaled in onCreate
-  speed = 6.0
-  range = 25.0
-  radius = 0.12
   damage = 10
-  ' flying (the pool hands out those that aren't)
-  active = false
 
-  private ship as ShipLevel
+  private game as BGE.Game
   private player as Player
-  private level as BGE.RoomLevel
-  ' rays out through open space, stopped by locked doors; room set per launch
-  private query as BGE.RoomQueryOptions
-  ' the launch direction, for the ray
-  private direction as BGE.Math.Vector
-  private glows = [] as BGE.Image[]
+  private metre = 1.0
   private bursts as BGE.ParticleBurstPool
   private sparks as BGE.ParticleBurstStyle
-  ' world units between glows in the streak
-  private spacing = 0.0
-  private glowAlpha = [255, 150]
-  ' world units flown since launch, until the trail has fully grown out behind the head
-  private flown = 0.0
-  private trailGrown = false
-  ' whether the trace found a wall before the range ran out
-  private endsAtWall = false
   private scratch as BGE.Math.Vector
-  private vx = 0.0
-  private vy = 0.0
-  private vz = 0.0
-  ' world units left before the wall or the end of its range
-  private travelLeft = 0.0
 
-  sub new(game as BGE.Game)
-    super(game)
-    m.name = "DroneShot"
-  end sub
-
-  override sub onCreate(args as roAssociativeArray)
-    setup = args as DroneShotArgs
-    m.ship = setup.ship
-    m.player = setup.player
-    m.level = setup.ship.roomLevel
-    m.query = {room: -1, passRooms: setup.ship.isSpace, blockedRooms: setup.ship.locked} as BGE.RoomQueryOptions
-    m.direction = BGE.Math.VectorOps.create()
-    u = setup.ship.metre
-    m.speed *= u
-    m.range *= u
-    m.radius *= u
-    m.bursts = setup.bursts
-    m.sparks = setup.sparks
+  sub new(game as BGE.Game, target as Player, metre as float, bursts as BGE.ParticleBurstPool, sparks as BGE.ParticleBurstStyle)
+    m.game = game
+    m.player = target
+    m.metre = metre
+    m.bursts = bursts
+    m.sparks = sparks
     m.scratch = BGE.Math.VectorOps.create()
-    m.spacing = 0.45 * u
-    for i = 0 to m.glowAlpha.count() - 1
-      image = new BGE.Image(m, setup.glow, {drawMode: BGE.SceneObjectDrawMode.directScaled, isShaded: false, room: BGE.NO_ROOM})
-      ' each glow behind the head a little smaller
-      size = 0.42 * u * (1 - i * 0.3)
-      image.scale = BGE.Math.createScaleVector(size / setup.glow.GetWidth())
-      image.setAnchor(0.5, 0.5)
-      image.offset = BGE.Math.VectorOps.create()
-      image.alpha = m.glowAlpha[i]
-      m.addDrawable("glow" + i.toStr(), image)
-      m.glows.push(image)
-    end for
-    m.enabled = false
   end sub
 
-  ' Fires it from (x, y, z), in `room`, along the unit direction (dx, dy, dz).
-  sub launch(room as integer, x as float, y as float, z as float, dx as float, dy as float, dz as float)
-    m.position.x = x
-    m.position.y = y
-    m.position.z = z
-    m.vx = dx * m.speed
-    m.vy = dy * m.speed
-    m.vz = dz * m.speed
-    m.flown = 0
-    m.trailGrown = false
-    m.direction.x = dx
-    m.direction.y = dy
-    m.direction.z = dz
-    m.query.room = room
-    wall = m.level.raycast(m.position, m.direction, m.range, m.query)
-    ' nothing in range (or out into open space): it flies its whole range and fades
-    m.travelLeft = m.range
-    m.endsAtWall = false
-    if invalid <> wall
-      m.travelLeft = wall.distance
-      m.endsAtWall = true
-    end if
-    m.placeGlows()
-    m.game.playSoundAt("droneFire", m.position, droneSoundOptions(m.ship.metre))
-    m.active = true
-    m.enabled = true
-  end sub
-
-  override sub onUpdate(dt as float)
-    stepLength = m.speed * dt
-    m.position.x += m.vx * dt
-    m.position.y += m.vy * dt
-    m.position.z += m.vz * dt
-    m.travelLeft -= stepLength
-    m.flown += stepLength
-    if m.travelLeft <= 0
-      if m.endsAtWall
-        ' back from past the wall (travelLeft is the overshoot, negative) onto it
-        back = m.travelLeft / m.speed
-        m.position.x += m.vx * back
-        m.position.y += m.vy * back
-        m.position.z += m.vz * back
-        m.hitWall()
-      end if
-      m.stop()
-      return
-    end if
-    m.placeGlows()
-    ' the player's body: an upright capsule, as a circle over feet to head
+  ' Whether a shot of `radius` at `position` is in the player's body (an upright capsule, as a
+  ' circle over feet to head): then it hurts them.
+  function hitsPlayer(position as BGE.Math.Vector, radius as float) as boolean
     who = m.player
-    if who.health > 0
-      ex = m.position.x - who.position.x
-      ez = m.position.z - who.position.z
-      reach = who.radius + m.radius
-      if ex * ex + ez * ez <= reach * reach
-        y = m.position.y
-        if y >= who.feetY - m.radius and y <= who.feetY + who.headHeight + m.radius
-          who.takeDamage(m.damage)
-          ' channel 1 only, so it never cuts off the player's gun
-          if m.game.getSoundChannelCount() > 1
-            m.game.playSound("playerHurt", 100, 1)
-          end if
-          m.stop()
-        end if
-      end if
+    if invalid = who
+      return false
     end if
-  end sub
-
-  ' The streak: the head at the entity's position, each glow behind it a spacing further back,
-  ' none behind where it launched.
-  private sub placeGlows()
-    ' grown out, the trail's offsets stay put (the shot flies straight)
-    if m.trailGrown
-      return
+    if who.health <= 0
+      return false
     end if
-    flown = m.flown
-    dx = -m.vx / m.speed
-    dy = -m.vy / m.speed
-    dz = -m.vz / m.speed
-    last = m.glows.count() - 1
-    for i = 1 to last
-      back = m.spacing * i
-      if back > flown
-        back = flown
-      end if
-      offset = m.glows[i].offset
-      offset.x = dx * back
-      offset.y = dy * back
-      offset.z = dz * back
-    end for
-    m.trailGrown = flown >= m.spacing * last
-  end sub
+    ex = position.x - who.position.x
+    ez = position.z - who.position.z
+    reach = who.radius + radius
+    if ex * ex + ez * ez > reach * reach
+      return false
+    end if
+    y = position.y
+    if y < who.feetY - radius or y > who.feetY + who.headHeight + radius
+      return false
+    end if
+    who.takeDamage(m.damage)
+    ' channel 1 only, so it never cuts off the player's gun
+    if m.game.getSoundChannelCount() > 1
+      m.game.playSound("playerHurt", 100, 1)
+    end if
+    return true
+  end function
 
   ' Sparks thrown back along the shot, and the thud.
-  private sub hitWall()
+  sub hitWall(point as BGE.Math.Vector, direction as BGE.Math.Vector)
     back = m.scratch
-    back.x = -m.vx / m.speed
-    back.y = -m.vy / m.speed
-    back.z = -m.vz / m.speed
-    m.bursts.play(m.position, back, m.sparks)
-    m.game.playSoundAt("droneHitWall", m.position, droneSoundOptions(m.ship.metre))
-  end sub
-
-  private sub stop()
-    m.active = false
-    m.enabled = false
+    back.x = -direction.x
+    back.y = -direction.y
+    back.z = -direction.z
+    m.bursts.play(point, back, m.sparks)
+    m.game.playSoundAt("droneHitWall", point, droneSoundOptions(m.metre))
   end sub
 
 end class
+
+' The drones' phaser bolts, pooled: a red-violet streak of two unshaded camera-facing glows (a
+' head and a fading trail; each glow is a moving billboard, ~0.8 ms a frame on a Roku Express),
+' drawn after the rooms (`NO_ROOM`) since it crosses between them. Drones launch() a free one
+' (none free, they hold their fire). It flies straight at 6 m/s until it reaches the wall in its
+' way (found once, at launch, with BGE.RoomLevel.raycast(), through open space and stopped by
+' locked doors), passes its 25 m range, or hits the player. A wall hit throws sparks and sounds;
+' sounds play on channel 1 (0 is the player's gun) where the device has one.
+'
+' @param {BGE.Game} game
+' @param {ShipLevel} ship
+' @param {Player} target - the player, invalid when flying
+' @param {BGE.ParticleBurstPool} bursts - for the wall sparks
+' @param {integer} count - shots in the pool
+' @return {BGE.ProjectilePool}
+function addDroneShots(game as BGE.Game, ship as ShipLevel, target as Player, bursts as BGE.ParticleBurstPool, count as integer) as BGE.ProjectilePool
+  u = ship.metre
+  hits = new DroneShotHits(game, target, u, bursts, makeDroneShotSparks(u))
+  pool = new BGE.ProjectilePool(game, {name: "DroneShots"})
+  game.addEntity(pool, {
+    glow: makeDroneShotGlow(),
+    poolSize: count,
+    speed: 6.0 * u,
+    range: 25.0 * u,
+    radius: 0.12 * u,
+    glowAlphas: [255.0, 150.0],
+    size: 0.42 * u,
+    shrink: 0.3,
+    spacing: 0.45 * u,
+    level: ship.roomLevel,
+    query: {room: -1, passRooms: ship.isSpace, blockedRooms: ship.locked} as BGE.RoomQueryOptions,
+    hitTest: droneShotHitTest,
+    onImpact: droneShotHitWall,
+    context: hits
+  } as BGE.ProjectilePoolOptions)
+  return pool
+end function
+
+' The drone shot pool's hitTest.
+function droneShotHitTest(context as dynamic, position as BGE.Math.Vector, radius as float) as boolean
+  hits = context as DroneShotHits
+  return hits.hitsPlayer(position, radius)
+end function
+
+' The drone shot pool's onImpact.
+sub droneShotHitWall(context as dynamic, point as BGE.Math.Vector, direction as BGE.Math.Vector)
+  hits = context as DroneShotHits
+  hits.hitWall(point, direction)
+end sub
 
 ' The shots' glow (rendered by tools/render-pickups.py): a white-hot core in a wispy red-violet
 ' halo, 64 px.
@@ -236,33 +154,10 @@ end function
 
 ' A drone's muzzle flash: a pink-white starburst, 32 px (a soft core and four spikes).
 '
+' @param {BGE.Game} game - keeps the bitmap
 ' @return {roRegion}
-function makeDroneFlash() as roRegion
-  bmp = CreateObject("roBitmap", {width: 32, height: 32, alphaEnable: true})
-  bmp.Clear(&h00000000)
-  for y = 0 to 31
-    for x = 0 to 31
-      dx = abs(x - 15.5)
-      dy = abs(y - 15.5)
-      core = 1 - sqr(dx * dx + dy * dy) / 9
-      ' spikes along both axes, thinning out to the edge
-      spike = 0.0
-      if dx < 1.5
-        spike = 1 - dy / 16
-      else if dy < 1.5
-        spike = 1 - dx / 16
-      end if
-      strength = BGE.Math.Max(core, spike)
-      if strength > 0
-        alpha = Int(255 * BGE.Math.Min(1, strength * 1.4))
-        green = Int(120 + 135 * strength)
-        blue = Int(190 + 65 * strength)
-        bmp.DrawRect(x, y, 1, 1, (255 << 24) + (green << 16) + (blue << 8) + alpha)
-      end if
-    end for
-  end for
-  bmp.Finish()
-  return CreateObject("roRegion", bmp, 0, 0, 32, 32)
+function makeDroneFlash(game as BGE.Game) as roRegion
+  return BGE.ProceduralFrames.starburst(game, "droneFlash", {centerColor: &hFFFFFF, edgeColor: &hFF78BE, size: 32})
 end function
 
 ' How loud a drone's sounds are by distance (Game.playSoundAt()): 100 at the camera, 25 from
