@@ -34,8 +34,8 @@ namespace BGE
     ' tracer crosses between them)
     optional room as integer
     ' Called when a tracer that hit something arrives (or is reused before it arrives): where
-    ' it landed, its unit direction of travel (don't keep either: both are reused) and the tag
-    ' fire() was given
+    ' it landed, its unit direction of travel and the tag fire() was given. Don't keep `point`
+    ' or `direction`, and read them before calling fire() from the callback: both are reused.
     optional onImpact as sub(context as dynamic, point as BGE.Math.Vector, direction as BGE.Math.Vector, tag as integer) as void
     ' The same, for a miss
     optional onMiss as sub(context as dynamic, point as BGE.Math.Vector, direction as BGE.Math.Vector, tag as integer) as void
@@ -90,6 +90,12 @@ namespace BGE
     protected onMiss as sub(context as dynamic, point as BGE.Math.Vector, direction as BGE.Math.Vector, tag as integer) as void = invalid
     protected context as dynamic = invalid
     protected sequence = 0
+    ' copies of a finished tracer's landing for its callback, so a fire() from there can't
+    ' overwrite them by taking the same tracer
+    protected landedPoint = BGE.Math.VectorOps.create()
+    protected landedDirection = BGE.Math.VectorOps.create()
+    protected landedTag = 0
+    protected landedHit = false
 
     sub new(game as BGE.Game, args = {} as roAssociativeArray)
       super(game, args)
@@ -107,6 +113,10 @@ namespace BGE
       end if
       if invalid <> options.seconds
         m.seconds = options.seconds
+      end if
+      ' 0 would divide by zero: arrives on the first update instead
+      if m.seconds < 0.001
+        m.seconds = 0.001
       end if
       size = options.size
       if invalid = size
@@ -164,6 +174,11 @@ namespace BGE
     ' @param {integer} [tag=0] - passed to the callback, e.g. what was hit
     sub fire(muzzle as BGE.Math.Vector, finish as BGE.Math.Vector, hit as boolean, tag = 0 as integer)
       tracer = m.freeTracer()
+      if invalid = tracer
+        return
+      end if
+      ' still active: the oldest, reused, its landing kept to call back once this one is set up
+      reused = tracer.active
       tracer.finish.x = finish.x
       tracer.finish.y = finish.y
       tracer.finish.z = finish.z
@@ -171,13 +186,16 @@ namespace BGE
       dy = finish.y - muzzle.y
       dz = finish.z - muzzle.z
       length = sqr(dx * dx + dy * dy + dz * dz)
+      direction = tracer.direction
+      if length > 0
+        direction.x = dx / length
+        direction.y = dy / length
+        direction.z = dz / length
+      end if
+      ' at least a unit, for the trail spacing
       if length < 1
         length = 1
       end if
-      direction = tracer.direction
-      direction.x = dx / length
-      direction.y = dy / length
-      direction.z = dz / length
       lead = m.leadDistance
       if m.leadSpread <> 0
         lead = lead * (1 - m.leadSpread + 2 * m.leadSpread * Rnd(0))
@@ -201,6 +219,9 @@ namespace BGE
       m.sequence++
       tracer.sequence = m.sequence
       m.placeTracer(tracer)
+      if reused
+        m.callBack()
+      end if
     end sub
 
     ' How many tracers are in flight.
@@ -280,22 +301,42 @@ namespace BGE
       end for
     end sub
 
-    ' Arrived (or reused): hide it, then call back.
+    ' Arrived: hide it, then call back.
     protected sub endTracer(tracer as BGE.PooledTracer)
       tracer.active = false
       for each image in tracer.glows
         image.enabled = false
       end for
+      m.keepLanding(tracer)
+      m.callBack()
+    end sub
+
+    protected sub keepLanding(tracer as BGE.PooledTracer)
+      point = m.landedPoint
+      point.x = tracer.finish.x
+      point.y = tracer.finish.y
+      point.z = tracer.finish.z
+      direction = m.landedDirection
+      direction.x = tracer.direction.x
+      direction.y = tracer.direction.y
+      direction.z = tracer.direction.z
+      m.landedTag = tracer.tag
+      m.landedHit = tracer.hit
+    end sub
+
+    ' onImpact or onMiss for the landing keepLanding() kept.
+    protected sub callBack()
       callback = m.onMiss
-      if tracer.hit
+      if m.landedHit
         callback = m.onImpact
       end if
       if invalid <> callback
-        callback(m.context, tracer.finish, tracer.direction, tracer.tag)
+        callback(m.context, m.landedPoint, m.landedDirection, m.landedTag)
       end if
     end sub
 
-    ' An idle tracer, else the oldest (its callback runs now, early).
+    ' An idle tracer, else the oldest, still active with its landing kept (fire() calls it
+    ' back, early, once the new shot has it); invalid for an empty pool.
     protected function freeTracer() as BGE.PooledTracer
       oldest = invalid as BGE.PooledTracer
       for each tracer in m.tracers
@@ -308,7 +349,9 @@ namespace BGE
           oldest = tracer
         end if
       end for
-      m.endTracer(oldest)
+      if invalid <> oldest
+        m.keepLanding(oldest)
+      end if
       return oldest
     end function
 
