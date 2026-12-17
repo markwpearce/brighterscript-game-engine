@@ -116,7 +116,8 @@ export function validateLevel(data, options = {}) {
   return { errors, warnings: errors.length ? [] : [...wallTopWarnings(data), ...glassWarnings(data)] };
 }
 
-// Edges whose wallTop the engine ignores: not a number, or in a room without sky.
+// Edges whose wallTop the engine ignores (not a number, or in a room without sky), or that
+// leave no wall (at or under the floor: likely meant as a size).
 function wallTopWarnings(data) {
   const warnings = [];
   get(data, 'rooms').forEach((src, r) => {
@@ -132,6 +133,8 @@ function wallTopWarnings(data) {
         warnings.push(`${label}: wallTop must be a number`);
       } else if (get(src, 'sky') !== true) {
         warnings.push(`${label}: wallTop does nothing in a room without sky`);
+      } else if (isNumber(get(src, 'floor')) && wallTop <= get(src, 'floor')) {
+        warnings.push(`${label}: wallTop ${wallTop} isn't above the floor (${get(src, 'floor')}), so that edge has no wall (it's a height, not a size)`);
       }
     }
   });

@@ -127,6 +127,13 @@ test('wallTop is a warning on an indoor room or when not a number, never an erro
   assert.deepEqual(result.warnings, ['room "r8" edge 2: wallTop must be a number', 'room "r16" edge 3: wallTop does nothing in a room without sky']);
 });
 
+test('a wallTop at or under its room\'s floor is a warning: no wall is built there', () => {
+  const room = { name: 'roof', outline: [[0, 0], [4, 0], [4, -4], [0, -4]], floor: 4, ceiling: 5, sky: true, edges: [{ index: 1, wallTop: 2 }, { index: 2, wallTop: 6 }] };
+  const result = validateLevel({ rooms: [room] });
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.warnings, ['room "roof" edge 1: wallTop 2 isn\'t above the floor (4), so that edge has no wall (it\'s a height, not a size)']);
+});
+
 test('glass on an edge with no opening is a warning, not an error', () => {
   const room = (x, edges) => ({ name: `r${x}`, outline: [[x, 0], [x + 4, 0], [x + 4, -4], [x, -4]], floor: 0, ceiling: 3, edges });
   // r0's edge 1 (x 4) meets r4's edge 3; its edge 3 (x 0) is a plain wall
