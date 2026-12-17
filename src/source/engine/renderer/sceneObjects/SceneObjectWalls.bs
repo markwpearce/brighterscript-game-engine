@@ -371,11 +371,35 @@ namespace BGE
       depths = view.pieceDepth
       nexts = view.pieceNext
       unsorted = view.anyRayUnsorted
-      ' a wide piece also covers the ray left of its own, where the wall may be farther than
-      ' nearerThan: one draw covers both, so it's redrawn only if nearer on both (as
-      ' isPointHidden() hides). Only possible past lodDepth and short of wideFarDepth.
-      checkWide = nearerThan > view.lodDepth and nearerThan <= view.wideFarDepth
-      plain = not glassy and not checkWide
+      ' a wide piece also covers the ray left of its own, where the wall's depth is
+      ' pieceWideDepth: redrawn whole if nearer on both rays, else only the half where it's
+      ' nearer (as isPointHidden() hides). Only possible when nearerThan lies between a wide
+      ' piece's two depths: past lodDepth, short of wideFarDepth plus wideDepthSlack.
+      slack = view.wideDepthSlack
+      checkWide = nearerThan > view.lodDepth - slack and nearerThan <= view.wideFarDepth + slack
+      if not glassy and not checkWide
+        for i = firstRay to lastRay
+          if unsorted
+            view.ensureRaySorted(i)
+          end if
+          order.Clear()
+          k = view.rayFirstPiece[i]
+          while k >= 0 and depths[k] < nearerThan
+            order.push(k)
+            k = nexts[k]
+          end while
+          for n = order.count() - 1 to 0 step -1
+            m.drawPiece(rendererObj, order[n])
+          end for
+        end for
+        order.Clear()
+        return
+      end if
+      ' a wide piece's own depth is at most slack past its left one
+      reach = nearerThan
+      if checkWide
+        reach += slack
+      end if
       wides = view.pieceWide
       wideDepths = view.pieceWideDepth
       for i = firstRay to lastRay
@@ -384,22 +408,38 @@ namespace BGE
         end if
         order.Clear()
         k = view.rayFirstPiece[i]
-        while k >= 0 and depths[k] < nearerThan
+        while k >= 0 and depths[k] < reach
           ' not glass: blended twice over, a whole strip shows as a band (and its room's visit
           ' already drew it over the room behind)
-          if plain
-            order.push(k)
-          else if not (glassy and segGlass[pSegment[k]])
+          if not (glassy and segGlass[pSegment[k]])
             if not checkWide
               order.push(k)
-            else if not wides[k] or wideDepths[k] < nearerThan
-              order.push(k)
+            else if not wides[k]
+              if depths[k] < nearerThan
+                order.push(k)
+              end if
+            else if depths[k] < nearerThan
+              if wideDepths[k] < nearerThan
+                order.push(k)
+              else
+                ' its own ray's (right) half, coded -2k - 1
+                order.push(-2 * k - 1)
+              end if
+            else if wideDepths[k] < nearerThan
+              ' the left ray's half, coded -2k - 2
+              order.push(-2 * k - 2)
             end if
           end if
           k = nexts[k]
         end while
         for n = order.count() - 1 to 0 step -1
-          m.drawPiece(rendererObj, order[n])
+          k = order[n]
+          if k >= 0
+            m.drawPiece(rendererObj, k)
+          else
+            k = -k - 1
+            m.drawPieceHalf(rendererObj, k >> 1, (k and 1) = 0)
+          end if
         end for
       end for
       order.Clear()
@@ -530,12 +570,18 @@ namespace BGE
     '
     ' @return {integer} how many draws it took
     private function drawRunPart(draw2d as ifDraw2d, runFirst as integer, k as integer) as integer
-      view = m.view
-      left = view.pieceX[k]
-      right = left + view.pieceWidth[k]
+      left = m.view.pieceX[k]
+      return m.drawRunBetween(draw2d, runFirst, left, left + m.view.pieceWidth[k])
+    end function
+
+    ' Draws the merged run starting at piece runFirst cut to canvas columns left..right (see
+    ' drawRunPart()).
+    '
+    ' @return {integer} how many draws it took
+    private function drawRunBetween(draw2d as ifDraw2d, runFirst as integer, left as float, right as float) as integer
       pRun = m.pieceRun
       pColumn = m.pieceColumn
-      pieceCount = view.pieceCount
+      pieceCount = m.view.pieceCount
       drawn = 0
       ' the run's draws are in its first slots, drawn last to first as drawPieces() does (each
       ' overlaps the one before by a pixel)
@@ -544,56 +590,124 @@ namespace BGE
         s++
       end while
       while s >= runFirst
-        cutX = m.pieceCutX[s]
-        cutW = m.pieceCutW[s]
-        w = m.pieceClipW[s]
-        ' the strip's edges in texels from the draw's first (texel i spans i..i+1)
-        f0 = (left - cutX) / cutW
-        f1 = (right - cutX) / cutW
-        if f0 > f1
-          swap = f0
-          f0 = f1
-          f1 = swap
-        end if
-        if f0 < 0
-          f0 = 0.0
-        end if
-        if f1 > w
-          f1 = w + 0.0
-        end if
-        if f0 < f1
-          iFirst = Int(f0)
-          iLast = -Int(-f1) - 1
-          if iLast > w - 1
-            iLast = w - 1
-          end if
-          if iFirst > iLast
-            iFirst = iLast
-          end if
-          if iFirst = iLast
-            m.drawRunTexels(draw2d, s, iFirst, 1, cutX + f0 * cutW, (f1 - f0) * cutW)
-            drawn++
-          else
-            m.drawRunTexels(draw2d, s, iFirst, 1, cutX + f0 * cutW, (iFirst + 1 - f0) * cutW)
-            if iLast > iFirst + 1
-              m.drawRunTexels(draw2d, s, iFirst + 1, iLast - iFirst - 1, cutX + (iFirst + 1) * cutW, cutW)
-              drawn++
-            end if
-            m.drawRunTexels(draw2d, s, iLast, 1, cutX + iLast * cutW, (f1 - iLast) * cutW)
-            drawn += 2
-          end if
-        end if
+        drawn += m.drawTexelsBetween(draw2d, s, m.pieceClipX[s], m.pieceClipW[s], m.pieceCutX[s], m.pieceCutW[s], left, right)
         s--
       end while
       return drawn
     end function
 
-    ' Draws `count` texels of run draw s's region from its texel i, from x at scaleX each
-    ' (negative mirrors them leftward from x).
-    private sub drawRunTexels(draw2d as ifDraw2d, s as integer, i as integer, count as integer, x as float, scaleX as float)
+    ' Draws the texels of slot s's draw (w texels of its cursor region's bitmap from column
+    ' clipX, placed from canvas x cutX at cutW each, negative leftward) that lie between canvas
+    ' columns left and right, the edge ones cut narrower. Level (unleaning) draws only.
+    '
+    ' @return {integer} how many draws it took
+    private function drawTexelsBetween(draw2d as ifDraw2d, s as integer, clipX as integer, w as integer, cutX as float, cutW as float, left as float, right as float) as integer
+      ' the edges in texels from the draw's first (texel i spans i..i+1)
+      f0 = (left - cutX) / cutW
+      f1 = (right - cutX) / cutW
+      if f0 > f1
+        swap = f0
+        f0 = f1
+        f1 = swap
+      end if
+      if f0 < 0
+        f0 = 0.0
+      end if
+      if f1 > w
+        f1 = w + 0.0
+      end if
+      if f0 >= f1
+        return 0
+      end if
+      iFirst = Int(f0)
+      iLast = -Int(-f1) - 1
+      if iLast > w - 1
+        iLast = w - 1
+      end if
+      if iFirst > iLast
+        iFirst = iLast
+      end if
+      if iFirst = iLast
+        m.drawRunTexels(draw2d, s, clipX + iFirst, 1, cutX + f0 * cutW, (f1 - f0) * cutW)
+        return 1
+      end if
+      drawn = 2
+      m.drawRunTexels(draw2d, s, clipX + iFirst, 1, cutX + f0 * cutW, (iFirst + 1 - f0) * cutW)
+      if iLast > iFirst + 1
+        m.drawRunTexels(draw2d, s, clipX + iFirst + 1, iLast - iFirst - 1, cutX + (iFirst + 1) * cutW, cutW)
+        drawn++
+      end if
+      m.drawRunTexels(draw2d, s, clipX + iLast, 1, cutX + iLast * cutW, (f1 - iLast) * cutW)
+      return drawn
+    end function
+
+    ' Draws one half of wide piece k (see WallsView.pieceWide): over its own ray (the right
+    ' half) or over the ray left of it, for a redraw where the wall is nearer on only one.
+    private sub drawPieceHalf(rendererObj as Renderer, k as integer, rightHalf as boolean)
+      view = m.view
+      x = view.pieceX[k]
+      width = view.pieceWidth[k]
+      half = width * 0.5
+      draw2d = rendererObj.getDraw2d()
+      runFirst = m.pieceRun[k]
+      if runFirst >= 0
+        ' (merged runs are level: their columns are canvas x)
+        if rightHalf
+          rendererObj.incrementDrawCalls(m.drawRunBetween(draw2d, runFirst, x + half, x + width))
+        else
+          rendererObj.incrementDrawCalls(m.drawRunBetween(draw2d, runFirst, x, x + half))
+        end if
+        return
+      end if
+      if invalid = m.pieceColumn[k]
+        return
+      end if
+      if m.pieceCut[k] and not m.pieceSplit[k] and (m.pieceClipW[k] > 1 or m.pieceTwoW[k] > 0)
+        ' a level strip's texels (pickTexels()), and the next copy's
+        left = x
+        right = x + half
+        if rightHalf
+          left = right
+          right = x + width
+        end if
+        drawn = m.drawTexelsBetween(draw2d, k, m.pieceClipX[k], m.pieceClipW[k], m.pieceCutX[k], m.pieceCutW[k], left, right)
+        if m.pieceTwoW[k] > 0
+          drawn += m.drawTexelsBetween(draw2d, k, m.pieceTwoX[k], m.pieceTwoW[k], m.pieceTwoCutX[k], m.pieceTwoCutW[k], left, right)
+        end if
+        rendererObj.incrementDrawCalls(drawn)
+        return
+      end if
+      ' one column across: drawn as a strip half as wide, the right half from its middle (along
+      ' its width, square to its lean)
+      y = view.pieceY[k]
+      cutX = m.pieceCutX[k]
+      cutY = m.pieceCutY[k]
+      cutW = m.pieceCutW[k]
+      if rightHalf
+        radians = view.pieceAngle[k] * 0.0174532925
+        dx = half * Cos(radians)
+        dy = -half * Sin(radians)
+        view.pieceX[k] = x + dx
+        view.pieceY[k] = y + dy
+        m.pieceCutX[k] = cutX + dx
+        m.pieceCutY[k] = cutY + dy
+      end if
+      view.pieceWidth[k] = half
+      m.pieceCutW[k] = cutW * 0.5
+      m.drawPiece(rendererObj, k)
+      view.pieceX[k] = x
+      view.pieceY[k] = y
+      view.pieceWidth[k] = width
+      m.pieceCutX[k] = cutX
+      m.pieceCutY[k] = cutY
+      m.pieceCutW[k] = cutW
+    end sub
+
+    ' Draws `count` texels of run draw s's region's bitmap from its column rx, from x at scaleX
+    ' each (negative mirrors them leftward from x).
+    private sub drawRunTexels(draw2d as ifDraw2d, s as integer, rx as integer, count as integer, x as float, scaleX as float)
       c = m.pieceCursor[s]
       region = m.cursorRegion[c]
-      rx = m.pieceClipX[s] + i
       ry = m.pieceClipY[s]
       h = m.pieceClipH[s]
       region.Offset(rx - m.cursorX[c], ry - m.cursorY[c], count - m.cursorW[c], h - m.cursorH[c])

@@ -354,33 +354,110 @@ namespace tests
       end for
     end function
 
-    @it("doesn't redraw a widened far strip over an object nearer than the wall on the ray it widened over (#1025)")
-    function _()
+    ' Renders a short wall about eye height at a grazing angle from (x0, z0) to (x1, z1), past
+    ' lodDepth, so its far strips are widened over the ray left of their own where the wall's
+    ' depth differs.
+    private sub addGrazingWall(x0 as float, z0 as float, x1 as float, z1 as float, merged = true as boolean)
       settings = BGE.getRenderQualityPreset(BGE.RenderQualityLevel.ultra)
       settings.wallLodDistanceFraction = 0.2
       m.renderer.setQualitySettings(settings)
-      ' a short wall about eye height at a grazing angle, farther on the left, so a strip
-      ' widened over the ray left of its own covers a column where the wall is farther away
-      m.addWalls([BGE.createWallSegment(BGE.Math.VectorOps.create(-150, 0, -850), BGE.Math.VectorOps.create(150, 0, -300), 40, 70, "stone", {twoSided: true})])
+      m.addWalls([BGE.createWallSegment(BGE.Math.VectorOps.create(x0, 0, z0), BGE.Math.VectorOps.create(x1, 0, z1), 40, 70, "stone", {twoSided: true})])
+      m.walls.drawable.mergeStrips = merged
       m.renderFrames()
+      m.assertTrue(m.walls.view.lodDepth > 0, "no LOD")
+    end sub
+
+    ' Clears the target, redraws ray r's strips nearer than nearerThan and returns the first and
+    ' last columns drawn across wide piece k's middle row ([-1, -1] for none), and the draws.
+    private function redrawnColumns(r as integer, k as integer, nearerThan as float) as integer[]
       view = m.walls.view
-      m.assertTrue(view.lodDepth > 0, "no LOD")
+      m.target.Clear(0)
+      m.renderer.resetDrawCallCounter()
+      m.walls.redrawStrips(m.renderer, r, r, nearerThan)
+      row = tests.pixelSource(m.target).GetByteArray(0, Int(view.pieceY[k] - view.pieceLength[k] * 0.5), 1280, 1)
+      first = -1
+      last = -1
+      for px = 0 to 1279
+        if row[px * 4 + 3] <> 0
+          if first < 0
+            first = px
+          end if
+          last = px
+        end if
+      end for
+      return [first, last, m.renderer.getDrawCallsLastFrame()]
+    end function
+
+    ' For each wide piece first on its ray whose depth on the ray it widened over (its left
+    ' half) differs from its own (right half) by more than 2: the columns redrawn nearer than
+    ' between the two, then nearer than both and nearer than neither, against its halves.
+    ' Returns how many were checked.
+    private function checkWideRedraws() as integer
+      view = m.walls.view
       rays = view.getPieceRays()
       checked = 0
       for k = 0 to view.pieceCount - 1
         r = rays[k]
-        if view.pieceWide[k] and r >= 0 and view.rayFirstPiece[r] = k and view.pieceWideDepth[k] - view.pieceDepth[k] > 2
-          ' nearer than the wall on its own ray, not on the ray it widened over
-          m.renderer.resetDrawCallCounter()
-          m.walls.redrawStrips(m.renderer, r, r, (view.pieceDepth[k] + view.pieceWideDepth[k]) / 2)
-          m.assertEqual(m.renderer.getDrawCallsLastFrame(), 0, `piece ${k}`)
-          ' nearer on both: redrawn
-          m.walls.redrawStrips(m.renderer, r, r, view.pieceWideDepth[k] + 1)
-          m.assertTrue(m.renderer.getDrawCallsLastFrame() > 0, `piece ${k} behind both`)
+        if view.pieceWide[k] and r >= 0 and view.rayFirstPiece[r] = k and Abs(view.pieceWideDepth[k] - view.pieceDepth[k]) > 2
+          own = view.pieceDepth[k]
+          left = view.pieceWideDepth[k]
+          ' nearer on both: the whole strip
+          whole = m.redrawnColumns(r, k, own + left)
+          m.assertTrue(whole[0] >= 0 and whole[1] - whole[0] >= view.pieceWidth[k] - 2, `piece ${k} behind both: ${whole[0]}..${whole[1]} of ${view.pieceWidth[k]}`)
+          middle = (whole[0] + whole[1]) * 0.5
+          ' between the two: half of it (a pixel either way, as a scaled draw's edges round)
+          cols = m.redrawnColumns(r, k, (own + left) / 2)
+          m.assertTrue(cols[0] >= 0, `piece ${k}: nothing redrawn`)
+          if own < left
+            ' nearer than the wall on its own ray only: its right half
+            m.assertTrue(cols[0] >= middle - 1.5 and cols[0] <= middle + 1.5 and cols[1] >= whole[1] - 1 and cols[1] <= whole[1] + 1, `piece ${k}: ${cols[0]}..${cols[1]} drawn, whole ${whole[0]}..${whole[1]}`)
+          else
+            ' on the ray it widened over only: its left half
+            m.assertTrue(cols[0] >= whole[0] - 1 and cols[0] <= whole[0] + 1 and cols[1] >= middle - 1.5 and cols[1] <= middle + 1.5, `piece ${k}: ${cols[0]}..${cols[1]} drawn, whole ${whole[0]}..${whole[1]}`)
+          end if
+          ' behind neither: nothing
+          if own < left
+            nearer = own
+          else
+            nearer = left
+          end if
+          cols = m.redrawnColumns(r, k, nearer - 1)
+          m.assertEqual(-1, cols[0], `piece ${k} in front of both`)
           checked++
         end if
       end for
+      return checked
+    end function
+
+    @it("redraws a widened far strip only on its own ray's half where the wall is farther on the ray it widened over (#1025, #1067)")
+    function _()
+      ' farther on the left
+      m.addGrazingWall(-150, -850, 150, -300)
+      checked = m.checkWideRedraws()
       m.assertTrue(checked > 3, `${checked} widened strips checked`)
+    end function
+
+    @it("redraws a widened far strip on the half it widened over where the wall is nearer only there (#1067)")
+    function _()
+      ' farther on the right: each wide piece is farther on its own ray than on the left one
+      m.addGrazingWall(-150, -300, 150, -850)
+      checked = m.checkWideRedraws()
+      m.assertTrue(checked > 3, `${checked} widened strips checked`)
+    end function
+
+    @it("redraws half a widened far strip drawn on its own, level or leaning (#1067)")
+    function _()
+      for each pitch in [0, -0.08]
+        for each wall in [[-150, -850, 150, -300], [-150, -300, 150, -850]]
+          m.camera.orientation = BGE.Math.VectorOps.create(0, pitch, -1)
+          BGE.Math.VectorOps.normalize(m.camera.orientation)
+          m.renderer = new BGE.Renderer(m.target, m.game, m.camera)
+          m.addGrazingWall(wall[0], wall[1], wall[2], wall[3], false)
+          m.assertEqual(pitch <> 0, m.walls.view.usedPitchedPath)
+          checked = m.checkWideRedraws()
+          m.assertTrue(checked > 3, `pitch ${pitch}: ${checked} widened strips checked`)
+        end for
+      end for
     end function
 
     @it("redraws a merged run's strips with the texels the run drew there")
