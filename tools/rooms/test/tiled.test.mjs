@@ -159,6 +159,19 @@ test('a layer without rooms isn\'t a storey; template objects are skipped with a
   assert.equal(level.shapes.length, 1);
 });
 
+test('a polyline sets wallTop on the edges it lies along', () => {
+  const { level, warnings } = importTiled(tiny([
+    { id: 1, name: 'a', x: 0, y: 0, width: 64, height: 64, properties: [prop('ceiling', 1, 'float'), prop('sky', true, 'bool')] },
+    { id: 3, name: '', x: 64, y: 0, polyline: [{ x: 0, y: 0 }, { x: 0, y: 64 }], properties: [prop('wallTop', 6, 'float')] }
+  ]));
+  assert.deepEqual(warnings, []);
+  const built = buildFromShapes(level);
+  assert.deepEqual(built.warnings, []);
+  const edges = byName(built.data, 'a').edges;
+  assert.equal(edges.length, 1);
+  assert.equal(edges[0].wallTop, 6);
+});
+
 test('a polyline glazes the openings it lies along', () => {
   const { level, warnings } = importTiled(tiny([
     { id: 1, name: 'a', x: 0, y: 0, width: 64, height: 64, properties: [prop('floor', 0, 'float'), prop('ceiling', 3, 'float')] },

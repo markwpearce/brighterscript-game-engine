@@ -266,6 +266,20 @@ test('poly() snaps its points before checking convexity', () => {
   assert.ok(data.rooms.every((r) => isConvex(r.outline)));
 });
 
+test('deco, sides and poly edges carry wallTop', () => {
+  const { data } = buildFromFunction(({ room, poly, deco, sides }) => {
+    room('a', [0, 0, 2, -8], { sky: true, deco: [deco('e', -6, -4, { wallTop: 6 })] });
+    room('b', [2, 0, 4, -8], { sky: true, sides: sides({ e: { wallTop: 7 } }) });
+    poly('c', [[4, 0], [6, 0], [6, -8], [4, -8]], { sky: true, edges: [{ index: 3, wallTop: 8 }] });
+    return { textures: {} };
+  });
+  assert.deepEqual(validateLevel(data), { errors: [], warnings: [] });
+  const tops = (name) => byName(data, name).edges.filter((e) => e.wallTop !== undefined).map((e) => e.wallTop);
+  assert.deepEqual(tops('a'), [6]);
+  assert.deepEqual(tops('b'), [7]);
+  assert.deepEqual(tops('c'), [8]);
+});
+
 test('deco, sides and poly edges carry glassTexture', () => {
   const { data, warnings } = buildFromFunction(({ room, poly, deco, sides }) => {
     room('a', [0, 0, 2, -8], { deco: [deco('e', -6, -4, { openingBottom: 1, openingTop: 2, glassTexture: 'glass' })] });

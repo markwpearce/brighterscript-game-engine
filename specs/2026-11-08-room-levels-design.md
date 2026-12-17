@@ -104,6 +104,9 @@ A level is a list of rooms. Each room has:
   The sky has no lintel, though (#909): the outdoor room's `ceiling` still decides which rooms
   join it, but doesn't cap the openings, so a 1 m railing doesn't make a 3 m door onto the
   yard 1 m tall, and an opening between two outdoor rooms is open upwards.
+  An edge's `wallTop` (#919) sets the outdoor room's wall height along that edge only (a
+  building's face beside a railed terrace); joining still goes by `ceiling`, and indoor rooms
+  ignore it.
 
 A concave space is several convex rooms sharing open edges. That costs nothing, because a shared
 edge with matching heights is just an opening. Requiring convex rooms means a room's own walls
