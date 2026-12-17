@@ -316,7 +316,7 @@ Each stop has `x`, `z` (and optionally `y`) in stop units, scaled to world units
 `dwell` to stay there. The camera moves in straight lines and eases the heading the short way
 round, so 170 to -170 turns 20 degrees, not 340. The loop ends with the walk back to the first
 stop, over the first stop's `seconds`: 0 cuts straight back. An optional `pitch` (degrees up)
-eases like heading, and the `pitch` option (radians) is added to all of it.
+eases like heading, and the `pitch` option (degrees too) is added to all of it.
 
 With a `camera`, `update()` puts it at the pose. Without one, read the pose it returns
 (`x`, `y`, `z`, `heading`, `yaw` in radians, `pitch`, and `leg`, the stop being walked to) and
