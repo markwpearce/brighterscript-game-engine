@@ -248,6 +248,18 @@ test('walls: a step leaves a riser under the opening', () => {
   assert.deepEqual(pieces, [{ from: 0, to: 4, bottom: 0, top: 0.5 }]);
 });
 
+test('walls: a sky room edge\'s wallTop sets that wall\'s height, and does nothing indoors', () => {
+  const data = ops.newLevel();
+  ops.setEdge(data, 0, 1, { wallTop: 10 });
+  assert.ok(Math.abs(wallArea(data) - 48) < 1e-6);
+  data.rooms[0].sky = true;
+  // one 4 m wall 10 m high instead of 3
+  assert.ok(Math.abs(wallArea(data) - (48 + 28)) < 1e-6);
+  // over an opening into a 3 m room the face rises from that room's ceiling
+  ops.addRoom(data, [4, 0, 8, -4]);
+  assert.ok(Math.abs(wallArea(data) - (72 + 28)) < 1e-6);
+});
+
 test('walls: a sky room has no ceiling and two sky rooms open all the way up', () => {
   const data = ops.newLevel();
   data.rooms[0].sky = true;

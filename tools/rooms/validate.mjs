@@ -82,7 +82,8 @@ export function isConvex(points) {
 }
 
 // The problems in a parsed level file, as the engine would report them (errors), and things
-// that load but likely aren't meant (warnings: a glassTexture on an edge with no opening).
+// that load but likely aren't meant (warnings: a glassTexture on an edge with no opening, a
+// wallTop the engine ignores).
 // options.textures: more texture names a room may use (the engine's options.textures).
 export function validateLevel(data, options = {}) {
   const errors = [];
@@ -112,7 +113,29 @@ export function validateLevel(data, options = {}) {
     return { errors, warnings: [] };
   }
   objectsFromData(data, rooms, errors);
-  return { errors, warnings: errors.length ? [] : glassWarnings(data) };
+  return { errors, warnings: errors.length ? [] : [...wallTopWarnings(data), ...glassWarnings(data)] };
+}
+
+// Edges whose wallTop the engine ignores: not a number, or in a room without sky.
+function wallTopWarnings(data) {
+  const warnings = [];
+  get(data, 'rooms').forEach((src, r) => {
+    const edges = get(src, 'edges');
+    for (const edge of Array.isArray(edges) ? edges : []) {
+      const wallTop = get(edge, 'wallTop');
+      if (!isSet(wallTop)) {
+        continue;
+      }
+      const name = get(src, 'name');
+      const label = `${isString(name) ? `room "${name}"` : `room ${r}`} edge ${Math.trunc(get(edge, 'index'))}`;
+      if (!isNumber(wallTop)) {
+        warnings.push(`${label}: wallTop must be a number`);
+      } else if (get(src, 'sky') !== true) {
+        warnings.push(`${label}: wallTop does nothing in a room without sky`);
+      }
+    }
+  });
+  return warnings;
 }
 
 // Edges with a glassTexture and no opening: no other room's edge lies along them (within
