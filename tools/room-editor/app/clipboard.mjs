@@ -242,7 +242,7 @@ function pasteRooms(data, clip, dx, dz, options) {
     // edge heights are absolute, so they move with the room
     for (const edge of Array.isArray(room.edges) ? room.edges : []) {
       for (const key of ['openingBottom', 'openingTop', 'wallTop']) {
-        if (typeof edge[key] === 'number') {
+        if (edge && typeof edge[key] === 'number') {
           edge[key] = round(edge[key] + dy);
         }
       }
