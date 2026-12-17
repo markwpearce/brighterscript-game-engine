@@ -323,6 +323,9 @@ full `wallTurnStripScale` from `turnFullDegreesPerSecond` (120, about a full sti
 (4) frames, so an uneven turn doesn't switch widths back and forth. The frame after the camera
 stops, the walls walk again at full width. A jump of more than `turnCutDegrees` (30) in one
 frame is a cut (a teleport, a respawn), not a turn, and draws at full width with nothing held.
+With the camera pitched or rolled, strips lean, and leaning strips much wider than 16 px leave
+gaps between them and under their slanting ends, so there they widen to at most
+`DrawableWalls.turnLeaningMaxWidth` (16 px; never narrower than their usual width).
 On a Roku Ultra at Medium, firstPerson's walls took 18.0 ms a frame spinning on the spot with
 strips 1x, 13.2 at 2x and 10.4 at 4x. Past 4x, strip drawing barely gets cheaper.
 
