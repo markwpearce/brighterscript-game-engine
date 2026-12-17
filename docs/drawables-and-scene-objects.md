@@ -1944,7 +1944,8 @@ where the shot landed in `seconds` (default 0.08), each glow `spacing` behind th
 then calls `onMiss`. `leadDistance` starts it a way out from the muzzle (never past half way),
 varied by `leadSpread`, and `startJitter` moves the start across the path at random, so tracers
 don't all leave from one spot. When every tracer is busy, `fire()` reuses the oldest and calls
-its callback early.
+its callback early. A callback may fire again (a ricochet, say), but read `point` and
+`direction` first: the pool reuses them.
 
 ```brighterscript
 import "pkg:/source/engine/drawables/TracerPool.bs"
@@ -1965,8 +1966,9 @@ A `BGE.ProjectilePool` flies shots you can see coming: a head glow at `speed` wi
 glows that grow out behind it from the launch point. On a room level (`level`, with `query`'s
 pass and blocked rooms), `launch()` traces the path once with `RoomLevel.raycast()` and the
 shot stops at the wall it finds, calling `onImpact` on the wall. Past its `range` it calls
-`onMiss`. `hitTest` runs every frame for each flying shot after it moves, with its `radius`:
-return true when it hit something (the callback deals the damage) to stop it. When every shot is
+`onMiss`. `hitTest` runs every frame for each flying shot after it moves, with its `radius`
+(at the wall or the end of the range too, before `onImpact` or `onMiss`): return true when it
+hit something (the callback deals the damage) to stop it. When every shot is
 flying, `launch()` returns false and fires nothing, unless `reusesOldest` is set.
 
 ```brighterscript
