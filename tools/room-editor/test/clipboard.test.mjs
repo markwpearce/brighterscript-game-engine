@@ -68,6 +68,33 @@ test('pasting onto a storey moves rooms to its floor', () => {
   assert.equal(data.rooms[1].ceiling, 6);
 });
 
+test("pasting onto a storey moves its edges' opening and wall heights too", () => {
+  const data = ops.newLevel();
+  data.rooms[0].edges = [
+    { index: 0, openingBottom: 1, openingTop: 2.2 },
+    { index: 1, wallTop: 7.5 },
+    { index: 2, solid: true },
+  ];
+  const clip = roundTrip(copySelection(data, { kind: 'room', room: 0 }));
+  pasteClip(data, clip, [0, 0], { floor: 4 });
+  assert.deepEqual(data.rooms[1].edges, [
+    { index: 0, openingBottom: 5, openingTop: 6.2 },
+    { index: 1, wallTop: 11.5 },
+    { index: 2, solid: true },
+  ]);
+  // the source room keeps its heights
+  assert.equal(data.rooms[0].edges[1].wallTop, 7.5);
+  ok(data);
+});
+
+test('a null edge entry pastes onto a storey without throwing', () => {
+  const data = ops.newLevel();
+  data.rooms[0].edges = [null, { index: 1, openingBottom: 1 }];
+  const clip = roundTrip(copySelection(data, { kind: 'room', room: 0 }));
+  pasteClip(data, clip, [0, 0], { floor: 4 });
+  assert.deepEqual(data.rooms[1].edges, [null, { index: 1, openingBottom: 5 }]);
+});
+
 test('an object pastes with a new id, keeps its height over the floor and names the room it lands in', () => {
   const data = ops.newLevel();
   ops.addRoom(data, [10, 0, 14, -4], { name: 'upper', floor: 2, ceiling: 5 });
