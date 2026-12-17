@@ -3,12 +3,15 @@
 ' learn from it and reuse snippets freely, but don't publish this example, or a
 ' reskin of it, to the Roku Channel Store or any other game store.
 
+import "pkg:/source/engine/drawables/DrawableParticles.bs"
 import "Pickup.bs"
+import "PickupArt.bs"
 import "Player.bs"
 
-' A regen station against a wall: a column of green light that heals the player standing in it,
-' healRate a second, from a limited charge. It glows less as the charge runs down, pulses while
-' it heals (with a hum every half second), and goes dim once spent.
+' A regen station against a wall: a pad on the floor (buildRegenBaseModel()) under a beam of
+' green light that heals the player standing in it, healRate a second, from a limited charge.
+' The beam shimmers, flickering with sparks rising through it, faster while it heals (with a
+' hum every half second); it glows less as the charge runs down and goes out once spent.
 class RegenStation extends BGE.GameEntity
 
   charge = 60.0
@@ -19,8 +22,15 @@ class RegenStation extends BGE.GameEntity
 
   private player as Player
   private glow as BGE.Image
+  private sparks as BGE.DrawableParticles
+  ' world units per metre
+  private unit = 1.0
+  ' seconds until the next spark
+  private sparkWait = 0.0
   private humSeconds = 0.0
-  private pulse = 0.0
+  private healing = false
+  ' seconds, for the flicker
+  private clock = 0.0
 
   sub new(game as BGE.Game)
     super(game)
@@ -31,39 +41,62 @@ class RegenStation extends BGE.GameEntity
     setup = args as PickupArgs
     m.player = setup.player
     u = setup.ship.metre
+    m.unit = u
     m.reach *= u
     m.position.x = setup.spot.x
     m.position.y = setup.spot.y
     m.position.z = setup.spot.z
+    m.clock = Rnd(0) * 10
+    base = new BGE.DrawableModel(m, m.game.get3dModel("regenBase"), {isShaded: false})
+    base.scale = BGE.Math.createScaleVector(u)
+    m.addDrawable("base", base)
+    ' the beam, from the pad's top: 2.2 m tall, 1.1 m wide
     image = new BGE.Image(m, setup.icon, {drawMode: BGE.SceneObjectDrawMode.axisAligned, isShaded: false})
-    ' 2.2 m tall, 1.1 m wide
     image.scale = BGE.Math.createScaleVector(2.2 * u / setup.icon.GetHeight())
     image.setAnchor(0.5, 1)
-    image.offset = BGE.Math.VectorOps.create()
+    image.offset = BGE.Math.VectorOps.create(0, 0.12 * u, 0)
     m.glow = image
     m.addDrawable("glow", image)
+    ' sparks: small specks rising from the pad, white going green as they fade
+    m.sparks = new BGE.DrawableParticles(m, BGE.ParticleShape.Rectangle, {
+      room: setup.spot.room,
+      lifetime: 1.1,
+      lifetimeSpread: 0.35,
+      velocity: BGE.Math.VectorOps.create(0, 1.1 * u, 0),
+      velocitySpreadMagnitude: 0.35 * u,
+      startColor: &hF0FFF4,
+      endColor: &h40FF90,
+      startAlpha: 255,
+      endAlpha: 0,
+      startSize: 0.07 * u,
+      endSize: 0.02 * u,
+      sizeInWorldUnits: true,
+      maxParticles: 40
+    })
+    m.addDrawable("sparks", m.sparks)
     m.updateGlow()
   end sub
 
   override sub onUpdate(dt as float)
+    if m.charge <= 0
+      return
+    end if
+    m.clock += dt
+    m.shimmer(dt)
     who = m.player
-    if m.charge <= 0 or who.health <= 0 or who.touring
+    if who.health <= 0 or who.touring
       return
     end if
     dx = who.position.x - m.position.x
     dz = who.position.z - m.position.z
     inside = dx * dx + dz * dz <= m.reach * m.reach and abs(who.feetY - m.position.y) < m.reach
-    if not inside or who.health >= who.maxHealth
-      if m.pulse > 0
-        m.pulse = 0
-        m.updateGlow()
-      end if
+    m.healing = inside and who.health < who.maxHealth
+    if not m.healing
       return
     end if
     healed = who.heal(BGE.Math.Min(m.healRate * dt, m.charge))
     m.charge -= healed
     who.sinceRegen = 0
-    m.pulse += dt * 8
     m.humSeconds -= dt
     if m.humSeconds <= 0
       m.humSeconds = 0.5
@@ -71,20 +104,46 @@ class RegenStation extends BGE.GameEntity
     end if
     if m.charge <= 0
       m.charge = 0
-      m.pulse = 0
+      m.healing = false
       who.notice = "REGEN STATION SPENT"
+      m.updateGlow()
     end if
+  end sub
+
+  ' A spark from a random spot over the pad every so often (more while it heals), and the beam's
+  ' flicker.
+  private sub shimmer(dt as float)
+    m.sparkWait -= dt
+    gap = 0.09
+    if m.healing
+      gap = 0.03
+    end if
+    ' a slow frame catches up, but never more than a few at once
+    if m.sparkWait < -4 * gap
+      m.sparkWait = -4 * gap
+    end if
+    while m.sparkWait <= 0
+      m.sparkWait += gap
+      angle = Rnd(0) * 2 * BGE.Math.PI
+      r = Sqr(Rnd(0)) * 0.38 * m.unit
+      m.sparks.offset = BGE.Math.VectorOps.create(cos(angle) * r, (0.14 + Rnd(0) * 0.3) * m.unit, sin(angle) * r)
+      m.sparks.burst(1)
+    end while
     m.updateGlow()
   end sub
 
-  ' Brighter the more charge is left; pulsing while it heals; dim once spent.
+  ' Brighter the more charge is left, flickering (more while it heals); dim and still once spent.
   private sub updateGlow()
-    alpha = 50
-    if m.charge > 0
-      alpha = 110 + 110 * m.charge / m.maxCharge
-      if m.pulse > 0
-        alpha += 35 * sin(m.pulse)
-      end if
+    if m.charge <= 0
+      m.glow.alpha = 40
+      return
+    end if
+    alpha = 110 + 110 * m.charge / m.maxCharge
+    wobble = 0.5 * sin(m.clock * 7.3) + 0.3 * sin(m.clock * 17.9) + 0.2 * sin(m.clock * 31.1)
+    if m.healing
+      alpha += 25 + 35 * wobble
+    else
+      alpha += 18 * wobble
     end if
     m.glow.alpha = BGE.Math.Clamp(alpha, 0, 255)
   end sub

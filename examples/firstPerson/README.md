@@ -147,12 +147,12 @@ There are four guns, each a model from drummyfish's Oldschool AFPS Weapons (`src
 | --- | --- | --- | --- | --- |
 | Pistol (`pistol.obj`, 58 faces) | a press | 1 | 12 / endless | 1 s |
 | Shotgun (`shotgun.obj`, 46) | a press, 8 pellets in a 4° cone, 25 m | 1 a pellet | 6 / 30 | 1.3 s |
-| Rifle (`rifle.obj`, 50) | a press, every 0.6 s, no spray | 3 (a drone in one) | 8 / 40 | 1.6 s |
+| Rifle (`rifle.obj`, 50) | a press, every 0.45 s, no spray | 3 (a drone in one) | 8 / 40 | 1.6 s |
 | Machine gun (`machinegun.obj`, 78) | held, 10 a second, spraying wide | 1 | 50 / 200 | 2 s |
 
 You start with the pistol and find the others on the way (the shotgun in the ship's cargo bay,
 the rifle in the hangar, the machine gun in the habitat), each with a magazine and some spare,
-then boxes of ammo for them (`Pickup.bs`: walk into one; a full reserve leaves it lying). A gun
+then boxes of ammo for them (`FloatingPickup.bs`: walk into one; a full reserve leaves it lying). A gun
 picked up comes straight to hand. Fast-forward / rewind, R1 / L1 or, on the browser page, E / Q
 step through the guns carried, and its 1-4 pick one; the gun drops out of view and the next comes
 up (0.4 s). Fire with none left in a gun clicks and changes to one with rounds (the pistol never
@@ -225,16 +225,21 @@ passed as its `lineOfSight` callback: the drones have no colliders for its rayca
 ## Pickups, regen stations and locked doors
 
 A level's `pickups` (in `tools/levels/<id>.js`: `{type, x, z, floor?}`) are health packs (+25
-health), ammo crates (+30 rounds to the reserve, which holds up to 150), keycards (red, blue or
+health), ammo crates (a magazine for whichever carried gun needs one), keycards (red, blue or
 yellow) and regen stations. Walk over a pickup to take it, with a sound, a flash of its colour
-and a notice under the crosshair; a health pack or ammo crate stays put while you're full
-(`src/source/Entities/Pickup.bs`). Each is a still upright billboard (`axisAligned`: it turns to you about the vertical only), so the renderer can leave it
-parked: a 128 px image rendered in Blender, like the shots' plasma and tracer glows
-(`Blender -b --factory-startup --python tools/render-pickups.py`, writing
-`src/images/pickup_*.png` and `shot_*.png`). A regen station
-(`RegenStation.bs`) is a column of green light against a wall that heals 15 a second while you
-stand in it, from 60 health of charge, dimming as it runs down; the HUD's health label reads
-REGEN while it heals.
+and a notice under the crosshair; a health pack or ammo crate stays put while you're full.
+Health packs and ammo crates float and turn over the floor like the guns and their ammo boxes
+(`src/source/Entities/FloatingPickup.bs`): small crates built in code (`buildCrateModel()`),
+white with a green band and cross for health, brass-banded for ammo, drawn from baked views
+while small on screen. Keycards and crew logs (`src/source/Entities/Pickup.bs`) are still
+upright billboards (`axisAligned`: they turn to you about the vertical only), so the renderer
+can leave them parked: 128 px images rendered in Blender, like the shots' plasma and tracer
+glows (`Blender -b --factory-startup --python tools/render-pickups.py`, writing
+`src/images/pickup_*.png` and `shot_*.png`). A regen station (`RegenStation.bs`) is a pad on
+the floor against a wall under a beam of green light, soft at the top, that heals 15 a second
+while you stand in it, from 60 health of charge. The beam flickers with sparks rising through it
+(faster while it heals), dims as the charge runs down and goes out once spent; the HUD's health
+label reads REGEN while it heals.
 
 Reloading draws from the reserve: the HUD shows the magazine big and the reserve after it, red at
 0. Firing empty reloads if there's reserve, else only clicks.

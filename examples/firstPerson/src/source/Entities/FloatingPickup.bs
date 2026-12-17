@@ -1,0 +1,242 @@
+' BrighterScript Game Engine example project.
+' Copyright (c) 2020-2026 Mark Pearce. Licensed under examples/LICENSE (not MIT):
+' learn from it and reuse snippets freely, but don't publish this example, or a
+' reskin of it, to the Roku Channel Store or any other game store.
+
+import "../Level/ShipLevel.bs"
+import "../Level/SpriteBakes.bs"
+import "DroneModel.bs"
+import "Gun.bs"
+import "Player.bs"
+import "Weapons.bs"
+
+' What MainScene hands a floating pickup when it adds it.
+interface FloatingPickupArgs extends roAssociativeArray
+  ' ShipLevel.pickups' entry: kind "weapon", "health", or "ammo" (naming a weapon, or none for
+  ' an ammo crate)
+  spot as ShipPickupSpot
+  gun as Gun
+  player as Player
+  ' world units per metre
+  metre as float
+end interface
+
+' Whether a level pickup spot is a FloatingPickup (else a Pickup or RegenStation).
+'
+' @param {ShipPickupSpot} spot
+' @return {boolean}
+function isFloatingPickup(spot as ShipPickupSpot) as boolean
+  return spot.kind = "weapon" or spot.kind = "ammo" or spot.kind = "health"
+end function
+
+' A floating pickup's 3D model key (main.bs adds each): the gun's own, its ammo box, or a crate.
+'
+' @param {ShipPickupSpot} spot
+' @return {string}
+function floatingPickupModelKey(spot as ShipPickupSpot) as string
+  if spot.kind = "weapon"
+    return spot.weapon
+  else if spot.kind = "health"
+    return "crate_health"
+  else if spot.weapon = ""
+    return "crate_ammo"
+  end if
+  return "ammo_" + spot.weapon
+end function
+
+' A pickup turning over the floor, taken by walking into it: a gun (its own model, turning
+' level), a box of one gun's ammo (a small crate banded in its gun's colour), an ammo crate (a
+' magazine for whichever carried gun needs one: Gun.addCrateAmmo()) or a health pack (+25
+' health), the crates bobbing as they turn. All draw from baked views (pickupSprites()) while
+' small on screen, like the drones. One that would do nothing (health or the reserve full, or a
+' gun not carried yet) stays where it is. (Keycards and crew logs are Pickups.)
+class FloatingPickup extends BGE.GameEntity
+
+  healthAmount = 25
+
+  private gun as Gun
+  private player as Player
+  private kind = ""
+  private weapon = ""
+  ' its gun's slot in Gun.slots (a gun or a gun's ammo box)
+  private slotIndex = -1
+  private bobs = true
+  private body as BGE.DrawableModel
+  private baseY = 0.0
+  private bobPhase = 0.0
+  ' world units: how near the player's feet must come, across and up
+  private reach = 0.0
+  private reachUp = 0.0
+
+  sub new(game as BGE.Game)
+    super(game)
+    m.name = "FloatingPickup"
+  end sub
+
+  override sub onCreate(args as roAssociativeArray)
+    setup = args as FloatingPickupArgs
+    spot = setup.spot
+    u = setup.metre
+    m.gun = setup.gun
+    m.player = setup.player
+    m.kind = spot.kind
+    m.weapon = spot.weapon
+    if m.weapon <> ""
+      m.slotIndex = weaponSlotIndex(m.gun.slots, m.weapon)
+    end if
+    ' crates are built in metres; a gun at 1.5x its held size so it reads on the floor, turning without a bob
+    size = u
+    if m.kind = "weapon"
+      size = m.gun.slots[m.slotIndex].def.scale * u * 1.5
+      m.bobs = false
+    end if
+    ' floating a little over the floor it's on
+    m.baseY = spot.y + 0.6 * u
+    m.position.x = spot.x
+    m.position.y = m.baseY
+    m.position.z = spot.z
+    m.reach = 0.9 * u
+    m.reachUp = 1.4 * u
+    m.bobPhase = Rnd(0) * 2 * BGE.Math.PI
+    m.rotation.y = Rnd(0) * 2 * BGE.Math.PI
+    key = floatingPickupModelKey(spot)
+    m.body = new BGE.DrawableModel(m, m.game.get3dModel(key), {isShaded: false, sprites: pickupSprites(key)})
+    m.body.scale = BGE.Math.createScaleVector(size)
+    m.addDrawable("body", m.body)
+  end sub
+
+  override sub onUpdate(dt as float)
+    m.rotation.y += dt * 1.6
+    if m.rotation.y > 2 * BGE.Math.PI
+      m.rotation.y -= 2 * BGE.Math.PI
+    end if
+    if m.bobs
+      m.bobPhase += dt * 2.5
+      if m.bobPhase > 2 * BGE.Math.PI
+        m.bobPhase -= 2 * BGE.Math.PI
+      end if
+      m.position.y = m.baseY + sin(m.bobPhase) * m.reach * 0.08
+    end if
+    who = m.player
+    if who.health <= 0 or who.touring or not who.enabled
+      return
+    end if
+    dx = who.position.x - m.position.x
+    dz = who.position.z - m.position.z
+    if dx * dx + dz * dz > m.reach * m.reach or abs(m.baseY - who.position.y) > m.reachUp
+      return
+    end if
+    if m.take(who)
+      m.game.destroyEntity(m)
+    end if
+  end sub
+
+  ' Gives the player what it holds, with a notice and a sound. False if it would do nothing.
+  private function take(who as Player) as boolean
+    if m.kind = "health"
+      ' a regen station leaves health fractional: don't spend a pack on less than 1
+      if who.health > who.maxHealth - 1
+        return false
+      end if
+      healed = who.heal(m.healthAmount)
+      if healed <= 0
+        return false
+      end if
+      who.notePickup("+" + Int(healed).toStr() + " HEALTH", &h40E070)
+      m.game.playSound("pickupHealth", 100, 1)
+      return true
+    end if
+    if m.kind = "ammo" and m.slotIndex < 0
+      text = m.gun.addCrateAmmo()
+      if text = ""
+        return false
+      end if
+      who.notePickup(text, &hE0C040)
+      m.game.playSound("pickupAmmo", 100, 1)
+      return true
+    end if
+    slot = m.gun.slots[m.slotIndex]
+    text = ""
+    rgb = &h9CE8FF
+    if m.kind = "ammo"
+      added = m.gun.giveAmmo(m.weapon, slot.def.magazineSize)
+      if added > 0
+        text = "+" + added.toStr() + " " + slot.def.label + " " + slot.def.ammoLabel
+      end if
+      rgb = &hE0C040
+    else
+      owned = slot.owned
+      if m.gun.giveWeapon(m.weapon)
+        text = slot.def.label
+        if owned
+          text += " " + slot.def.ammoLabel
+        end if
+      end if
+    end if
+    if text = ""
+      return false
+    end if
+    who.notePickup(text, rgb)
+    m.game.playSound("pickup", 100, 1)
+    return true
+  end function
+
+end class
+
+' A small pickup crate (metres: 0.36 x 0.2 x 0.24): its sides in `sideColor` with a band of
+' `bandColor` round them, its top in `topColor`, and a cross of `crossColor` on the top when it's
+' not 0 (a health pack's).
+'
+' @param {integer} sideColor RGBA
+' @param {integer} topColor RGBA
+' @param {integer} bandColor RGBA
+' @param {integer} crossColor RGBA, or 0 for none
+' @return {BGE.Model3d}
+function buildCrateModel(sideColor as integer, topColor as integer, bandColor as integer, crossColor = 0 as integer) as BGE.Model3d
+  x = 0.18
+  z = 0.12
+  low = -0.1
+  bandLow = -0.03
+  bandHigh = 0.03
+  high = 0.1
+  faces = [] as BGE.Model3dFace[]
+  corners = [[-x, -z], [x, -z], [x, z], [-x, z]]
+  ' the sides in three strips: crate, band, crate
+  strips = [[low, bandLow, sideColor], [bandLow, bandHigh, bandColor], [bandHigh, high, sideColor]]
+  for i = 0 to 3
+    a = corners[i]
+    b = corners[(i + 1) mod 4]
+    ' outward: the side's middle, pushed away from the centre
+    ox = (a[0] + b[0]) / 2
+    oz = (a[1] + b[1]) / 2
+    for each strip in strips
+      p1 = BGE.Math.VectorOps.create(a[0], strip[0], a[1])
+      p2 = BGE.Math.VectorOps.create(b[0], strip[0], b[1])
+      p3 = BGE.Math.VectorOps.create(b[0], strip[1], b[1])
+      p4 = BGE.Math.VectorOps.create(a[0], strip[1], a[1])
+      faces.push(droneFace(p1, p2, p3, strip[2], ox, 0, oz))
+      faces.push(droneFace(p1, p3, p4, strip[2], ox, 0, oz))
+    end for
+  end for
+  crateTop(faces, -x, x, -z, z, high, topColor)
+  if crossColor <> 0
+    ' just proud of the top: a bar each way
+    arm = 0.085
+    half = 0.028
+    crateTop(faces, -arm, arm, -half, half, high + 0.004, crossColor)
+    crateTop(faces, -half, half, -arm, arm, high + 0.004, crossColor)
+  end if
+  model = new BGE.Model3d(faces)
+  model.name = "crate"
+  return model
+end function
+
+' Two upward-facing triangles from x0..x1, z0..z1 at height y.
+sub crateTop(faces as BGE.Model3dFace[], x0 as float, x1 as float, z0 as float, z1 as float, y as float, color as integer)
+  t1 = BGE.Math.VectorOps.create(x0, y, z0)
+  t2 = BGE.Math.VectorOps.create(x1, y, z0)
+  t3 = BGE.Math.VectorOps.create(x1, y, z1)
+  t4 = BGE.Math.VectorOps.create(x0, y, z1)
+  faces.push(droneFace(t1, t2, t3, color, 0, 1, 0))
+  faces.push(droneFace(t1, t3, t4, color, 0, 1, 0))
+end sub

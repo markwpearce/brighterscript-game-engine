@@ -1,9 +1,8 @@
-# Renders the pickups' billboards: a health case, an open ammo can of brass rounds, a keycard
-# in each key colour and a crew log's datapad, modelled here, lit and rendered with Cycles from a little above, then
+# Renders the pickups' billboards: a keycard in each key colour and a crew log's datapad, modelled here, lit and rendered with Cycles from a little above, then
 # trimmed and set on the bottom edge of a 128 px square (Pickup.bs anchors them there). Also the
 # shots' glows (a drone's plasma bolt, the guns' tracer, the rifle's ion tracer): 64 px, centred. Blender 5:
 #
-#   Blender -b --factory-startup --python tools/render-pickups.py -- [--only health] [--size 128]
+#   Blender -b --factory-startup --python tools/render-pickups.py -- [--only pickup_key] [--size 128]
 #
 # Writes src/images/pickup_<name>.png and shot_<name>.png. Needs ImageMagick (`magick`).
 import bpy, math, os, subprocess, sys, tempfile
@@ -74,62 +73,6 @@ def cylinder(radius, depth, loc, material, rot=(0, 0, 0), verts=24, cone_tip=Non
     bpy.ops.object.shade_smooth()
     o.data.materials.append(material)
     return o
-
-
-def health():
-    white = mat("case", (0.72, 0.74, 0.76), rough=0.35, coat=0.3)
-    seam = mat("seam", (0.12, 0.13, 0.15), rough=0.6)
-    green = mat("cross", (0.05, 0.62, 0.22), rough=0.4)
-    steel = mat("latch", (0.7, 0.72, 0.75), rough=0.25, metal=1)
-    w, d, h = 0.44, 0.3, 0.17
-    box((w, d, h * 0.62), (0, 0, h * 0.31), white, bevel=0.025)
-    box((w, d, h * 0.38), (0, 0, h * 0.62 + h * 0.19 + 0.004), white, bevel=0.025)
-    box((w + 0.004, d + 0.004, 0.01), (0, 0, h * 0.62), seam)
-    # crosses on the lid and the front
-    top = h + 0.004
-    box((0.17, 0.05, 0.006), (0, 0, top), green)
-    for y in (-0.05, 0.05):
-        box((0.05, 0.06, 0.006), (0, y, top), green)
-    front = -d / 2 - 0.003
-    box((0.11, 0.006, 0.034), (0, front, h * 0.33), green)
-    for z in (-0.031, 0.031):
-        box((0.034, 0.006, 0.028), (0, front, h * 0.33 + z), green)
-    # latches and a carry handle
-    for x in (-0.15, 0.15):
-        box((0.04, 0.014, 0.05), (x, front, h * 0.62), steel, bevel=0.004)
-    for x in (-0.07, 0.07):
-        box((0.018, 0.03, 0.03), (x, 0, top + 0.012), seam, bevel=0.005)
-    box((0.16, 0.03, 0.018), (0, 0, top + 0.03), seam, bevel=0.008)
-
-
-def ammo():
-    olive = mat("can", (0.2, 0.23, 0.1), rough=0.55, metal=0.3)
-    dark = mat("canDark", (0.09, 0.1, 0.05), rough=0.6, metal=0.3)
-    band = mat("band", (0.85, 0.68, 0.08), rough=0.5)
-    brass = mat("brass", (0.95, 0.66, 0.25), rough=0.22, metal=1)
-    copper = mat("tip", (0.8, 0.38, 0.18), rough=0.25, metal=1)
-    w, d, h = 0.42, 0.22, 0.24
-    wall = 0.012
-    # an open can: floor and four walls, a yellow band round it
-    box((w, d, wall), (0, 0, wall / 2), olive, bevel=0.006)
-    box((w, wall, h), (0, -d / 2 + wall / 2, h / 2), olive, bevel=0.006)
-    box((w, wall, h), (0, d / 2 - wall / 2, h / 2), olive, bevel=0.006)
-    box((wall, d, h), (-w / 2 + wall / 2, 0, h / 2), olive, bevel=0.006)
-    box((wall, d, h), (w / 2 - wall / 2, 0, h / 2), olive, bevel=0.006)
-    box((w + 0.006, d + 0.006, 0.03), (0, 0, h * 0.62), band)
-    # rib round the rim and the lid hinged open at the back
-    box((w + 0.01, d + 0.01, 0.016), (0, 0, h - 0.008), dark, bevel=0.004)
-    lid = box((w + 0.01, 0.016, d + 0.01), (0, d / 2 + 0.03, h + d / 2 - 0.01), olive, bevel=0.006, rot=(math.radians(-12), 0, 0))
-    box((0.12, 0.02, 0.02), (0, d / 2 + 0.04, h + d - 0.02), dark, bevel=0.006)
-    # rows of rounds standing in it, their tips above the rim
-    case_r = 0.014
-    for row in range(3):
-        for i in range(9):
-            x = -w / 2 + 0.04 + i * (w - 0.08) / 8
-            y = -d / 2 + 0.05 + row * (d - 0.1) / 2
-            base = 0.03 + row * 0.012
-            cylinder(case_r, 0.2, (x, y, base + 0.1), brass, verts=16)
-            cylinder(case_r * 0.75, 0.05, (x, y, base + 0.225), copper, verts=16, cone_tip=0.002)
 
 
 def key(rgb):
@@ -323,7 +266,7 @@ def render(name, build, size, is_glow=False):
 
 def main():
     a = args()
-    jobs = {"pickup_health": health, "pickup_ammo": ammo, "pickup_log": log}
+    jobs = {"pickup_log": log}
     for color, rgb in KEY_COLORS.items():
         jobs["pickup_key_" + color] = (lambda rgb=rgb: key(rgb))
     glows = {
