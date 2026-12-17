@@ -239,6 +239,14 @@ function pasteRooms(data, clip, dx, dz, options) {
     if (typeof room.ceiling === 'number') {
       room.ceiling = round(room.ceiling + dy);
     }
+    // edge heights are absolute, so they move with the room
+    for (const edge of Array.isArray(room.edges) ? room.edges : []) {
+      for (const key of ['openingBottom', 'openingTop', 'wallTop']) {
+        if (edge && typeof edge[key] === 'number') {
+          edge[key] = round(edge[key] + dy);
+        }
+      }
+    }
     data.rooms.push(room);
   }
   for (const { group: source, to } of renames) {
