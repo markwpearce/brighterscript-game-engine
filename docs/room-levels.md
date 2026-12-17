@@ -94,7 +94,8 @@ the terrace: you'd see its doorway standing alone against the sky. Rooms still j
 room, the wall rises from that room's ceiling to `wallTop`. To end the face where the building
 does, cut the edge there with a straight-on outline point, as above. Rays (`raycast()`,
 `hasLineOfSight()`) hit the raised wall, and pass over a lowered one. `wallTop` does nothing in
-a room without sky, and the build tool warns about it.
+a room without sky; the build tool warns about that, and about a `wallTop` at or under the
+room's floor (no wall at all: it's a height, not a size).
 
 An object has `type`, and optionally `id`, `name`, `x`/`y`/`z` (metres, default 0), `heading`
 (radians, 0 faces -z), `room` (a room's name or id) and `properties`. The engine understands
