@@ -58,6 +58,14 @@ pass a whitelist on as scene args. `toAA()` copies them all.
 An unknown scene logs a warning and starts on `default`, so a typo doesn't start a scene that
 doesn't exist.
 
+## Levels
+
+`BGE.LevelSequence` reads `level=<n>` (from 1, clamped to its levels) and passes every launch
+param on from level to level, so a deep link's settings last a whole run. Debug params that
+only make sense in one level (a start spot like `at=`) go in its `replayParams`: they carry over
+when the level is replayed, and are dropped on the way to the next. See
+[Level sequences](/game-session#level-sequences).
+
 ## Quality
 
 `game.applyLaunchQuality(params)` pins the [render quality](/render-quality) level from

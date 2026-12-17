@@ -1,0 +1,287 @@
+import "../../math/math.bs"
+import "../../math/vector.bs"
+import "../renderer/cameras/Camera3d.bs"
+
+namespace BGE
+
+  ' One stop on a BGE.CameraTourController's loop.
+  interface CameraTourStop extends roAssociativeArray
+    ' Where the stop is, in stop units (see CameraTourOptions.scale).
+    x as float
+    z as float
+    ' Height in stop units (default 0; CameraTourOptions.height is added).
+    optional y as float
+    ' Degrees: 0 faces -z, 90 faces -x (BGE.FirstPersonControls' yaw, in degrees).
+    heading as float
+    ' Seconds to get here from the stop before. The first stop's is the walk back from the last
+    ' stop as the tour loops: 0 cuts straight back. 0 on any other stop is a cut too.
+    seconds as float
+    ' Seconds to stay here after arriving (default 0).
+    optional dwell as float
+    ' Degrees up (default 0), eased between stops like heading.
+    optional pitch as float
+  end interface
+
+  ' Options for BGE.CameraTourController. Every field is optional.
+  interface CameraTourOptions extends roAssociativeArray
+    ' World units per stop unit, e.g. world units per metre for stops in metres (default 1).
+    optional scale as float
+    ' World units added to every stop's y, e.g. eye height over a flat floor (default 0).
+    optional height as float
+    ' Radians up added to every stop's pitch (default 0).
+    optional pitch as float
+    ' A camera to put at the pose on every update() (default none: read the pose instead).
+    optional camera as BGE.Camera3d
+  end interface
+
+  ' Where a BGE.CameraTourController is.
+  interface CameraTourPose extends roAssociativeArray
+    ' world units
+    x as float
+    y as float
+    z as float
+    ' degrees, -180 to 180 (CameraTourStop.heading's convention)
+    heading as float
+    ' the same in radians, for BGE.FirstPersonControls.yaw
+    yaw as float
+    ' radians up
+    pitch as float
+    ' the stop being walked to or stayed at
+    leg as integer
+  end interface
+
+  ' Walks a camera round a loop of stops (position, heading, seconds to get there, and an
+  ' optional dwell), in straight lines, easing the heading the short way round. For hands-free
+  ' device checks and benchmarks: every run of the tour draws the same views.
+  '
+  ' Not a GameEntity: call update(dt) from your own onUpdate(). Give it a `camera` to drive, or
+  ' read the pose it returns and apply it yourself (e.g. to a player entity, which then keeps
+  ' its eye on the floor).
+  '
+  ' @example
+  ' tour = new BGE.CameraTourController([
+  '   {x: 0, z: 0, heading: 0, seconds: 0},
+  '   {x: 0, z: -10, heading: 0, seconds: 4},
+  '   {x: 0, z: -10, heading: 90, seconds: 1.5, dwell: 1}
+  ' ], {scale: 32, height: 1.6 * 32, camera: camera})
+  ' ' each frame
+  ' tour.update(dt)
+  class CameraTourController
+
+    ' Seconds into the tour (not wrapped to one loop).
+    time as float = 0
+    scale as float = 1
+    height as float = 0
+    pitch as float = 0
+    ' The camera update() moves, or invalid.
+    camera as BGE.Camera3d = invalid
+
+    ' the stops, unpacked into world units, degrees and seconds
+    private xs as float[]
+    private ys as float[]
+    private zs as float[]
+    private headings as float[]
+    private pitches as float[]
+    private seconds as float[]
+    private dwells as float[]
+    private duration as float = 0
+    private pose as BGE.CameraTourPose
+
+    ' @param {BGE.CameraTourStop[]} stops
+    ' @param {BGE.CameraTourOptions} [options={}]
+    sub new(stops as BGE.CameraTourStop[], options = {} as BGE.CameraTourOptions)
+      if invalid <> options.scale
+        m.scale = options.scale
+      end if
+      if invalid <> options.height
+        m.height = options.height
+      end if
+      if invalid <> options.pitch
+        m.pitch = options.pitch
+      end if
+      if invalid <> options.camera
+        m.camera = options.camera
+      end if
+      m.pose = {x: 0.0, y: 0.0, z: 0.0, heading: 0.0, yaw: 0.0, pitch: 0.0, leg: 0} as BGE.CameraTourPose
+      m.setStops(stops)
+    end sub
+
+    ' Replaces the stops (read once: changing a stop later has no effect) and starts again.
+    '
+    ' @param {BGE.CameraTourStop[]} stops
+    sub setStops(stops as BGE.CameraTourStop[])
+      m.xs = []
+      m.ys = []
+      m.zs = []
+      m.headings = []
+      m.pitches = []
+      m.seconds = []
+      m.dwells = []
+      m.duration = 0
+      for each tourStop in stops
+        m.xs.push(tourStop.x * m.scale)
+        m.zs.push(tourStop.z * m.scale)
+        y = 0.0
+        if invalid <> tourStop.y
+          y = tourStop.y * m.scale
+        end if
+        m.ys.push(y + m.height)
+        m.headings.push(tourStop.heading * 1.0)
+        pitchDegrees = 0.0
+        if invalid <> tourStop.pitch
+          pitchDegrees = tourStop.pitch * 1.0
+        end if
+        m.pitches.push(pitchDegrees)
+        legSeconds = BGE.Math.Max(0, tourStop.seconds)
+        dwell = 0.0
+        if invalid <> tourStop.dwell
+          dwell = BGE.Math.Max(0, tourStop.dwell)
+        end if
+        m.seconds.push(legSeconds)
+        m.dwells.push(dwell)
+        m.duration += legSeconds + dwell
+      end for
+      m.time = 0
+      m.evaluate(0)
+    end sub
+
+    ' Seconds for one loop, legs and dwells together.
+    '
+    ' @return {float}
+    function getDuration() as float
+      return m.duration
+    end function
+
+    ' Moves the tour on, and the camera with it if it has one.
+    '
+    ' @param {float} dt - seconds
+    ' @return {BGE.CameraTourPose} the pose now (the same object each call: copy it to keep it)
+    function update(dt as float) as BGE.CameraTourPose
+      return m.setTime(m.time + dt)
+    end function
+
+    ' Puts the tour at `seconds` in (e.g. a benchmark stepping by a fixed time), and the camera
+    ' with it if it has one.
+    '
+    ' @param {float} seconds
+    ' @return {BGE.CameraTourPose} the pose now (the same object each call)
+    function setTime(seconds as float) as BGE.CameraTourPose
+      m.time = seconds
+      m.evaluate(seconds)
+      if invalid <> m.camera
+        m.applyTo(m.camera)
+      end if
+      return m.pose
+    end function
+
+    ' The pose from the last update() or setTime().
+    '
+    ' @return {BGE.CameraTourPose}
+    function getPose() as BGE.CameraTourPose
+      return m.pose
+    end function
+
+    ' The stop being walked to, or stayed at, `seconds` in.
+    '
+    ' @param {float} seconds
+    ' @return {integer}
+    function getLegAt(seconds as float) as integer
+      count = m.xs.count()
+      if count < 2 or m.duration <= 0
+        return 0
+      end if
+      t = seconds - Int(seconds / m.duration) * m.duration
+      for i = 1 to count
+        index = i
+        if i = count
+          index = 0
+        end if
+        legSeconds = m.seconds[index]
+        if legSeconds > 0 and t <= legSeconds
+          return index
+        end if
+        t -= legSeconds
+        dwell = m.dwells[index]
+        if dwell > 0 and t <= dwell
+          return index
+        end if
+        t -= dwell
+      end for
+      return 0
+    end function
+
+    ' Puts a camera at the current pose, looking along its heading and pitch.
+    '
+    ' @param {BGE.Camera3d} camera
+    sub applyTo(camera as BGE.Camera3d)
+      pose = m.pose
+      cosPitch = cos(pose.pitch)
+      camera.position = BGE.Math.VectorOps.create(pose.x, pose.y, pose.z)
+      camera.setTarget(BGE.Math.VectorOps.create(pose.x - sin(pose.yaw) * cosPitch, pose.y + sin(pose.pitch), pose.z - cos(pose.yaw) * cosPitch))
+    end sub
+
+    ' Works out the pose `seconds` in: the loop is the walk to stop 1, its dwell, ..., the walk
+    ' back to stop 0 (its seconds) and stop 0's dwell.
+    private sub evaluate(seconds as float)
+      count = m.xs.count()
+      if count = 0
+        return
+      end if
+      if count = 1 or m.duration <= 0
+        m.setPose(0, 0, 0)
+        return
+      end if
+      t = seconds - Int(seconds / m.duration) * m.duration
+      prev = 0
+      for i = 1 to count
+        index = i
+        if i = count
+          index = 0
+        end if
+        legSeconds = m.seconds[index]
+        if legSeconds > 0 and t <= legSeconds
+          m.setPose(prev, index, t / legSeconds)
+          return
+        end if
+        t -= legSeconds
+        dwell = m.dwells[index]
+        if dwell > 0 and t <= dwell
+          m.setPose(index, index, 0)
+          return
+        end if
+        t -= dwell
+        prev = index
+      end for
+      ' only rounding gets here: the loop's end is stop 0
+      m.setPose(0, 0, 0)
+    end sub
+
+    ' The pose `f` of the way from stop `a` to stop `b`.
+    private sub setPose(a as integer, b as integer, f as float)
+      pose = m.pose
+      pose.x = m.xs[a] + (m.xs[b] - m.xs[a]) * f
+      pose.y = m.ys[a] + (m.ys[b] - m.ys[a]) * f
+      pose.z = m.zs[a] + (m.zs[b] - m.zs[a]) * f
+      dh = m.headings[b] - m.headings[a]
+      while dh > 180
+        dh -= 360
+      end while
+      while dh < -180
+        dh += 360
+      end while
+      heading = m.headings[a] + dh * f
+      while heading > 180
+        heading -= 360
+      end while
+      while heading <= -180
+        heading += 360
+      end while
+      pose.heading = heading
+      pose.yaw = heading * BGE.Math.PI / 180
+      pose.pitch = (m.pitches[a] + (m.pitches[b] - m.pitches[a]) * f) * BGE.Math.PI / 180 + m.pitch
+      pose.leg = b
+    end sub
+
+  end class
+
+end namespace
