@@ -7,9 +7,9 @@ order: 14
 # HUD and Info Widgets
 
 Screen-space widgets for `game.gameUi`. Each works with defaults and has fields for its
-colors, fonts and timing. `Meter` and `Banner` can also be drawn by hand from a draw hook
-(`Meter.drawAt()`/`Banner.drawOn()`, with `update(dt)` each frame) if you'd rather not put
-them in the widget tree.
+colors, fonts and timing. `Meter`, `Banner` (and its `LevelTitleCard`) and `NoticeLine` can
+also be drawn by hand from a draw hook (`Meter.drawAt()`, or `drawOn()` for the others, with
+`update(dt)` each frame) if you'd rather not put them in the widget tree.
 
 ## Meter
 
@@ -46,6 +46,56 @@ m.banner = new BGE.UI.Banner(m.game)
 m.addUi(m.banner)
 m.banner.show("Boss defeated", 3)
 ```
+
+### Level title card
+
+`BGE.UI.LevelTitleCard` is a `Banner` for the start of a level: a small line over the title
+("LEVEL 2 OF 6"), the title, and the objective under it, centered with a drop shadow. It shows
+at once and fades out over its last second, and stays inside the title-safe area (10% in from
+the top and bottom; keep the lines short enough for the sides).
+
+```brighterscript
+m.card = new BGE.UI.LevelTitleCard(m.game)
+m.addUi(m.card)
+m.card.showLevel(2, 6, "Docking Hangar", "Clear the hangar") ' 4 seconds
+' or any three lines (any of them ""), for 5 seconds:
+m.card.showCard("ACT I", "The Crypt", "Find the key", 5)
+```
+
+- Fonts are keys: `kickerFontName`, `fontName` (the title, default `"heading"`) and
+  `subtitleFontName`; colors `kickerColor`, `textColor` and `subtitleColor`.
+- `centerY` (a fraction of the canvas height) and `anchorY` (0 the lines' top, 0.5 their
+  middle, 1 their bottom) place the lines. `getLayout(canvasHeight)` says where they go.
+- `levelFormat` (`"LEVEL ^0 OF ^1"`) and `levelNumberFormat` (`"LEVEL ^0"`, for a count of 0)
+  write `showLevel()`'s small line.
+- No band by default: give it a `bandColor` for one. `fadeInSeconds`/`fadeOutSeconds` are
+  `Banner`'s.
+
+## NoticeLine
+
+`BGE.UI.NoticeLine` shows one line, "Picked up a keycard" or "Exit locked", for a few
+seconds and fades it over the last half second. A new notice replaces the one showing.
+
+```brighterscript
+m.notice = new BGE.UI.NoticeLine(m.game)
+m.addUi(m.notice)
+m.notice.show("EXIT LOCKED")      ' 3 seconds
+m.notice.show("ALL CLEAR", 5)
+
+' don't repeat a nag while one shows
+if not m.notice.isShowing()
+  m.notice.show("EXIT LOCKED")
+end if
+```
+
+`topY` places the line's top as a fraction of the canvas height (default 0.5833, a little
+under a crosshair), kept inside the title-safe area. `fadeOutSeconds`, `textColor`,
+`shadowColor`, `shadowOffset` and `fontName` restyle it, and `getSecondsShown()` says how long
+it's been up.
+
+Both draw themselves from `gameUi`. examples/firstPerson draws them by hand instead,
+`update(dt)` in `onUpdate()` and `drawOn(uiRenderer)` in `onDrawEnd()`, so they go over its HUD
+and the card hides while it's paused.
 
 ## CreditsView
 
