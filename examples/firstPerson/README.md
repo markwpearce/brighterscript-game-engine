@@ -238,7 +238,7 @@ glows (`Blender -b --factory-startup --python tools/render-pickups.py`, writing
 `src/images/pickup_*.png` and `shot_*.png`). A regen station (`RegenStation.bs`) is a pad on
 the floor against a wall under a beam of green light, soft at the top, that heals 15 a second
 while you stand in it, from 60 health of charge. The beam flickers with sparks rising through it
-(faster while it heals), dims as the charge runs down and goes out once spent; the HUD's health
+(faster while it heals), dims as the charge runs down and stays dim once spent; the HUD's health
 label reads REGEN while it heals.
 
 Reloading draws from the reserve: the HUD shows the magazine big and the reserve after it, red at
