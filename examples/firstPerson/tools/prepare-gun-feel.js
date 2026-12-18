@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Builds firstPerson's gun sounds from the source downloads (#944), then
-// the other guns' fire sounds and the pickup sound from those (#945). Needs ffmpeg on PATH. Plain
+// the other guns' fire and reload sounds and the pickup sound from those (#945). Needs ffmpeg on PATH. Plain
 // Node (runs on Windows).
 //
 //   SHOOTER_DIR=.../shooter node examples/firstPerson/tools/prepare-gun-feel.js
@@ -21,9 +21,14 @@ const { requireFfmpeg, buildSfx } = require('../../../scripts/audio.js');
 const SRC = process.env.SHOOTER_DIR;
 const OUT = path.join(__dirname, '..', 'src');
 const RATE = 16000;
-// the reload sound is cut at 1.5 s; trimming silence leaves ~1.32 s, which Gun.reloadSeconds (1.3)
-// follows
+// the reload sound is cut at 1.5 s; trimming silence leaves ~1.32 s (gun_reload.wav, the rifle's)
 const RELOAD_SECONDS = 1.5;
+const RELOAD_TAKE_SECONDS = 1.32;
+// A reload sound starts 0.2 s into the reload (Gun.bs), so the other guns' are sped up or slowed
+// to end with it: each gun's reloadSeconds (Weapons.bs) less 0.2.
+function reloadTempo(seconds) {
+  return `atempo=${(RELOAD_TAKE_SECONDS / seconds).toFixed(3)}`;
+}
 // fire takes are cut short: at 5 rounds a second the next shot cuts the tail anyway
 const FIRE_SECONDS = 0.35;
 
@@ -51,12 +56,16 @@ const SOUNDS = [
 
 // The other guns' shots, reshaped from the machine gun's takes (built above, in src/sounds): the
 // pistol higher and drier, the shotgun two takes together, low and boomy. (rifle_fire.wav is
-// made by hand, not here.) [inputs, output, buildSfx options]
+// made by hand, not here.) Then the reload sound retimed for the pistol, shotgun and machine gun.
+// [inputs, output, buildSfx options]
 const DERIVED = [
   [['gun_fire_1.wav'], 'pistol_fire.wav', { filter: `asetrate=${RATE}*1.35,aresample=${RATE},highpass=f=350,atrim=0:0.22,afade=t=out:st=0.12:d=0.1` }],
   // a heavy's wake barks, the drones' a major third (0.78x) lower
   ...[1, 2, 3, 4].map((i) => [[`drone_wake_${i}.wav`], `heavy_wake_${i}.wav`, { filter: `asetrate=${RATE}*0.78,aresample=${RATE}` }]),
   [['gun_fire_1.wav', 'gun_fire_2.wav'], 'shotgun_fire.wav', { filter: `asetrate=${RATE}*0.62,aresample=${RATE},lowpass=f=3200,aecho=0.8:0.6:70:0.35,atrim=0:0.6,afade=t=out:st=0.35:d=0.25` }],
+  [['gun_reload.wav'], 'pistol_reload.wav', { filter: reloadTempo(0.8) }],
+  [['gun_reload.wav'], 'shotgun_reload.wav', { filter: reloadTempo(1.1) }],
+  [['gun_reload.wav'], 'machinegun_reload.wav', { filter: reloadTempo(1.8) }],
 ];
 // Made here: a rising two-note chime for a pickup (0.25 s)
 const PICKUP_TONE = 'aevalsrc=0.5*sin(2*PI*(if(lt(t\\,0.09)\\,880\\,1320))*t)*exp(-6*t):s=16000:d=0.25';
