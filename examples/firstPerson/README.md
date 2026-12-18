@@ -1,11 +1,12 @@
 # DRIFT PROTOCOL
 
-A first-person spaceship shooter on BGE room levels (#477): a six-level campaign (#939) from
+A first-person spaceship shooter on BGE room levels (#477): a seven-level campaign (#939) from
 a drone-held freighter, where your shuttle waits on the launch pad, to the Meridian: its
-docking hangar, a habitat, the coolant tunnels, a reactor and a command deck. Shoot every drone
-(three hits each), rammer and tracked heavy to open a level's exit, a lift or hatch, then walk
-into it for the next level, keeping your health, guns and ammo; after the last the campaign is
-won. You start with a pistol and pick up a shotgun, a rifle and a machine gun on the way, and
+docking hangar, a habitat, the coolant tunnels, a reactor and a command deck, and last Central
+Processing, the data-centre section ARCHON jettisoned, where you fight ARCHON itself (#943).
+Shoot every drone (three hits each), rammer and tracked heavy to open a level's exit, a lift or
+hatch, then walk into it for the next level, keeping your health, guns and ammo; destroy ARCHON
+and get back to your ship before the section blows, and the campaign is won. You start with a pistol and pick up a shotgun, a rifle and a machine gun on the way, and
 boxes of ammo for them. Health packs, ammo crates (a magazine for whichever carried gun needs
 one), regen stations and keycards lie about too, and some doors need a keycard. The design is in
 `specs/2026-12-04-first-person-shooter-design.md`.
@@ -82,10 +83,12 @@ title-safe area, and only exist while shown. It doesn't step while the pause men
 
 ## Launch params
 
-`level=<1-6>` starts at that level of the campaign (1 the ship); `health=<n>` starts with that
+`level=<1-7>` starts at that level of the campaign (1 the ship); `health=<n>` starts with that
 much, `weapons=all` with every gun and full ammo, `weapon=<pistol|shotgun|rifle|machinegun>`
 holding that one, and `ammo=<n>` (in the magazine) / `reserve=<n>` (carried) with that much for
 the held gun (a death replays the level with what it started with);
+`bossHealth=<n>` gives ARCHON that many hit points (default 100), `boss=0` leaves it out, and
+`escape=<s>` sets the self-destruct's seconds (default 45);
 `keys=<colour>[:<colour>...]` starts holding those keycards;
 `at=<x>,<z>,<headingDeg>[,<floorY>[,<pitchDeg>]]` (metres; `:` works between them too, for
 brs-cli's `-k`, which splits on commas) starts there; `tour=1` walks a loop
@@ -113,7 +116,7 @@ metres, 32 world units each), in the order `src/source/Level/Campaign.bs` lists 
 `ShipLevel` (`src/source/Level/ShipLevel.bs`) loads it with `BGE.RoomLevels.fromFile()` and reads
 the game's data from it: the level's `title`, `objective` and `tour` properties, and its objects:
 the player's `spawn`, the `exit` (the room that ends it), the `light`s and `ambient` light, the
-enemies (`drone`, `rammer`, `heavy`), `pickup`s (health packs, ammo crates, keycards, regen
+enemies (`drone`, `rammer`, `heavy`), ARCHON (`archon`, with its fabricators' `spawns`), `pickup`s (health packs, ammo crates, keycards, regen
 stations, guns and boxes of one gun's ammo), locked `door`s and `prop`s (a still model, `Prop`:
 your shuttle, `src/models/starfighter.obj`; static and idle like thirdPerson's houses, its mesh
 drawn as an impostor). Rooms whose properties say `"space": true` are
@@ -121,7 +124,7 @@ untextured sky rooms outside the hull, so the skybox shows past the launch pad's
 `"solid": true` closes a room like one (the low plinth under your shuttle in the hangar's
 docking bay, so nothing walks through the model); `"sky": true` leaves a room's ceiling open (the hangar, and the habitat's atrium and observatory dome).
 
-All six are built by the engine's `bge-rooms` tool: `npm run levels` runs
+All seven are built by the engine's `bge-rooms` tool: `npm run levels` runs
 `node ../../tools/rooms/cli.mjs build tools/levels/<id>.js -o src/levels/<id>.rooms.json` for each.
 `tools/levels/<id>.js` describes each with the tool's level-script helpers (rooms,
 areas with crates, consoles and pillars cut out of them, flights of stairs, windows and wall
@@ -147,13 +150,14 @@ There are four guns, each a model from drummyfish's Oldschool AFPS Weapons (`src
 | --- | --- | --- | --- | --- |
 | Pistol (`pistol.obj`, 58 faces) | a press | 1 | 12 / endless | 1 s |
 | Shotgun (`shotgun.obj`, 46) | a press, 8 pellets in a 4° cone, 25 m | 1 a pellet | 6 / 30 | 1.3 s |
-| Rifle (`rifle.obj`, 50) | a press, every 0.6 s, no spray | 3 (a drone in one) | 8 / 40 | 1.6 s |
+| Rifle (`rifle.obj`, 50) | a press, every 0.45 s, no spray | 3 (a drone in one) | 8 / 40 | 1.6 s |
 | Machine gun (`machinegun.obj`, 78) | held, 10 a second, spraying wide | 1 | 50 / 200 | 2 s |
 
 You start with the pistol and find the others on the way (the shotgun in the ship's cargo bay,
 the rifle in the hangar, the machine gun in the habitat), each with a magazine and some spare,
-then boxes of ammo for them (`Pickup.bs`: walk into one; a full reserve leaves it lying). A gun
-picked up comes straight to hand. Fast-forward / rewind, R1 / L1 or, on the browser page, E / Q
+then boxes of ammo for them (`FloatingPickup.bs`: walk into one; a full reserve leaves it lying).
+Miss a gun and, until you have it, any level with boxes of its ammo turns the first into the gun
+(`src/source/Level/MissedWeapons.bs`). A gun picked up comes straight to hand. Fast-forward / rewind, R1 / L1 or, on the browser page, E / Q
 step through the guns carried, and its 1-4 pick one; the gun drops out of view and the next comes
 up (0.4 s). Fire with none left in a gun clicks and changes to one with rounds (the pistol never
 runs out). The shotgun's pellets each trace their own ray, so up close all eight down a drone at
@@ -225,16 +229,20 @@ passed as its `lineOfSight` callback: the drones have no colliders for its rayca
 ## Pickups, regen stations and locked doors
 
 A level's `pickups` (in `tools/levels/<id>.js`: `{type, x, z, floor?}`) are health packs (+25
-health), ammo crates (+30 rounds to the reserve, which holds up to 150), keycards (red, blue or
+health), ammo crates (a magazine for whichever carried gun needs one), keycards (red, blue or
 yellow) and regen stations. Walk over a pickup to take it, with a sound, a flash of its colour
-and a notice under the crosshair; a health pack or ammo crate stays put while you're full
-(`src/source/Entities/Pickup.bs`). Each is a still upright billboard (`axisAligned`: it turns to you about the vertical only), so the renderer can leave it
-parked: a 128 px image rendered in Blender, like the shots' plasma and tracer glows
-(`Blender -b --factory-startup --python tools/render-pickups.py`, writing
-`src/images/pickup_*.png` and `shot_*.png`). A regen station
-(`RegenStation.bs`) is a column of green light against a wall that heals 15 a second while you
-stand in it, from 60 health of charge, dimming as it runs down; the HUD's health label reads
-REGEN while it heals.
+and a notice under the crosshair; a health pack or ammo crate stays put while you're full.
+Ammo crates float and turn over the floor like the guns and their ammo boxes
+(`src/source/Entities/FloatingPickup.bs`): small brass-banded crates built in code
+(`buildCrateModel()`), drawn from baked views while small on screen. Health packs, keycards and
+crew logs (`src/source/Entities/Pickup.bs`) are upright billboards (`axisAligned`: they turn to you about the vertical only), so the renderer
+can leave them parked: 128 px images rendered in Blender, like the shots' plasma and tracer
+glows (`Blender -b --factory-startup --python tools/render-pickups.py`, writing
+`src/images/pickup_*.png` and `shot_*.png`). A regen station (`RegenStation.bs`) is a pad on
+the floor against a wall under a beam of green light, soft at the top, that heals 15 a second
+while you stand in it, from 60 health of charge. The beam flickers with sparks rising through it
+(faster while it heals), dims as the charge runs down and stays dim once spent; the HUD's health
+label reads REGEN while it heals.
 
 Reloading draws from the reserve: the HUD shows the magazine big and the reserve after it, red at
 0. Firing empty reloads if there's reserve, else only clicks.
@@ -257,8 +265,8 @@ baked once into 48 views (`BGE.ModelSprites`, 96 px, 64 on an HD canvas), and a 
 the nearest one while it's small on screen (`modelSpriteMaxPixels`: always up to Medium, beyond
 about 8 m at High, further at Ultra), as a model only up close. While the player is in
 another part of the ship they don't move at all. Once the player is within two openings of a
-drone's room, it bobs while on screen; within 15 m and in sight, or once shot, it turns alert,
-closes to 6-8 m, strafes, and fires a slow phaser bolt (`DroneShot.bs`, a `BGE.ProjectilePool`, 6 m/s, 10 damage) every
+drone's room, it bobs while on screen; within 15 m and in sight, or once shot, it turns alert
+with a bark (one of four at random, a heavy's lower: a `Game.addSoundPool()`), closes to 6-8 m, strafes, and fires a slow phaser bolt (`DroneShot.bs`, a `BGE.ProjectilePool`, 6 m/s, 10 damage) every
 1.5-2.5 s: a bright red-violet streak of two glows with a pink-white flash at its nose and a phaser sound, sparks where it hits a wall, and a hit sound when it hits you. A drone keeps to its room and the rooms joined to it, clear of the walls (a flying `BGE.RoomBody`). It sees you through glass (and turns alert), but holds its fire until no pane is in the way, since glass stops its bolts; a rammer won't charge through one, and a heavy drives round through a door. Three hits bring one down in a burst of sparks. Down every drone to win; health 0 is death;
 either way OK restarts. On the tour (`tour=1`) the player takes no damage.
 
@@ -271,12 +279,31 @@ ship has only drones):
   a wall stops it and it winds up again. Shoot it during the wind-up, or dodge.
 - **Heavy** (`Heavy.bs`, a 72-triangle robot tank on tracks): keeps to the floor, climbing steps
   up to 0.35 m, drives in to 7-11 m and fires a burst of three bolts every 3.5-4.5 s. After each
-  burst the core on its hull's front opens for 2.2 s, an amber glow with a hiss, and only then do
+  burst the core on its turret's top opens for 2.2 s, an amber plume venting up with a hiss, and only then do
   shots hurt it: five damage downs it (five pistol or machine gun hits, two rifle hits, or a
   close shotgun blast). Other hits ricochet with a ping and no hit marker (`ShotTarget.takesDamage()`), and the first one tells you to wait for the glow.
 
 Each kind's views are baked into `BGE.ModelSprites` the first time a level has one. Their sounds
-are synthesised by `node tools/make-enemy-sounds.js`.
+are synthesised by `node tools/make-enemy-sounds.js`. `EnemyFactory.bs` makes them all, at the
+level's spawns and ARCHON's.
+
+## ARCHON
+
+The last level's boss (`Archon.bs`, #943): a red eye in a twelve-sided casing with fourteen
+cables fanning over the processing core's far wall (`buildArchonModel()`, about 120 triangles,
+drawn live; the eye is a 64 px glow, `makeArchonEye()`). It sleeps until you come within 17 m,
+then fights in three phases by its health, shown in a bar at the top of the HUD. Each round
+it shuts its eye (shots ping off) and builds a wave from the fabricators either side of it:
+two drones, then two drones and a rammer, then two of each, one every 1.1 s. Once the wave is
+down, or after 18 s, its eye opens for 7, 6, then 5 s and fires one bolt, then spreads of three
+and five, and only then do shots hurt it (100 hit points). Reaching a new phase shuts its eye
+and starts the next wave at once. It speaks (a random line from `archon_bark_*.wav`) as it wakes, at
+each new phase and at about half its eye openings.
+
+When it dies every drone on the section dies with it (`EnemyFactory.shutDownAll()`), and the
+self-destruct starts: 45 s on a countdown under a pulsing red screen and an alarm, to get back
+to the docking pad where you started (about 50 m, 10 s at a run). Reach it to win; at 0 you're
+caught in the blast.
 
 The ship's point lights set each area's mood: a dim cargo bay, cool halls, a warm engine room
 and mess, a red bridge, over a low ambient. Lights reach through floors, so the bridge's red

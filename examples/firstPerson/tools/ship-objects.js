@@ -22,6 +22,8 @@
 //   'weapon' (weapon a gun's name); an 'ammo' with a weapon is a box of that gun's ammo. It sits
 //   on the floor of the room holding (x, floor + 0.5, z) (floor default 0), or the named room's.
 // - doors: [{room, key}]: door rooms that stay locked until the player has that keycard
+// - boss: {x, y, z, spawns: [[x, y, z], ...]}: ARCHON, on a south wall facing north, its eye's
+//   centre y metres over the base; spawns are where its fabricators release drones
 // - props: [{model, x, z, floor?, yaw?, scale?, lift?}]: a still model (src/models/<model>.obj)
 //   standing on the floor of the room holding (x, z) (floor default 0), its nose facing yaw
 //   degrees, scale times its size in metres, lift metres up (to stand its lowest point on the floor)
@@ -265,6 +267,23 @@ function shipLevel(lib, level) {
       throw new Error(`no ${d.key} keycard for door ${d.room}`);
     }
     object('door', { room: d.room, properties: { key: d.key } });
+  }
+
+  if (level.boss) {
+    const b = level.boss;
+    const r = roomAt(b.x, b.y, b.z);
+    if (!r) {
+      throw new Error(`boss at ${b.x}, ${b.y}, ${b.z} is in no room`);
+    }
+    if (!(b.spawns && b.spawns.length > 0)) {
+      throw new Error('the boss needs spawns');
+    }
+    b.spawns.forEach(([x, y, z], i) => {
+      if (!roomAt(x, y, z)) {
+        throw new Error(`boss spawn ${i} at ${x}, ${y}, ${z} is in no room`);
+      }
+    });
+    object('archon', { x: b.x, y: b.y, z: b.z, room: r.name, properties: { spawns: JSON.stringify(b.spawns) } });
   }
 
   (level.props || []).forEach((p, i) => {
