@@ -155,8 +155,8 @@ module.exports = (lib) => {
     pickups: [
       // the level's crew log (src/source/Comms/CrewLogs.bs)
       { type: 'log', x: 14.6, z: -27.2 },
-      // 1: concourse, commons, ring walk, observatory
-      { type: 'weapon', weapon: 'machinegun', x: 1, z: -4 },
+      // 1: concourse, commons, ring walk (the machine gun, past the commons' fight), observatory
+      { type: 'weapon', weapon: 'machinegun', x: -20.4, z: -6 },
       { type: 'ammo', weapon: 'shotgun', x: -9.2, z: -4.2 },
       { type: 'health', x: -14.4, z: 0.2 },
       { type: 'ammo', x: -17.8, z: -3.1 },

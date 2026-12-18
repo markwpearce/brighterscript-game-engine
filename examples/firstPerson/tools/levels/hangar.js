@@ -192,16 +192,15 @@ module.exports = (lib) => {
       { type: 'regen', x: 6.5, z: -17.2, floor: 3 },
       { type: 'ammo', x: 2.4, z: -17.4, floor: 3 },
       // guns, and boxes of one gun's ammo
-      { type: 'weapon', weapon: 'rifle', x: 0, z: -6 },
+      // the rifle's past the fuel depot's fight, in the depot hall
+      { type: 'weapon', weapon: 'rifle', x: -18.8, z: -9.6 },
       { type: 'ammo', weapon: 'shotgun', x: 1.2, z: 3.5 }
     ],
     // the gantry, and the control room, freight hall and lift past it, need the red keycard
     doors: [{ room: 'gantry door', key: 'red' }],
     drones: [
-      // hangar, cargo store, fuel depot
-      { x: 0, y: 2.2, z: -6 },
-      { x: -5, y: 4, z: -2 },
-      { x: -10, y: 1.6, z: -2.4, type: 'rammer' },
+      // hangar and its cargo store (one fight: two drones), fuel depot
+      { x: 0, y: 2.6, z: -6 },
       { x: -11.2, y: 2, z: -1.6 },
       { x: -21.6, y: 2.4, z: -5.4 },
       { x: -16, y: 2.4, z: 0.8 },
@@ -210,11 +209,11 @@ module.exports = (lib) => {
       { x: -18.8, y: 1.8, z: -11 },
       { x: -21, y: 1.6, z: -18, type: 'rammer' },
       { x: -16.5, y: 2.2, z: -17.2 },
+      { x: -19, y: 2.2, z: -15.6, type: 'bobber' },
       { x: -8.5, y: 0.75, z: -22, type: 'heavy' },
       { x: -10.5, y: 1.6, z: -26, type: 'rammer' },
       { x: -6, y: 2.4, z: -26.5 },
-      // gantry, control room, freight hall
-      { x: -2, y: 4.8, z: -13.2, type: 'bobber' },
+      // control room (the gantry overlooks the hangar, so it's left empty), freight hall
       { x: 0, y: 4.8, z: -16 },
       { x: 2, y: 4.6, z: -17.2 },
       { x: 18, y: 3.75, z: -21, type: 'heavy' },

@@ -1,14 +1,18 @@
 // Level 1: the freighter, a hauler from the Meridian's convoy that ARCHON's drones have taken.
-// Three stretches, each building from one drone a room to three and easing off after:
-// - aft along the lower deck: from the airlock down the service hall to the stores, the engine
-//   room and the octagonal aft hold
+// You land on its launch pad and walk a loop that ends back at the shuttle. Three stretches, each
+// building from one drone a room to three and easing off after:
+// - aft along the lower deck: from the pad into the cargo bay, east through the airlock, down the
+//   service hall to the stores, the engine room (the shotgun's in its hall) and the octagonal
+//   aft hold
 // - up a flight from the hold to the crew deck: the aft hall, round a curve to the med bay, then
 //   forward through the rec room and the officers' quarters to the upper hall (bunks, mess, and
-//   up a flight to the bridge over the cargo bay, its window looking out over the launch pad)
+//   up a flight to the bridge over the cargo bay, its window looking out over the launch pad).
+//   The red keycard's in the mess.
 // - down from the upper hall to the lower hall, west through the crane store and round a curved
-//   hall to the round cargo silo, then along the silo hall to the cargo bay (or straight there
-//   from the lower hall). The bay door opens onto the pad, open to space behind a railing, where
-//   your shuttle waits; the pad is the exit, across to the Meridian.
+//   hall to the round cargo silo, then along the silo hall and through its red-locked door back
+//   into the cargo bay (the lock stops you starting the loop the wrong way round). The bay door
+//   opens onto the pad, open to space behind a railing, where your shuttle waits; the pad is the
+//   exit, across to the Meridian.
 // Halls with doors or bends between rooms keep sight lines short. Props sit against the walls:
 // one in the middle of a room cuts it into four rooms, which the walls stage pays for in every
 // frame that sees them.
@@ -48,13 +52,13 @@ module.exports = (lib) => {
       { side: 'n', from: 3.1, to: 3.6, tex: 'strip', h: 7 },
       { side: 's', from: -4, to: -2, tex: 'pipes', h: 2.5 },
       { side: 'e', from: -8.5, to: -6.5, tex: 'pipes', h: 2.5 },
-      { side: 'e', from: -5.5, to: -5, tex: 'strip', h: 7 },
+      { side: 'e', from: -6.4, to: -5.9, tex: 'strip', h: 7 },
       { side: 'e', from: -3.5, to: -3, tex: 'strip', h: 7 }
     ]
   });
-  room('bay aft door', [3.2, 0, 4.8, 0.4], { floor: 0, ceiling: 2.5, ...door });
 
   // the airlock, east of the bay, opens south onto the service hall
+  room('airlock inner door', [6, -5.8, 6.4, -4.2], { floor: 0, ceiling: 2.5, ...door });
   room('airlock', [6.4, -7, 9.4, -3], {
     floor: 0, ceiling: 3, wall: 'trim', floorTex: 'grate', ceilingTex: 'lightCeil',
     deco: [{ side: 'e', from: -6, to: -4, tex: 'hatch', h: 3 }]
@@ -219,9 +223,9 @@ module.exports = (lib) => {
     ]
   });
 
-  // stretch 3, the lower deck's west side: from the foot of stair1 along the lower hall to the
-  // bay's aft door, or west through the crane store and round a curved hall to the cargo silo,
-  // and along the silo hall to the bay
+  // stretch 3, the lower deck's west side: from the foot of stair1 (the lower hall's a dead end
+  // with a regen station) west through the crane store and round a curved hall to the cargo
+  // silo, and along the silo hall to the bay
   room('lower hall', [2.8, 0.4, 5.2, 6], { floor: 0, ceiling: 3, ...hall,
     deco: [{ side: 'e', from: 4.2, to: 5.6, tex: 'comp1', h: 3 }] });
   room('lower hall west', [-6, 3.6, 2.8, 6], { floor: 0, ceiling: 3, ...hall,
@@ -277,7 +281,7 @@ module.exports = (lib) => {
     // your shuttle on the pad, nose out to space (nothing stops you walking through it: walking
     // onto the pad once the drones are down ends the level)
     props: [{ model: 'starfighter', x: 0, z: -18.5, yaw: 0, lift: 0.4 }],
-    player: { x: 8.6, z: -5, heading: 90 },
+    player: { x: 3.4, z: -15.5, heading: 180 },
     exit: 'launch pad',
     ambient: { color: '8090B0', intensity: 0.28 },
     lights: [
@@ -323,8 +327,8 @@ module.exports = (lib) => {
       // the level's crew log (src/source/Comms/CrewLogs.bs)
       { type: 'log', x: 3.8, z: -3.2, floor: 7 },
       { type: 'ammo', x: -4, z: -3, floor: 7 },
-      // stretch 1: the shotgun at the service hall's bend
-      { type: 'weapon', weapon: 'shotgun', x: 8, z: 3 },
+      // stretch 1: the shotgun in the engine hall, past the bay and the stores
+      { type: 'weapon', weapon: 'shotgun', x: 29.5, z: 0.4 },
       { type: 'health', x: 34.4, z: 5.2 },
       { type: 'ammo', weapon: 'shotgun', x: 37.4, z: -1.4 },
       { type: 'ammo', weapon: 'shotgun', x: 61.2, z: 2.5 },
@@ -334,19 +338,24 @@ module.exports = (lib) => {
       { type: 'regen', x: 46, z: 7.8, floor: 3.5 },
       { type: 'ammo', weapon: 'shotgun', x: 14.4, z: 9.2, floor: 3.5 },
       { type: 'health', x: -3, z: 14.5, floor: 3.5 },
+      { type: 'key', color: 'red', x: 3, z: 16.8, floor: 3.5 },
       // stretch 3: a breather at the foot of stair1, a regen station in the lower hall
       { type: 'health', x: -2, z: 4.8 },
       { type: 'ammo', x: -14, z: 3.4 },
       { type: 'regen', x: 4.9, z: 3.2 },
       { type: 'health', x: -27, z: -4.8 },
-      { type: 'ammo', weapon: 'shotgun', x: 0, z: -3 },
+      { type: 'ammo', weapon: 'shotgun', x: -9, z: -4.8 },
       { type: 'ammo', x: 5.2, z: -8.6 }
     ],
-    // drones a room, start to exit: 1, 2, 3 on the lower deck; 1, 1, 2, 2, 3 on the crew deck;
-    // 1, 2, 3 and the pad's 1 on the way back to the bay
+    // the silo hall's door into the bay: the end of the loop
+    doors: [{ room: 'silo door', key: 'red' }],
+    // drones a room, start to exit: 1, 2, 2, 3 on the lower deck; 1, 1, 2, 2, 3 on the crew deck;
+    // 1, 3 and 1 in the silo hall on the way back to the bay
     drones: [
-      // stretch 1: the stores, the engine room, the aft hold
+      // stretch 1: the cargo bay, the stores, the engine room, the aft hold
+      { x: 0, y: 3, z: -5 },
       { x: 21, y: 2, z: 2.4 },
+      { x: 18, y: 2.2, z: 4 },
       { x: 36, y: 2, z: 2 },
       { x: 39, y: 3, z: 3.2 },
       { x: 55, y: 2.5, z: 0 },
@@ -362,18 +371,18 @@ module.exports = (lib) => {
       { x: -2, y: 5.2, z: 16 },
       { x: 2.5, y: 5.2, z: 14 },
       { x: 0, y: 5.4, z: 15.5 },
-      // stretch 3: the crane store, the silo, the cargo bay, the pad
+      // stretch 3: the crane store, the silo, the silo hall
       { x: -16, y: 2, z: 5.6 },
       { x: -23, y: 3, z: -7 },
       { x: -26, y: 2.2, z: -2.5 },
-      { x: -3, y: 2.5, z: -6 },
-      { x: 3, y: 4, z: -3 },
-      { x: 0, y: 3, z: -7.5 },
-      { x: -5, y: 2, z: -18 }
+      { x: -21.5, y: 2.5, z: -3.5 },
+      { x: -12.5, y: 2, z: -4.8 }
     ],
     tour: [
-      // the airlock, down the service hall and aft through the stores and the engine room
-      [8.6, -5, 90, 0], [8, -5, 180, 1.5], [8, -2.6, 180, 1.5], [8, 3, 180, 2.5], [8, 3, -90, 1],
+      // off the pad into the bay, east through the airlock, down the service hall and aft through
+      // the stores and the engine room
+      [3.4, -15.5, 180, 0], [0, -11, 180, 2], [0, -5, 180, 2.5], [0, -5, -90, 1], [8, -5, -90, 3],
+      [8, -5, 180, 1.5], [8, -2.6, 180, 1.5], [8, 3, 180, 2.5], [8, 3, -90, 1],
       [15.4, 3, -90, 3], [20.6, 3, -90, 2], [24, 0.4, -90, 1.5], [33.2, 0.4, -90, 3.5], [37, 0.8, -90, 1.5],
       [38, 2.8, -90, 1], [43.6, 2.8, -90, 2], [51, 2.8, -90, 3], [57.2, 2.8, -90, 2.5], [57.2, 2.8, 0, 1.5],
       // up stair3, the aft hall, round the med bend into the med bay

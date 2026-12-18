@@ -153,8 +153,9 @@ There are four guns, each a model from drummyfish's Oldschool AFPS Weapons (`src
 | Rifle (`rifle.obj`, 50) | a press, every 0.45 s, no spray | 3 (a drone in one) | 8 / 40 | 1.6 s |
 | Machine gun (`machinegun.obj`, 78) | held, 10 a second, spraying wide | 1 | 50 / 200 | 2 s |
 
-You start with the pistol and find the others on the way (the shotgun in the ship's cargo bay,
-the rifle in the hangar, the machine gun in the habitat), each with a magazine and some spare,
+You start with the pistol and find the others on the way (the shotgun in the ship's engine hall,
+the rifle in the hangar's depot hall, the machine gun on the habitat's ring walk: each a few
+rooms into its level, after a fight or two without it), each with a magazine and some spare,
 then boxes of ammo for them (`FloatingPickup.bs`: walk into one; a full reserve leaves it lying).
 Miss a gun and, until you have it, any level with boxes of its ammo turns the first into the gun
 (`src/source/Level/MissedWeapons.bs`). A gun picked up comes straight to hand. Fast-forward / rewind, R1 / L1 or, on the browser page, E / Q
@@ -253,7 +254,8 @@ bodies' `blockedRooms`), so the player can't walk into it, shots and drones' sig
 and drones don't fly through it. `LockedDoor.bs` fills it with a grey slab banded in
 the key's colour; walking up with the keycard rolls it up into the lintel and unlocks the room,
 without it you hear a buzz and see which keycard it needs. The HUD shows the keycards you hold,
-top right. Later levels have more of them, chained: the ship has none, the hangar one, the
+top right. Later levels have more of them, chained: the ship and the hangar one each (the ship's
+only stops you walking its loop backwards from the launch pad), the
 habitat and coolant tunnels two, and the reactor, command deck and Central Processing three (red,
 blue, yellow), each keycard at the end of one stretch and its door opening the next.
 
@@ -261,11 +263,11 @@ blue, yellow), each keycard at the end of one stretch and its door opening the n
 
 The levels are rooms joined by hallways (bends, curved halls and door rooms, which also break up
 the sight lines the renderer pays for), with at most three enemies in a room and one in a
-hallway. Each level is a few stretches, and difficulty rises through each like a sawtooth: a
+hallway, counting rooms open to each other (a store off a big hall) as one fight. Each level is a few stretches, and difficulty rises through each like a sawtooth: a
 stretch starts with a lone drone or two and builds to a room of its toughest kinds, a health pack
 or ammo marks the drop into the next stretch, and every peak is harder than the last, the
-hardest fight near the exit. The ship has only drones; the hangar adds rammers, heavies and a
-couple of bobbers at its end, and the variants come in over the habitat, coolant tunnels and
+hardest fight near the exit. The ship has only drones; the hangar adds rammers, heavies and
+bobbers, and the variants come in over the habitat, coolant tunnels and
 reactor (the spreader first appears there).
 
 The pickup, regen and door sounds are synthesised by `node tools/make-pickup-sounds.js` (`tools/synth.js` is the tiny synth both sound scripts share).
