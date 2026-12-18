@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Writes the rammer's and heavy's sounds (src/sounds/rammer_*.wav, heavy_*.wav): synthesised,
+// Writes the rammer's, heavy's and ARCHON's sounds (src/sounds/rammer_*.wav, heavy_*.wav,
+// archon_die.wav) and the self-destruct alarm (alarm.wav): synthesised,
 // mono 16 kHz 16-bit, made for this repo. No dependencies.
 //
 //   node tools/make-enemy-sounds.js
@@ -28,3 +29,14 @@ writeWav('heavy_vent.wav', render([
   { f0: 0, f1: 0, start: 0, length: 0.5, wave: 'noise', gain: 0.22 },
   { f0: 520, f1: 260, start: 0.02, length: 0.4, wave: 'square', gain: 0.18 }
 ], 0.52));
+// ARCHON blowing apart: a long noise roar over a deep falling tone
+writeWav('archon_die.wav', render([
+  { f0: 0, f1: 0, start: 0, length: 1.6, wave: 'noise', gain: 0.55 },
+  { f0: 220, f1: 30, start: 0, length: 1.5, wave: 'square', gain: 0.4 },
+  { f0: 880, f1: 110, start: 0, length: 0.7, gain: 0.25 }
+], 1.65));
+// the self-destruct alarm: a two-tone klaxon
+writeWav('alarm.wav', render([
+  { f0: 660, f1: 660, start: 0, length: 0.3, wave: 'square', gain: 0.25 },
+  { f0: 520, f1: 520, start: 0.32, length: 0.3, wave: 'square', gain: 0.25 }
+], 0.64));

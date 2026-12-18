@@ -1,11 +1,12 @@
 # DRIFT PROTOCOL
 
-A first-person spaceship shooter on BGE room levels (#477): a six-level campaign (#939) from
+A first-person spaceship shooter on BGE room levels (#477): a seven-level campaign (#939) from
 a drone-held freighter, where your shuttle waits on the launch pad, to the Meridian: its
-docking hangar, a habitat, the coolant tunnels, a reactor and a command deck. Shoot every drone
-(three hits each), rammer and tracked heavy to open a level's exit, a lift or hatch, then walk
-into it for the next level, keeping your health, guns and ammo; after the last the campaign is
-won. You start with a pistol and pick up a shotgun, a rifle and a machine gun on the way, and
+docking hangar, a habitat, the coolant tunnels, a reactor and a command deck, and last Central
+Processing, the data-centre section ARCHON jettisoned, where you fight ARCHON itself (#943).
+Shoot every drone (three hits each), rammer and tracked heavy to open a level's exit, a lift or
+hatch, then walk into it for the next level, keeping your health, guns and ammo; destroy ARCHON
+and get back to your ship before the section blows, and the campaign is won. You start with a pistol and pick up a shotgun, a rifle and a machine gun on the way, and
 boxes of ammo for them. Health packs, ammo crates (a magazine for whichever carried gun needs
 one), regen stations and keycards lie about too, and some doors need a keycard. The design is in
 `specs/2026-12-04-first-person-shooter-design.md`.
@@ -82,10 +83,12 @@ title-safe area, and only exist while shown. It doesn't step while the pause men
 
 ## Launch params
 
-`level=<1-6>` starts at that level of the campaign (1 the ship); `health=<n>` starts with that
+`level=<1-7>` starts at that level of the campaign (1 the ship); `health=<n>` starts with that
 much, `weapons=all` with every gun and full ammo, `weapon=<pistol|shotgun|rifle|machinegun>`
 holding that one, and `ammo=<n>` (in the magazine) / `reserve=<n>` (carried) with that much for
 the held gun (a death replays the level with what it started with);
+`bossHealth=<n>` gives ARCHON that many hit points (default 100), `boss=0` leaves it out, and
+`escape=<s>` sets the self-destruct's seconds (default 45);
 `keys=<colour>[:<colour>...]` starts holding those keycards;
 `at=<x>,<z>,<headingDeg>[,<floorY>[,<pitchDeg>]]` (metres; `:` works between them too, for
 brs-cli's `-k`, which splits on commas) starts there; `tour=1` walks a loop
@@ -113,7 +116,7 @@ metres, 32 world units each), in the order `src/source/Level/Campaign.bs` lists 
 `ShipLevel` (`src/source/Level/ShipLevel.bs`) loads it with `BGE.RoomLevels.fromFile()` and reads
 the game's data from it: the level's `title`, `objective` and `tour` properties, and its objects:
 the player's `spawn`, the `exit` (the room that ends it), the `light`s and `ambient` light, the
-enemies (`drone`, `rammer`, `heavy`), `pickup`s (health packs, ammo crates, keycards, regen
+enemies (`drone`, `rammer`, `heavy`), ARCHON (`archon`, with its fabricators' `spawns`), `pickup`s (health packs, ammo crates, keycards, regen
 stations, guns and boxes of one gun's ammo), locked `door`s and `prop`s (a still model, `Prop`:
 your shuttle, `src/models/starfighter.obj`; static and idle like thirdPerson's houses, its mesh
 drawn as an impostor). Rooms whose properties say `"space": true` are
@@ -121,7 +124,7 @@ untextured sky rooms outside the hull, so the skybox shows past the launch pad's
 `"solid": true` closes a room like one (the low plinth under your shuttle in the hangar's
 docking bay, so nothing walks through the model); `"sky": true` leaves a room's ceiling open (the hangar, and the habitat's observatory dome). The habitat's atrium has a glass roof instead: its ceiling texture, `src/textures/glass_roof.webp`, is clear between the frame's beams, and the skybox (drawn before the level) shows through.
 
-All six are built by the engine's `bge-rooms` tool: `npm run levels` runs
+All seven are built by the engine's `bge-rooms` tool: `npm run levels` runs
 `node ../../tools/rooms/cli.mjs build tools/levels/<id>.js -o src/levels/<id>.rooms.json` for each.
 `tools/levels/<id>.js` describes each with the tool's level-script helpers (rooms,
 areas with crates, consoles and pillars cut out of them, flights of stairs, windows and wall
@@ -281,7 +284,26 @@ ship has only drones):
   close shotgun blast). Other hits ricochet with a ping and no hit marker (`ShotTarget.takesDamage()`), and the first one tells you to wait for the glow.
 
 Each kind's views are baked into `BGE.ModelSprites` the first time a level has one. Their sounds
-are synthesised by `node tools/make-enemy-sounds.js`.
+are synthesised by `node tools/make-enemy-sounds.js`. `EnemyFactory.bs` makes them all, at the
+level's spawns and ARCHON's.
+
+## ARCHON
+
+The last level's boss (`Archon.bs`, #943): a red eye in a twelve-sided casing with fourteen
+cables fanning over the processing core's far wall (`buildArchonModel()`, about 120 triangles,
+drawn live; the eye is a 64 px glow, `makeArchonEye()`). It sleeps until you come within 17 m,
+then fights in three phases by its health, shown in a bar at the top of the HUD. Each round
+it shuts its eye (shots ping off) and builds a wave from the fabricators either side of it:
+two drones, then two drones and a rammer, then two of each, one every 1.1 s. Once the wave is
+down, or after 18 s, its eye opens for 7, 6, then 5 s and fires one bolt, then spreads of three
+and five, and only then do shots hurt it (100 hit points). Reaching a new phase shuts its eye
+and starts the next wave at once. It speaks (a random line from `archon_bark_*.wav`) as it wakes, at
+each new phase and at about half its eye openings.
+
+When it dies every drone on the section dies with it (`EnemyFactory.shutDownAll()`), and the
+self-destruct starts: 45 s on a countdown under a pulsing red screen and an alarm, to get back
+to the docking pad where you started (about 50 m, 10 s at a run). Reach it to win; at 0 you're
+caught in the blast.
 
 The ship's point lights set each area's mood: a dim cargo bay, cool halls, a warm engine room
 and mess, a red bridge, over a low ambient. Lights reach through floors, so the bridge's red
