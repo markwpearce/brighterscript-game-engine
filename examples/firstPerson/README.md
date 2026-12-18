@@ -51,8 +51,8 @@ found.
 
 From the repo root, `npm run run-example -- firstPerson [key=value ...]` builds, sideloads and
 launches it on your Roku (see the `rokubot-examples` skill). On a Roku Ultra at Medium quality its
-tour runs at about 18-21 fps depending on the level; on an Express at Low, about 15 fps in the
-hangar (measured before the levels grew, and again before they grew for #1083).
+tour runs at about 18-21 fps depending on the level (measured before the levels grew for #1083);
+on an Express at Low, about 12 fps in the hangar and 10 in the command deck and the core.
 
 ## Controls
 
