@@ -228,11 +228,10 @@ A level's `pickups` (in `tools/levels/<id>.js`: `{type, x, z, floor?}`) are heal
 health), ammo crates (a magazine for whichever carried gun needs one), keycards (red, blue or
 yellow) and regen stations. Walk over a pickup to take it, with a sound, a flash of its colour
 and a notice under the crosshair; a health pack or ammo crate stays put while you're full.
-Health packs and ammo crates float and turn over the floor like the guns and their ammo boxes
-(`src/source/Entities/FloatingPickup.bs`): small crates built in code (`buildCrateModel()`),
-white with a green band and cross for health, brass-banded for ammo, drawn from baked views
-while small on screen. Keycards and crew logs (`src/source/Entities/Pickup.bs`) are still
-upright billboards (`axisAligned`: they turn to you about the vertical only), so the renderer
+Ammo crates float and turn over the floor like the guns and their ammo boxes
+(`src/source/Entities/FloatingPickup.bs`): small brass-banded crates built in code
+(`buildCrateModel()`), drawn from baked views while small on screen. Health packs, keycards and
+crew logs (`src/source/Entities/Pickup.bs`) are upright billboards (`axisAligned`: they turn to you about the vertical only), so the renderer
 can leave them parked: 128 px images rendered in Blender, like the shots' plasma and tracer
 glows (`Blender -b --factory-startup --python tools/render-pickups.py`, writing
 `src/images/pickup_*.png` and `shot_*.png`). A regen station (`RegenStation.bs`) is a pad on

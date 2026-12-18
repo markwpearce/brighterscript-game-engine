@@ -1,4 +1,4 @@
-# Renders the pickups' billboards: a keycard in each key colour and a crew log's datapad, modelled here, lit and rendered with Cycles from a little above, then
+# Renders the pickups' billboards: a health case with a green cross, a keycard in each key colour and a crew log's datapad, modelled here, lit and rendered with Cycles from a little above, then
 # trimmed and set on the bottom edge of a 128 px square (Pickup.bs anchors them there). Also the
 # shots' glows (a drone's plasma bolt, the guns' tracer, the rifle's ion tracer): 64 px, centred. Blender 5:
 #
@@ -73,6 +73,32 @@ def cylinder(radius, depth, loc, material, rot=(0, 0, 0), verts=24, cone_tip=Non
     bpy.ops.object.shade_smooth()
     o.data.materials.append(material)
     return o
+
+
+def health():
+    white = mat("case", (0.72, 0.74, 0.76), rough=0.35, coat=0.3)
+    seam = mat("seam", (0.12, 0.13, 0.15), rough=0.6)
+    green = mat("cross", (0.05, 0.62, 0.22), rough=0.4)
+    steel = mat("latch", (0.7, 0.72, 0.75), rough=0.25, metal=1)
+    w, d, h = 0.44, 0.3, 0.17
+    box((w, d, h * 0.62), (0, 0, h * 0.31), white, bevel=0.025)
+    box((w, d, h * 0.38), (0, 0, h * 0.62 + h * 0.19 + 0.004), white, bevel=0.025)
+    box((w + 0.004, d + 0.004, 0.01), (0, 0, h * 0.62), seam)
+    # crosses on the lid and the front
+    top = h + 0.004
+    box((0.17, 0.05, 0.006), (0, 0, top), green)
+    for y in (-0.05, 0.05):
+        box((0.05, 0.06, 0.006), (0, y, top), green)
+    front = -d / 2 - 0.003
+    box((0.11, 0.006, 0.034), (0, front, h * 0.33), green)
+    for z in (-0.031, 0.031):
+        box((0.034, 0.006, 0.028), (0, front, h * 0.33 + z), green)
+    # latches and a carry handle
+    for x in (-0.15, 0.15):
+        box((0.04, 0.014, 0.05), (x, front, h * 0.62), steel, bevel=0.004)
+    for x in (-0.07, 0.07):
+        box((0.018, 0.03, 0.03), (x, 0, top + 0.012), seam, bevel=0.005)
+    box((0.16, 0.03, 0.018), (0, 0, top + 0.03), seam, bevel=0.008)
 
 
 def key(rgb):
@@ -266,7 +292,7 @@ def render(name, build, size, is_glow=False):
 
 def main():
     a = args()
-    jobs = {"pickup_log": log}
+    jobs = {"pickup_health": health, "pickup_log": log}
     for color, rgb in KEY_COLORS.items():
         jobs["pickup_key_" + color] = (lambda rgb=rgb: key(rgb))
     glows = {
