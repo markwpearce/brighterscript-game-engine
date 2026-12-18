@@ -39,9 +39,9 @@ module.exports = (lib) => {
   });
   room('observatory door', [-12.4, -13.2, -12, -11.6], { floor: 0, ceiling: 2.6, ...door });
 
-  // the atrium: open to the stars, ringed by 6 m walls
+  // the atrium: a glass roof onto the stars, ringed by 6 m walls
   area('atrium', [-4, -15, 6, -6], {
-    floor: 0, ceiling: 6, sky: true, wall: 'trim', floorTex: 'floor', tile: [2.5, 3],
+    floor: 0, ceiling: 6, wall: 'trim', floorTex: 'floor', ceilingTex: 'roof', tile: [2.5, 3],
     blocks: [
       { name: 'garden', rect: [0, -12, 2, -9], top: 0.8, wall: 'planter', w: 1.5, topTex: 'leaves' }
     ],
@@ -99,7 +99,7 @@ module.exports = (lib) => {
       wall: 'tile192', trim: 'tile187', hazard: 'tile30', planter: 'tile176', grow: 'lightstripe6',
       specimen: 'light7', bench: 'tile215', bunk: 'tile152', comp1: 'tile210', comp2: 'tile213', monitor: 'monitor',
       floor: 'tile138', grate: 'tile105', ceilGrid: 'tile167', lightCeil: 'lightile14', growCeil: 'lightile12',
-      leaves: 'alienpipe', benchTop: 'tile1510', ribs: 'tile154', liftWall: 'tile339', pad: 'teleport_light'
+      leaves: 'alienpipe', benchTop: 'tile1510', ribs: 'tile154', liftWall: 'tile339', pad: 'teleport_light', roof: 'glass_roof'
     },
     player: { x: 1, z: 1.6, heading: 0 },
     exit: 'service shaft',
