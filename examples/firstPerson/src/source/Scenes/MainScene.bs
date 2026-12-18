@@ -7,7 +7,9 @@ import "../Entities/Gun.bs"
 import "../Entities/GunEffects.bs"
 import "../Entities/GunFeel.bs"
 import "../Entities/Player.bs"
+import "../Entities/Archon.bs"
 import "../Entities/Drone.bs"
+import "../Entities/EnemyFactory.bs"
 import "../Entities/DroneModel.bs"
 import "../Entities/DroneShot.bs"
 import "../Entities/EnemyModels.bs"
@@ -58,14 +60,17 @@ import "pkg:/source/engine/ui/NoticeLine.bs"
 ' keys=<colour>[:<colour>...] starts holding those keycards (red, blue, yellow);
 ' drones=<n> places only the first n drone spawns (0: none; they need the player, so fly=1 has
 ' none either), drone=<i> only spawn i (from 0); assist=0 turns off aim assist.
+' bossHealth=<n> gives ARCHON (the last level's boss) that many hit points, boss=0 leaves it out,
+' escape=<s> sets the self-destruct's seconds once it's down.
 ' Look tuning, for trying values on a device: lookExp=, turn=, pitch=, dz=, outer=, edge=, mouse= set
 ' FirstPersonControls' lookExponent, turnSpeed, pitchSpeed, deadZone, outerDeadZone,
 ' edgeTurnSpeed and mouseSensitivity; friction=, magnetism= and pull= set the aim assist's. Its rings (aimDebug=1) are
 ' a level of the debug cycle (ShipDebug.bs), which this scene applies when it's created.
 '
 ' Health packs, ammo crates, keycards and regen stations lie about (Pickup, RegenStation); a
-' keycard opens the LockedDoors of its colour. Shoot every drone to open the level's exit, then walk into it for the next level; after the
-' last, the campaign is won. Health 0 is death: OK (fire) plays the level again, from how it
+' keycard opens the LockedDoors of its colour. Shoot every drone to open the level's exit, then walk into it for the next level. On
+' the last, ARCHON's death arms a self-destruct: back on the exit before it runs out, the
+' campaign is won. Health 0 is death: OK (fire) plays the level again, from how it
 ' started. A campaign win goes on to the epilogue; any other win screen's OK starts the
 ' campaign again.
 '
@@ -100,6 +105,16 @@ class MainScene extends BGE.GameScene
   private titleCard as BGE.UI.LevelTitleCard
   private notice as BGE.UI.NoticeLine
   private exitOpen = false
+  ' the level's enemies (and ARCHON's), and ARCHON on the last level
+  private factory as EnemyFactory = invalid
+  private archon as Archon = invalid
+  ' ARCHON down: seconds left to get back to the ship (-1 before), and to the next alarm
+  private selfDestructLeft = -1.0
+  private alarmWait = 0.0
+  ' seconds the self-destruct gives (escape=<s>)
+  private escapeSeconds = 45.0
+  ' the death screen's title (the self-destruct has its own)
+  private deathTitle = "YOU DIED"
   ' drones placed; "" while playing, else "next" (walked into the exit), "won" (the last
   ' level's) or "dead", and seconds since
   private droneCount = 0
@@ -174,6 +189,11 @@ class MainScene extends BGE.GameScene
     for each spawn in m.ship.droneSpawns
       m.queueSpriteBake(queue, queued, "enemy", spawn.kind)
     end for
+    ' what ARCHON builds
+    if invalid <> m.ship.boss
+      m.queueSpriteBake(queue, queued, "enemy", "drone")
+      m.queueSpriteBake(queue, queued, "enemy", "rammer")
+    end if
     for each spot in m.ship.pickups
       if isFloatingPickup(spot)
         m.queueSpriteBake(queue, queued, "pickup", floatingPickupModelKey(spot))
@@ -212,6 +232,10 @@ class MainScene extends BGE.GameScene
     m.roomHint = -1
     m.visitSeconds = 0
     m.exitOpen = false
+    m.factory = invalid
+    m.archon = invalid
+    m.selfDestructLeft = -1
+    m.deathTitle = "YOU DIED"
     params = new BGE.LaunchParams(args)
     m.levels = m.newLevelSequence(args)
     m.levelIndex = m.levels.index
@@ -342,7 +366,12 @@ class MainScene extends BGE.GameScene
     m.runDeaths = params.getInt("runDeaths", 0)
     if invalid <> m.player
       m.addPickups(weapon)
-      m.addDrones(weapon, params.getInt("drones", m.ship.droneSpawns.count(), 0), params.getInt("drone", -1))
+      m.factory = new EnemyFactory(m.game, m.ship, m.player, weapon, addDroneShots(m.game, m.ship, m.player, m.bursts, m.shotPoolSize), m.bursts)
+      m.addDrones(params.getInt("drones", m.ship.droneSpawns.count(), 0), params.getInt("drone", -1))
+      m.escapeSeconds = params.getFloat("escape", m.escapeSeconds)
+      if invalid <> m.ship.boss and params.getString("boss") <> "0"
+        m.addArchon(weapon, params.getInt("bossHealth", 0))
+      end if
       m.startTargets = weapon.targetsLeft()
     else
       ' no player to bring keycards (fly=1): no door slabs, so nothing may stay locked
@@ -361,7 +390,7 @@ class MainScene extends BGE.GameScene
     ' under the crosshair
     m.notice.topY = 7 / 12.0
     m.hud = new Hud(m.game)
-    m.hudState = {health: 100, maxHealth: 100, weaponLabel: "", ammo: 0, magazineSize: 0, reserve: 0, slotsOwned: [] as boolean[], slot: 0, reloading: false, dronesLeft: 0, hitMarker: false, killMarker: false, regen: false, keys: [] as string[]} as HudState
+    m.hudState = {health: 100, maxHealth: 100, weaponLabel: "", ammo: 0, magazineSize: 0, reserve: 0, slotsOwned: [] as boolean[], slot: 0, reloading: false, dronesLeft: 0, hitMarker: false, killMarker: false, regen: false, keys: [] as string[], bossHealth: -1, countdown: -1} as HudState
     m.hudState.health = m.currentHealth()
     m.hud.resetHealth(m.hudState.health, 100)
     ' the debug cycle's level (ShipDebug.bs) carries over a restart, and the first visit starts
@@ -409,6 +438,8 @@ class MainScene extends BGE.GameScene
     end if
     m.ship = invalid
     m.gun = invalid
+    m.factory = invalid
+    m.archon = invalid
     m.hud = invalid
     m.hudState = invalid
     m.bursts = invalid
@@ -527,47 +558,26 @@ class MainScene extends BGE.GameScene
     end for
   end sub
 
-  ' Puts a drone at each of the ship's first `count` spawns (or only spawn `only`, if 0 or more),
-  ' with the shot pool and burst pool they share.
-  private sub addDrones(weapon as Gun, count as integer, only as integer)
-    if count <= 0 and only < 0
-      return
-    end if
-    flash = makeDroneFlash(m.game)
-    shots = addDroneShots(m.game, m.ship, m.player, m.bursts, m.shotPoolSize)
+  ' Puts a drone at each of the ship's first `count` spawns (or only spawn `only`, if 0 or more).
+  private sub addDrones(count as integer, only as integer)
     spawns = m.ship.droneSpawns
-    core = invalid as roRegion
     for i = 0 to spawns.count() - 1
       if (only < 0 and i < count) or i = only
         spawn = spawns[i]
-        kind = spawn.kind
-        model = m.game.get3dModel(kind)
-        ' baked in onLoad()
-        args = {ship: m.ship, player: m.player, model: model, sprites: enemySprites(kind), x: spawn.x, y: spawn.y, z: spawn.z, room: spawn.room, shots: shots, bursts: m.bursts, flash: flash} as HeavyArgs
-        if kind = "heavy"
-          if invalid = core
-            core = makeHeavyCoreGlow()
-          end if
-          args.core = core
-        end if
-        enemy = m.newEnemy(kind)
-        m.game.addEntity(enemy, args)
-        weapon.addTarget(enemy)
+        m.factory.spawn(spawn.kind, spawn.x, spawn.y, spawn.z, spawn.room)
         m.droneCount++
       end if
     end for
   end sub
 
-  ' @param {string} kind "drone", "rammer" or "heavy"
-  ' @return {Drone} a new one of that kind, not yet added
-  private function newEnemy(kind as string) as Drone
-    if kind = "rammer"
-      return new Rammer(m.game)
-    else if kind = "heavy"
-      return new Heavy(m.game)
-    end if
-    return new Drone(m.game)
-  end function
+  ' Puts ARCHON on the processing core's wall, with `hitPoints` (0: its own).
+  private sub addArchon(weapon as Gun, hitPoints as integer)
+    boss = new Archon(m.game)
+    m.game.addEntity(boss, {ship: m.ship, player: m.player, spot: m.ship.boss, factory: m.factory, bursts: m.bursts, eye: makeArchonEye(), hitPoints: hitPoints} as ArchonArgs)
+    weapon.addTarget(boss)
+    m.archon = boss
+    m.droneCount++
+  end sub
 
   ' Watches for the exit opening (every drone down) and the end: the player in the open exit
   ' (the next level, or the win after the last) or dead. Then OK plays on.
@@ -576,10 +586,16 @@ class MainScene extends BGE.GameScene
       m.runSeconds += dt
       if not m.exitOpen and m.gun.targetsLeft() = 0
         m.exitOpen = true
-        if m.droneCount > 0
+        if invalid <> m.archon
+          ' ARCHON's down (it took its drones with it): the section blows
+          m.selfDestructLeft = m.escapeSeconds
+          m.alarmWait = 0
+          m.showNotice("SELF-DESTRUCT ARMED - GET BACK TO YOUR SHIP")
+        else if m.droneCount > 0
           m.showNotice("ALL CLEAR - HEAD FOR THE EXIT")
         end if
       end if
+      m.updateSelfDestruct(dt)
       if m.player.health <= 0
         m.endState = "dead"
       else if m.player.room = m.ship.exitRoom and m.ship.exitRoom >= 0
@@ -588,7 +604,8 @@ class MainScene extends BGE.GameScene
           if m.levels.isLast()
             m.endState = "won"
           end if
-        else if not m.notice.isShowing()
+        else if not m.notice.isShowing() and invalid = m.archon
+          ' (ARCHON's level starts on its exit, by the ship: no nagging there)
           m.showNotice("EXIT LOCKED - " + m.gun.targetsLeft().toStr() + " DRONES LEFT")
         end if
       end if
@@ -630,6 +647,28 @@ class MainScene extends BGE.GameScene
         ' from how the level started; drones downed on a failed attempt count too
         m.goToLevel(m.levelIndex, m.levels.restartArgs({runSeconds: m.runSeconds, runKills: m.runKillsSoFar(), runDeaths: m.runDeaths + 1}))
       end if
+    end if
+  end sub
+
+  ' Counts down the self-destruct once it's armed, sounding the alarm, faster near the end; at 0
+  ' the section blows with the player still on it.
+  private sub updateSelfDestruct(dt as float)
+    if m.selfDestructLeft < 0
+      return
+    end if
+    m.selfDestructLeft -= dt
+    m.alarmWait -= dt
+    if m.alarmWait <= 0
+      m.alarmWait = 2
+      if m.selfDestructLeft < 10
+        m.alarmWait = 1
+      end if
+      m.game.playSound("alarm", 70, 1)
+    end if
+    if m.selfDestructLeft <= 0
+      m.selfDestructLeft = 0
+      m.player.health = 0
+      m.deathTitle = "CAUGHT IN THE BLAST"
     end if
   end sub
 
@@ -756,6 +795,16 @@ class MainScene extends BGE.GameScene
     end for
     state.reloading = weapon.isReloading()
     state.dronesLeft = weapon.targetsLeft()
+    state.bossHealth = -1
+    if invalid <> m.archon
+      if m.archon.isAwake() and not m.archon.isDead()
+        state.bossHealth = m.archon.healthFraction()
+      end if
+    end if
+    state.countdown = m.selfDestructLeft
+    if m.endState = "won"
+      state.countdown = -1
+    end if
     state.hitMarker = weapon.hitMarkerSeconds > 0
     state.killMarker = weapon.killMarkerSeconds > 0
     m.hud.update(dt, state)
@@ -770,6 +819,9 @@ class MainScene extends BGE.GameScene
       alpha = 0
       if m.endState = "dead"
         alpha = 90
+      else if m.selfDestructLeft > 0 and m.endState = ""
+        ' the self-destruct: a red pulse with the alarm
+        alpha = Int(30 + 30 * sin(m.selfDestructLeft * 2 * BGE.Math.PI))
       else if m.player.sinceHurt < 0.3
         alpha = Int(110 * (1 - m.player.sinceHurt / 0.3))
       end if
@@ -800,7 +852,7 @@ class MainScene extends BGE.GameScene
     titleColor = &h9CE8FFFF
     prompt = "Press OK to play again, Back for the title screen"
     if m.endState = "dead"
-      title = "YOU DIED"
+      title = m.deathTitle
       titleColor = &hFF5040FF
       prompt = "Press OK to try again, Back for the title screen"
     else if m.endState = "next" or m.campaignRun
