@@ -37,8 +37,9 @@ const SOUNDS = [
   ['kenney_sci-fi-sounds/Audio/laserLarge_000.ogg', 'drone_fire.wav', {}],
   ['kenney_sci-fi-sounds/Audio/forceField_000.ogg', 'drone_hit_wall.wav', { end: 0.5 }],
   ['kenney_impact-sounds/Audio/impactPunch_heavy_000.ogg', 'player_hurt.wav', { end: 0.4 }],
-  // the template's first clip (it holds four, between quiet gaps)
-  ['qubodup-rts_warsounds_v2/destroyer/destroyer.template.wav', 'drone_wake.wav', { end: 1.47 }],
+  // the template's four clips, between its quiet gaps: a drone picks one as it wakes
+  ...[[0, 1.47], [1.95, 2.95], [4.15, 5.35], [5.95, 7.17]].map(([start, end], i) =>
+    ['qubodup-rts_warsounds_v2/destroyer/destroyer.template.wav', `drone_wake_${i + 1}.wav`, { start, end }]),
   ['qubodup-rts_warsounds_v2/artil/artil.die.wav', 'drone_die.wav', {}],
 ];
 
@@ -47,6 +48,8 @@ const SOUNDS = [
 // made by hand, not here.) [inputs, output, buildSfx options]
 const DERIVED = [
   [['gun_fire_1.wav'], 'pistol_fire.wav', { filter: `asetrate=${RATE}*1.35,aresample=${RATE},highpass=f=350,atrim=0:0.22,afade=t=out:st=0.12:d=0.1` }],
+  // a heavy's wake barks, the drones' a fifth or so lower
+  ...[1, 2, 3, 4].map((i) => [[`drone_wake_${i}.wav`], `heavy_wake_${i}.wav`, { filter: `asetrate=${RATE}*0.78,aresample=${RATE}` }]),
   [['gun_fire_1.wav', 'gun_fire_2.wav'], 'shotgun_fire.wav', { filter: `asetrate=${RATE}*0.62,aresample=${RATE},lowpass=f=3200,aecho=0.8:0.6:70:0.35,atrim=0:0.6,afade=t=out:st=0.35:d=0.25` }],
 ];
 // Made here: a rising two-note chime for a pickup (0.25 s)
