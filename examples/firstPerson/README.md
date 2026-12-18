@@ -51,8 +51,8 @@ found.
 
 From the repo root, `npm run run-example -- firstPerson [key=value ...]` builds, sideloads and
 launches it on your Roku (see the `rokubot-examples` skill). On a Roku Ultra at Medium quality its
-tour runs at about 18-21 fps depending on the level; on an Express at Low, about 15 fps in the
-hangar (measured before the levels grew).
+tour runs at about 18-21 fps depending on the level (measured before the levels grew for #1083);
+on an Express at Low, about 12 fps in the hangar and 10 in the command deck and the core.
 
 ## Controls
 
@@ -116,7 +116,7 @@ metres, 32 world units each), in the order `src/source/Level/Campaign.bs` lists 
 `ShipLevel` (`src/source/Level/ShipLevel.bs`) loads it with `BGE.RoomLevels.fromFile()` and reads
 the game's data from it: the level's `title`, `objective` and `tour` properties, and its objects:
 the player's `spawn`, the `exit` (the room that ends it), the `light`s and `ambient` light, the
-enemies (`drone`, `rammer`, `heavy`), ARCHON (`archon`, with its fabricators' `spawns`), `pickup`s (health packs, ammo crates, keycards, regen
+enemies (`drone`, `rammer`, `heavy` and their variants `bobber`, `gunner`, `striker`, `spreader`), ARCHON (`archon`, with its fabricators' `spawns`), `pickup`s (health packs, ammo crates, keycards, regen
 stations, guns and boxes of one gun's ammo), locked `door`s and `prop`s (a still model, `Prop`:
 your shuttle, `src/models/starfighter.obj`; static and idle like thirdPerson's houses, its mesh
 drawn as an impostor). Rooms whose properties say `"space": true` are
@@ -153,8 +153,9 @@ There are four guns, each a model from drummyfish's Oldschool AFPS Weapons (`src
 | Rifle (`rifle.obj`, 50) | a press, every 0.45 s, no spray | 3 (a drone in one) | 8 / 40 | 1.6 s |
 | Machine gun (`machinegun.obj`, 78) | held, 10 a second, spraying wide | 1 | 50 / 200 | 2 s |
 
-You start with the pistol and find the others on the way (the shotgun in the ship's cargo bay,
-the rifle in the hangar, the machine gun in the habitat), each with a magazine and some spare,
+You start with the pistol and find the others on the way (the shotgun in the ship's engine hall,
+the rifle in the hangar's depot hall, the machine gun on the habitat's ring walk: each a few
+rooms into its level, after a fight or two without it), each with a magazine and some spare,
 then boxes of ammo for them (`FloatingPickup.bs`: walk into one; a full reserve leaves it lying).
 Miss a gun and, until you have it, any level with boxes of its ammo turns the first into the gun
 (`src/source/Level/MissedWeapons.bs`). A gun picked up comes straight to hand. Fast-forward / rewind, R1 / L1 or, on the browser page, E / Q
@@ -253,9 +254,21 @@ bodies' `blockedRooms`), so the player can't walk into it, shots and drones' sig
 and drones don't fly through it. `LockedDoor.bs` fills it with a grey slab banded in
 the key's colour; walking up with the keycard rolls it up into the lintel and unlocks the room,
 without it you hear a buzz and see which keycard it needs. The HUD shows the keycards you hold,
-top right. The hangar's gantry needs the red keycard (in the cargo store), the habitat's north
-door the blue (in the lab), the coolant tunnels' turbine hall the red (in the vent gallery) and the
-command deck's bridge the yellow (in the armory).
+top right. Later levels have more of them, chained: the ship and the hangar one each (the ship's
+only stops you walking its loop backwards from the launch pad), the
+habitat and coolant tunnels two, and the reactor, command deck and Central Processing three (red,
+blue, yellow), each keycard at the end of one stretch and its door opening the next.
+
+## Level pacing
+
+The levels are rooms joined by hallways (bends, curved halls and door rooms, which also break up
+the sight lines the renderer pays for), with at most three enemies in a room and one in a
+hallway, counting rooms open to each other (a store off a big hall) as one fight. Each level is a few stretches, and difficulty rises through each like a sawtooth: a
+stretch starts with a lone drone or two and builds to a room of its toughest kinds, a health pack
+or ammo marks the drop into the next stretch, and every peak is harder than the last, the
+hardest fight near the exit. The ship has only drones; the hangar adds rammers, heavies and
+bobbers, and the variants come in over the habitat, coolant tunnels and
+reactor (the spreader first appears there).
 
 The pickup, regen and door sounds are synthesised by `node tools/make-pickup-sounds.js` (`tools/synth.js` is the tiny synth both sound scripts share).
 
@@ -282,6 +295,20 @@ ship has only drones):
   burst the core on its turret's top opens for 2.2 s, an amber plume venting up with a hiss, and only then do
   shots hurt it: five damage downs it (five pistol or machine gun hits, two rifle hits, or a
   close shotgun blast). Other hits ricochet with a ping and no hit marker (`ShotTarget.takesDamage()`), and the first one tells you to wait for the glow.
+
+Variants of them come in level by level (#1083, `EnemyVariants.bs`: the bobber from the hangar,
+the gunner from the habitat, the striker from the coolant tunnels, the spreader from the reactor),
+each its own colour so you can tell them apart at a glance; the two that hit harder fire red bolts (a second shot pool,
+15 damage, `shot_red.png`):
+
+- **Bobber** (green fins): a drone that rises and falls over half a metre either way as it holds
+  position or strafes, so it's harder to keep in the crosshair.
+- **Gunner** (red fins on a dark body): a drone that fires two red bolts 0.22 s apart every
+  2-3 s, but goes down in two hits.
+- **Striker** (yellow fins): a rammer with a 0.4 s wind-up and an 8 m/s charge; one that flies
+  past you turns round and charges again at once.
+- **Spreader** (red turret): a heavy that fires its three bolts together in a red fan, about 11°
+  apart; its core opens after each volley just as a heavy's does.
 
 Each kind's views are baked into `BGE.ModelSprites` the first time a level has one. Their sounds
 are synthesised by `node tools/make-enemy-sounds.js`. `EnemyFactory.bs` makes them all, at the
