@@ -275,7 +275,7 @@ The pickup, regen and door sounds are synthesised by `node tools/make-pickup-sou
 Drones (`src/source/Entities/Drone.bs`, one shared 14-triangle mesh from `DroneModel.bs`, unlit:
 lighting them cost more than it gave) hover at the level's `drone` objects. The mesh is
 baked once into 48 views (`BGE.ModelSprites`, 96 px, 64 on an HD canvas), and a drone draws as
-the nearest one while it's small on screen (`modelSpriteMaxPixels`: always up to Medium, beyond
+the nearest one while it's small on screen (`modelSpriteMaxPixels`: always at Low, beyond about 4 m at Medium,
 about 8 m at High, further at Ultra), as a model only up close. While the player is in
 another part of the ship they don't move at all. Once the player is within two openings of a
 drone's room, it bobs while on screen; within 15 m and in sight, or once shot, it turns alert
