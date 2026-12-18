@@ -52,7 +52,7 @@ found.
 From the repo root, `npm run run-example -- firstPerson [key=value ...]` builds, sideloads and
 launches it on your Roku (see the `rokubot-examples` skill). On a Roku Ultra at Medium quality its
 tour runs at about 18-21 fps depending on the level; on an Express at Low, about 15 fps in the
-hangar (measured before the levels grew).
+hangar (measured before the levels grew, and again before they grew for #1083).
 
 ## Controls
 
@@ -253,9 +253,20 @@ bodies' `blockedRooms`), so the player can't walk into it, shots and drones' sig
 and drones don't fly through it. `LockedDoor.bs` fills it with a grey slab banded in
 the key's colour; walking up with the keycard rolls it up into the lintel and unlocks the room,
 without it you hear a buzz and see which keycard it needs. The HUD shows the keycards you hold,
-top right. The hangar's gantry needs the red keycard (in the cargo store), the habitat's north
-door the blue (in the lab), the coolant tunnels' turbine hall the red (in the vent gallery) and the
-command deck's bridge the yellow (in the armory).
+top right. Later levels have more of them, chained: the ship has none, the hangar one, the
+habitat and coolant tunnels two, and the reactor, command deck and Central Processing three (red,
+blue, yellow), each keycard at the end of one stretch and its door opening the next.
+
+## Level pacing
+
+The levels are rooms joined by hallways (bends, curved halls and door rooms, which also break up
+the sight lines the renderer pays for), with at most three enemies in a room and one in a
+hallway. Each level is a few stretches, and difficulty rises through each like a sawtooth: a
+stretch starts with a lone drone or two and builds to a room of its toughest kinds, a health pack
+or ammo marks the drop into the next stretch, and every peak is harder than the last, the
+hardest fight near the exit. The ship has only drones; the hangar adds rammers, heavies and a
+couple of bobbers at its end, and the variants come in over the habitat, coolant tunnels and
+reactor (the spreader first appears there).
 
 The pickup, regen and door sounds are synthesised by `node tools/make-pickup-sounds.js` (`tools/synth.js` is the tiny synth both sound scripts share).
 
