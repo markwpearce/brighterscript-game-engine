@@ -1,0 +1,340 @@
+import "../../math/vector.bs"
+import "../../utils/tweens.bs"
+import "../GameEntity.bs"
+import "../renderer/cameras/Camera.bs"
+import "../renderer/cameras/Camera2d.bs"
+import "../renderer/cameras/Camera3d.bs"
+
+namespace BGE
+
+  ' A keyframe for one number, e.g. a drawable's alpha. See BGE.Cutscene.animateField().
+  interface CutsceneKey extends roAssociativeArray
+    ' Seconds from the start of the cutscene.
+    time as float
+    value as float
+    ' How the value eases from the key before to this one (default linear).
+    optional easing as BGE.Tweens.Easing
+  end interface
+
+  ' A keyframe for a vector: a position, rotation or scale. See BGE.Cutscene.moveEntity().
+  interface CutsceneVectorKey extends roAssociativeArray
+    ' Seconds from the start of the cutscene.
+    time as float
+    ' Its z is read as 0 when it has none.
+    value as BGE.Math.Vector
+    ' How the value eases from the key before to this one (default linear).
+    optional easing as BGE.Tweens.Easing
+  end interface
+
+  ' A keyframe for a camera, 2D or 3D. See BGE.Cutscene.moveCamera().
+  interface CutsceneCameraKey extends roAssociativeArray
+    ' Seconds from the start of the cutscene.
+    time as float
+    ' Where the camera is. A Camera2d takes its x and y (the middle of the view).
+    position as BGE.Math.Vector
+    ' 3D only: the point to look at. Leave it out on every key to keep the camera's own
+    ' orientation; a key without one, after one that has it, keeps looking at the last point given.
+    optional lookAt as BGE.Math.Vector
+    ' The camera's zoom (see Camera.zoom), eased in log space like zoomTo(). Leave it out on
+    ' every key to leave the zoom alone; a key without one keeps the last zoom given.
+    optional zoom as float
+    ' How the camera eases from the key before to this one (default linear).
+    optional easing as BGE.Tweens.Easing
+  end interface
+
+  ' What a BGE.CutsceneTrack writes to - internal.
+  enum CutsceneTrackKind
+    ' one number field on any object
+    field = "field"
+    ' x, y and z of a vector, then tells the entity (if any) it moved
+    vector = "vector"
+    ' a Camera3d's position, and its orientation when the keys look at something; its zoom
+    camera3d = "camera3d"
+    ' a Camera2d's position x and y; its zoom
+    camera2d = "camera2d"
+  end enum
+
+  ' One target driven through keyframes - the internals of BGE.Cutscene's tracks. Keys are
+  ' unpacked into float arrays once, so evaluating a frame allocates nothing.
+  class CutsceneTrack
+
+    kind as BGE.CutsceneTrackKind = BGE.CutsceneTrackKind.field
+    ' The object written to: anything for `field`, a Vector for `vector`.
+    target as object = invalid
+    fieldName as string = ""
+    ' The entity whose position/rotation/scale `target` is, or invalid.
+    entity as BGE.GameEntity = invalid
+    camera as BGE.Camera3d = invalid
+    camera2d as BGE.Camera2d = invalid
+
+    times as float[] = []
+    ' The easing function into each key (index 0 is unused).
+    easeFns as object[] = []
+    xs as float[] = []
+    ys as float[] = []
+    zs as float[] = []
+    hasLookAt as boolean = false
+    lookXs as float[] = []
+    lookYs as float[] = []
+    lookZs as float[] = []
+    hasZoom as boolean = false
+    ' natural logs of each key's zoom
+    logZooms as float[] = []
+
+    ' segment found last evaluate(), so playing forward doesn't search from the start
+    private seg as integer = 0
+    ' the last key has been written: the track lets go of its target
+    private done as boolean = false
+    ' the first camera key with a lookAt, or a zoom, or -1
+    private firstLookAt as integer = -1
+    private firstZoom as integer = -1
+    ' the entity a Camera2d was following when the track took it over
+    private followed as object = invalid
+
+    ' @param {BGE.CutsceneTrackKind} kind
+    sub new(kind as BGE.CutsceneTrackKind)
+      m.kind = kind
+    end sub
+
+    ' @param {float} time - seconds
+    ' @param {BGE.Tweens.Easing} [easing] - into this key; invalid for linear
+    sub addTime(time as float, easing as dynamic)
+      if invalid = easing
+        easing = BGE.Tweens.Easing.LinearTween
+      end if
+      m.times.push(time * 1.0)
+      m.easeFns.push(BGE.Tweens.GetTweens()[easing])
+    end sub
+
+    ' Adds a key for a `field` track.
+    '
+    ' @param {BGE.CutsceneKey} key
+    sub addNumberKey(key as BGE.CutsceneKey)
+      m.addTime(key.time, key.easing)
+      m.xs.push(key.value * 1.0)
+    end sub
+
+    ' Adds a key for a `vector` track.
+    '
+    ' @param {BGE.CutsceneVectorKey} key
+    sub addVectorKey(key as BGE.CutsceneVectorKey)
+      m.addTime(key.time, key.easing)
+      m.pushVector(key.value, m.xs, m.ys, m.zs)
+    end sub
+
+    ' Adds a key for a `camera3d` track.
+    '
+    ' @param {BGE.CutsceneCameraKey} key
+    sub addCameraKey(key as BGE.CutsceneCameraKey)
+      m.addTime(key.time, key.easing)
+      m.pushVector(key.position, m.xs, m.ys, m.zs)
+      if invalid <> key.lookAt
+        if not m.hasLookAt
+          m.hasLookAt = true
+          m.firstLookAt = m.lookXs.count()
+        end if
+        m.pushVector(key.lookAt, m.lookXs, m.lookYs, m.lookZs)
+      else if m.lookXs.count() > 0
+        last = m.lookXs.count() - 1
+        m.lookXs.push(m.lookXs[last])
+        m.lookYs.push(m.lookYs[last])
+        m.lookZs.push(m.lookZs[last])
+      else
+        m.lookXs.push(0.0)
+        m.lookYs.push(0.0)
+        m.lookZs.push(0.0)
+      end if
+      if invalid <> key.zoom
+        if not m.hasZoom
+          m.hasZoom = true
+          m.firstZoom = m.logZooms.count()
+        end if
+        zoom = key.zoom
+        if zoom < BGE.CAMERA_MIN_ZOOM
+          zoom = BGE.CAMERA_MIN_ZOOM
+        end if
+        m.logZooms.push(Log(zoom))
+      else if m.logZooms.count() > 0
+        m.logZooms.push(m.logZooms[m.logZooms.count() - 1])
+      else
+        m.logZooms.push(0.0)
+      end if
+    end sub
+
+    private sub pushVector(value as BGE.Math.Vector, xs as float[], ys as float[], zs as float[])
+      xs.push(value.x * 1.0)
+      ys.push(value.y * 1.0)
+      z = value.z
+      if invalid = z
+        z = 0.0
+      end if
+      zs.push(z * 1.0)
+    end sub
+
+    ' Fills in look-at points and zooms for the keys before the first that had one.
+    sub finishKeys()
+      first = m.firstLookAt
+      if first > 0
+        for i = 0 to first - 1
+          m.lookXs[i] = m.lookXs[first]
+          m.lookYs[i] = m.lookYs[first]
+          m.lookZs[i] = m.lookZs[first]
+        end for
+      end if
+      first = m.firstZoom
+      if first > 0
+        for i = 0 to first - 1
+          m.logZooms[i] = m.logZooms[first]
+        end for
+      end if
+    end sub
+
+    ' Called when the cutscene starts: a Camera2d following an entity would move itself back to
+    ' it before drawing, so it stops following until end().
+    sub begin()
+      camera2d = m.camera2d
+      if invalid <> camera2d
+        m.followed = camera2d.getFollowEntity()
+        if invalid <> m.followed
+          camera2d.stopFollowing()
+        end if
+      end if
+    end sub
+
+    ' Called when the cutscene ends: a Camera2d follows again what it followed before.
+    sub finishPlayback()
+      followed = m.followed
+      m.followed = invalid
+      if invalid <> followed and invalid <> followed.id
+        m.camera2d.follow(followed)
+      end if
+    end sub
+
+    ' @return {float} seconds of the last key, or 0 with none
+    function getEndTime() as float
+      count = m.times.count()
+      if count = 0
+        return 0.0
+      end if
+      return m.times[count - 1]
+    end function
+
+    ' Back to before the first key, for a replay.
+    sub reset()
+      m.seg = 0
+      m.done = false
+    end sub
+
+    ' Writes the value at `t` seconds. Before the first key it writes nothing; past the last it
+    ' writes the last value once, then leaves the target alone.
+    '
+    ' @param {float} t - seconds
+    sub evaluate(t as float)
+      count = m.times.count()
+      if count = 0 or t < m.times[0]
+        return
+      end if
+      last = count - 1
+      if t >= m.times[last]
+        if not m.done
+          m.done = true
+          m.write(last, last, 1.0)
+        end if
+        return
+      end if
+      m.done = false
+      seg = m.seg
+      if seg >= last or t < m.times[seg]
+        seg = 0
+      end if
+      ' t is before the last key, so seg + 1 stays in range
+      while t >= m.times[seg + 1]
+        seg++
+      end while
+      m.seg = seg
+      startTime = m.times[seg]
+      span = m.times[seg + 1] - startTime
+      u = 1.0
+      if span > 0
+        ease = m.easeFns[seg + 1]
+        u = ease(0.0, 1.0, t - startTime, span)
+      end if
+      m.write(seg, seg + 1, u)
+    end sub
+
+    ' Writes the last key's value (a skipped cutscene ends where it would have).
+    sub finish()
+      count = m.times.count()
+      if count = 0
+        return
+      end if
+      m.done = true
+      m.write(count - 1, count - 1, 1.0)
+    end sub
+
+    private sub write(a as integer, b as integer, u as float)
+      xs = m.xs
+      x = xs[a] + (xs[b] - xs[a]) * u
+      if m.kind = BGE.CutsceneTrackKind.field
+        m.target[m.fieldName] = x
+        return
+      end if
+      ys = m.ys
+      zs = m.zs
+      y = ys[a] + (ys[b] - ys[a]) * u
+      z = zs[a] + (zs[b] - zs[a]) * u
+      if m.kind = BGE.CutsceneTrackKind.vector
+        target = m.target
+        target.x = x
+        target.y = y
+        target.z = z
+        entity = m.entity
+        if invalid <> entity and invalid <> entity.id
+          ' the game loop already worked out this frame's matrix
+          if entity.inIdleList
+            entity.markMoved()
+          else
+            entity.updateTransformationMatrix()
+          end if
+        end if
+        return
+      end if
+      zoom = 1.0
+      if m.hasZoom
+        zoom = Exp(m.logZooms[a] + (m.logZooms[b] - m.logZooms[a]) * u)
+      end if
+      if m.kind = BGE.CutsceneTrackKind.camera2d
+        camera2d = m.camera2d
+        camera2d.position.x = x
+        camera2d.position.y = y
+        if m.hasZoom
+          camera2d.zoom = zoom
+        end if
+        return
+      end if
+      camera = m.camera
+      if m.hasZoom
+        camera.zoom = zoom
+      end if
+      position = camera.position
+      position.x = x
+      position.y = y
+      position.z = z
+      if m.hasLookAt
+        dx = m.lookXs[a] + (m.lookXs[b] - m.lookXs[a]) * u - x
+        dy = m.lookYs[a] + (m.lookYs[b] - m.lookYs[a]) * u - y
+        dz = m.lookZs[a] + (m.lookZs[b] - m.lookZs[a]) * u - z
+        length = Sqr(dx * dx + dy * dy + dz * dz)
+        if length > 0
+          ' in place: Camera3d.setTarget() makes a new vector
+          orientation = camera.orientation
+          orientation.x = dx / length
+          orientation.y = dy / length
+          orientation.z = dz / length
+        end if
+      end if
+    end sub
+
+  end class
+
+end namespace
