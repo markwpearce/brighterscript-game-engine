@@ -261,8 +261,8 @@ baked once into 48 views (`BGE.ModelSprites`, 96 px, 64 on an HD canvas), and a 
 the nearest one while it's small on screen (`modelSpriteMaxPixels`: always up to Medium, beyond
 about 8 m at High, further at Ultra), as a model only up close. While the player is in
 another part of the ship they don't move at all. Once the player is within two openings of a
-drone's room, it bobs while on screen; within 15 m and in sight, or once shot, it turns alert,
-closes to 6-8 m, strafes, and fires a slow phaser bolt (`DroneShot.bs`, a `BGE.ProjectilePool`, 6 m/s, 10 damage) every
+drone's room, it bobs while on screen; within 15 m and in sight, or once shot, it turns alert
+with a bark (one of four at random, a heavy's lower: a `Game.addSoundPool()`), closes to 6-8 m, strafes, and fires a slow phaser bolt (`DroneShot.bs`, a `BGE.ProjectilePool`, 6 m/s, 10 damage) every
 1.5-2.5 s: a bright red-violet streak of two glows with a pink-white flash at its nose and a phaser sound, sparks where it hits a wall, and a hit sound when it hits you. A drone keeps to its room and the rooms joined to it, clear of the walls (a flying `BGE.RoomBody`). It sees you through glass (and turns alert), but holds its fire until no pane is in the way, since glass stops its bolts; a rammer won't charge through one, and a heavy drives round through a door. Three hits bring one down in a burst of sparks. Down every drone to win; health 0 is death;
 either way OK restarts. On the tour (`tour=1`) the player takes no damage.
 
@@ -275,7 +275,7 @@ ship has only drones):
   a wall stops it and it winds up again. Shoot it during the wind-up, or dodge.
 - **Heavy** (`Heavy.bs`, a 72-triangle robot tank on tracks): keeps to the floor, climbing steps
   up to 0.35 m, drives in to 7-11 m and fires a burst of three bolts every 3.5-4.5 s. After each
-  burst the core on its hull's front opens for 2.2 s, an amber glow with a hiss, and only then do
+  burst the core on its turret's top opens for 2.2 s, an amber plume venting up with a hiss, and only then do
   shots hurt it: five damage downs it (five pistol or machine gun hits, two rifle hits, or a
   close shotgun blast). Other hits ricochet with a ping and no hit marker (`ShotTarget.takesDamage()`), and the first one tells you to wait for the glow.
 
