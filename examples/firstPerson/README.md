@@ -122,7 +122,7 @@ your shuttle, `src/models/starfighter.obj`; static and idle like thirdPerson's h
 drawn as an impostor). Rooms whose properties say `"space": true` are
 untextured sky rooms outside the hull, so the skybox shows past the launch pad's and docking bay's railings and the command deck's windows;
 `"solid": true` closes a room like one (the low plinth under your shuttle in the hangar's
-docking bay, so nothing walks through the model); `"sky": true` leaves a room's ceiling open (the hangar, and the habitat's observatory dome). The habitat's atrium has a glass roof instead: its ceiling texture, `src/textures/glass_roof.webp`, is clear between the frame's beams, and the skybox (drawn before the level) shows through.
+docking bay, so nothing walks through the model); `"sky": true` leaves a room's ceiling open (the hangar). The habitat's atrium and observatory dome have glass roofs instead: their ceiling texture, `src/textures/glass_roof.webp`, is clear between the frame's beams, and the skybox (drawn before the level) shows through.
 
 All seven are built by the engine's `bge-rooms` tool: `npm run levels` runs
 `node ../../tools/rooms/cli.mjs build tools/levels/<id>.js -o src/levels/<id>.rooms.json` for each.

@@ -1,7 +1,7 @@
 // Draws the glass textures:
 // - src/textures/glass.webp: a pane of faintly blue glass (mostly see-through) with two
 //   diagonal glints and a thin dark frame, for glazed openings (a room edge's glassTexture).
-// - src/textures/glass_roof.webp: a roof pane for a ceiling (the habitat's atrium): clear glass
+// - src/textures/glass_roof.webp: a roof pane for a ceiling (the habitat's atrium and observatory): clear glass
 //   in a broad frame. Ceiling spans overlap a row where they meet, so a
 //   see-through tint would show stripes: its pixels are either clear or opaque.
 //

@@ -31,10 +31,10 @@ module.exports = (lib) => {
     floor: 0, ceiling: 2.8, wall: 'wall', floorTex: 'floor', ceilingTex: 'lightCeil', tile: [2, 2.8],
     outer: { tex: 'ribs' }
   });
-  // the observatory: a twelve-sided dome open to the stars
+  // the observatory: a twelve-sided dome with a glass roof onto the stars
   room('dome door', [-17.7, -7.9, -16.1, -7.5], { floor: 0, ceiling: 2.6, ...door });
   roundRoom(lib, 'observatory', -16.9, -12.4, 4.5, 12, {
-    floor: 0, ceiling: 5, sky: true, wall: 'trim', floorTex: 'grate', tile: [2.5, 2.5],
+    floor: 0, ceiling: 5, wall: 'trim', floorTex: 'grate', ceilingTex: 'roof', tile: [2.5, 2.5],
     sides: { n: { tex: 'grow' }, w: { tex: 'monitor' } }
   });
   room('observatory door', [-12.4, -13.2, -12, -11.6], { floor: 0, ceiling: 2.6, ...door });
