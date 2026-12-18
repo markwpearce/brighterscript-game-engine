@@ -1,9 +1,9 @@
 // Level 3: the habitat ring. Off the freight lift along a concourse into the atrium, a
-// garden open to the stars; the hydroponics bay (planter beds under grow lights) to the west,
+// garden under a glass roof; the hydroponics bay (planter beds under grow lights) to the west,
 // the lab (a bench, a specimen tank) to the east, and north past the crew quarters to the
 // service shaft (the exit), down to the coolant tunnels. West off the concourse, a passage to
 // the octagonal commons, and the ring walk curving from it up to the observatory, a round dome
-// open to the stars, whose east door comes back into the hydroponics bay.
+// under a glass roof, whose east door comes back into the hydroponics bay.
 const { shipLevel, octagon, roundRoom, curvedHall } = require('../ship-objects.js');
 
 module.exports = (lib) => {
