@@ -1,9 +1,9 @@
 // Level 3: the habitat ring, in three stretches, each harder than the last.
 // 1. Off the freight lift along a concourse, west down a passage to the octagonal commons, and
-//    the ring walk curving from it up to the observatory, a round dome open to the stars (the
+//    the ring walk curving from it up to the observatory, a round dome under a glass roof (the
 //    yellow keycard).
 // 2. Through the observatory's locked east door, a bent hall to the hydroponics bay (planter
-//    beds under grow lights), the garden walk to the atrium (a garden open to the stars), and an
+//    beds under grow lights), the garden walk to the atrium (a garden under a glass roof), and an
 //    L-shaped passage east to the lab (a bench, a specimen tank, the blue keycard).
 // 3. Through the atrium's locked north door, the crew corridor past the crew quarters to the
 //    galley, a walk round to the barricaded mess hall, and the service shaft (the exit) off it,
@@ -33,10 +33,10 @@ module.exports = (lib) => {
   // the ring walk: a quarter of the ring, curving from the commons north to the observatory
   room('ring door', [-16, -3.6, -15.6, -2], { floor: 0, ceiling: 2.6, ...door });
   curvedHall(lib, 'ring walk', -16, -7.5, 3.6, 6, 90, 180, 4, { ...hall, outer: { tex: 'ribs' } });
-  // the observatory: a twelve-sided dome open to the stars
+  // the observatory: a twelve-sided dome with a glass roof onto the stars
   room('dome door', [-21.7, -7.9, -20.1, -7.5], { floor: 0, ceiling: 2.6, ...door });
   roundRoom(lib, 'observatory', -20.9, -12.4, 4.5, 12, {
-    floor: 0, ceiling: 5, sky: true, wall: 'trim', floorTex: 'grate', tile: [2.5, 2.5],
+    floor: 0, ceiling: 5, wall: 'trim', floorTex: 'grate', ceilingTex: 'roof', tile: [2.5, 2.5],
     sides: { n: { tex: 'grow' }, w: { tex: 'monitor' } }
   });
 
@@ -59,9 +59,9 @@ module.exports = (lib) => {
   room('garden walk 1', [-2.2, -11.6, 3, -9.4], hall);
   room('garden walk 2', [3, -16, 5.2, -9.4], { ...hall, deco: [{ side: 'w', from: -15, to: -13, tex: 'comp1', h: 2.8 }] });
   room('atrium door', [5.2, -15.8, 5.6, -14.2], { floor: 0, ceiling: 2.6, ...door });
-  // the atrium: open to the stars, ringed by 6 m walls
+  // the atrium: a glass roof onto the stars, ringed by 6 m walls
   area('atrium', [5.6, -20, 15.6, -11], {
-    floor: 0, ceiling: 6, sky: true, wall: 'trim', floorTex: 'floor', tile: [2.5, 3],
+    floor: 0, ceiling: 6, wall: 'trim', floorTex: 'floor', ceilingTex: 'roof', tile: [2.5, 3],
     blocks: [
       { name: 'garden', rect: [9.6, -17, 11.6, -14], top: 0.8, wall: 'planter', w: 1.5, topTex: 'leaves' }
     ],
@@ -128,7 +128,7 @@ module.exports = (lib) => {
       wall: 'tile192', trim: 'tile187', hazard: 'tile30', planter: 'tile176', grow: 'lightstripe6',
       specimen: 'light7', bench: 'tile215', bunk: 'tile152', comp1: 'tile210', comp2: 'tile213', monitor: 'monitor',
       floor: 'tile138', grate: 'tile105', ceilGrid: 'tile167', lightCeil: 'lightile14', growCeil: 'lightile12',
-      leaves: 'alienpipe', benchTop: 'tile1510', ribs: 'tile154', liftWall: 'tile339', pad: 'teleport_light'
+      leaves: 'alienpipe', benchTop: 'tile1510', ribs: 'tile154', liftWall: 'tile339', pad: 'teleport_light', roof: 'glass_roof'
     },
     player: { x: 1, z: 1.6, heading: 0 },
     exit: 'service shaft',

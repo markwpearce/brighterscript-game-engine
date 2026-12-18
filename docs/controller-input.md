@@ -332,6 +332,39 @@ assist.setCandidates(enemies, m.position)
 aim = assist.aim2d(game.controls.getAxis("look"), m.position)
 ```
 
+## Recoil and spread
+
+Two small pieces give a first-person gun its feel. `BGE.ShotSpread` is the cone a shot goes in:
+tight after a pause, wider with each shot of a burst, easing back off the trigger.
+`BGE.CameraKick` lifts the eye a little and sways the view on each shot, then eases out.
+
+```brighterscript
+spread = new BGE.ShotSpread(0.003, 0.004, 0.02)   ' radians: at rest, added a shot, at most
+kick = new BGE.CameraKick()
+kick.recoilPerShot = 0.02 * unitsPerMetre          ' world units the eye rises a shot
+
+' each frame
+spread.update(dt)
+kick.update(dt)
+
+if game.controls.isActionPressed("fire")
+  aim = assist.shotDirection(eye, fps.getAimDirection())
+  dir = spread.shotDirection(aim)
+  spread.shot()
+  kick.kick(0.5)                                   ' shake strength, 0-1
+  muzzle = camera.cameraToWorld(0.2, -0.2, -0.8)   ' camera space: +x right, +y up, -z ahead
+end if
+
+' after placing the camera
+fps.applyToCamera(camera, eye)
+kick.applyToCamera(camera, fps.yaw, fps.pitch)
+```
+
+The kick only touches the camera, never the controls' yaw and pitch, so aim and movement don't
+feel it. It never pitches the view either: a pitched camera takes level walls' slower path.
+For a shotgun's pellets, spray each one round the aim with
+`BGE.Math.directionInCone(aim, halfAngle, Rnd(0), Rnd(0))`.
+
 ## Multiple controllers
 
 `playerIndex` (0, 1, 2, ...) is shared across every input source - a
