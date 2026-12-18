@@ -15,8 +15,9 @@
 //   spawn from Tiled or the editor faces the same way: heading = -yaw, normalised
 // - exit: the name of the room that ends the level once its drones are down
 // - ambient: {color, intensity}; lights: [{x, y, z, radius, color, intensity}] (color "RRGGBB")
-// - drones: [{x, y, z, room?, type?}]: type 'drone' (the default), 'rammer' or 'heavy'; y is the
-//   height above the ship's base; room the room it keeps to (default the one holding it)
+// - drones: [{x, y, z, room?, type?}]: type 'drone' (the default), 'rammer' or 'heavy', or a
+//   variant (#1083): 'bobber' or 'gunner' (drones), 'striker' (a rammer), 'spreader' (a heavy);
+//   y is the height above the ship's base; room the room it keeps to (default the one holding it)
 // - pickups: [{type, x, z, floor?, room?, color?, weapon?}]: type 'health', 'ammo', 'key', 'log'
 //   (color 'red', 'blue' or 'yellow'), 'regen' (a regen station: stand it against a wall) or
 //   'weapon' (weapon a gun's name); an 'ammo' with a weapon is a box of that gun's ammo. It sits
@@ -33,7 +34,8 @@
 
 // the guns' names (weaponDefs() in src/source/Entities/Weapons.bs), for checking pickups
 const WEAPONS = ['pistol', 'shotgun', 'rifle', 'machinegun'];
-const ENEMIES = ['drone', 'rammer', 'heavy'];
+// enemyKinds() in src/source/Level/ShipLevel.bs
+const ENEMIES = ['drone', 'rammer', 'heavy', 'bobber', 'gunner', 'striker', 'spreader'];
 const PICKUPS = ['health', 'ammo', 'key', 'regen', 'weapon', 'log'];
 const COLORS = ['red', 'blue', 'yellow'];
 // the still models main.bs loads for props
@@ -204,7 +206,7 @@ function shipLevel(lib, level) {
   for (const d of level.drones || []) {
     const type = d.type || 'drone';
     if (!ENEMIES.includes(type)) {
-      throw new Error(`drone type ${d.type} isn't drone, rammer or heavy`);
+      throw new Error(`drone type ${d.type} isn't one of ${ENEMIES.join(', ')}`);
     }
     let room = d.room;
     if (room) {

@@ -116,7 +116,7 @@ metres, 32 world units each), in the order `src/source/Level/Campaign.bs` lists 
 `ShipLevel` (`src/source/Level/ShipLevel.bs`) loads it with `BGE.RoomLevels.fromFile()` and reads
 the game's data from it: the level's `title`, `objective` and `tour` properties, and its objects:
 the player's `spawn`, the `exit` (the room that ends it), the `light`s and `ambient` light, the
-enemies (`drone`, `rammer`, `heavy`), ARCHON (`archon`, with its fabricators' `spawns`), `pickup`s (health packs, ammo crates, keycards, regen
+enemies (`drone`, `rammer`, `heavy` and their variants `bobber`, `gunner`, `striker`, `spreader`), ARCHON (`archon`, with its fabricators' `spawns`), `pickup`s (health packs, ammo crates, keycards, regen
 stations, guns and boxes of one gun's ammo), locked `door`s and `prop`s (a still model, `Prop`:
 your shuttle, `src/models/starfighter.obj`; static and idle like thirdPerson's houses, its mesh
 drawn as an impostor). Rooms whose properties say `"space": true` are
@@ -282,6 +282,19 @@ ship has only drones):
   burst the core on its turret's top opens for 2.2 s, an amber plume venting up with a hiss, and only then do
   shots hurt it: five damage downs it (five pistol or machine gun hits, two rifle hits, or a
   close shotgun blast). Other hits ricochet with a ping and no hit marker (`ShotTarget.takesDamage()`), and the first one tells you to wait for the glow.
+
+From the middle levels come variants of them (#1083, `EnemyVariants.bs`), each its own colour so
+you can tell them apart at a glance; the two that hit harder fire red bolts (a second shot pool,
+15 damage, `shot_red.png`):
+
+- **Bobber** (green fins): a drone that rises and falls over half a metre either way as it holds
+  position or strafes, so it's harder to keep in the crosshair.
+- **Gunner** (red fins on a dark body): a drone that fires two red bolts 0.22 s apart every
+  2-3 s, but goes down in two hits.
+- **Striker** (yellow fins): a rammer with a 0.4 s wind-up and an 8 m/s charge; one that flies
+  past you turns round and charges again at once.
+- **Spreader** (red turret): a heavy that fires its three bolts together in a red fan, about 11°
+  apart; its core opens after each volley just as a heavy's does.
 
 Each kind's views are baked into `BGE.ModelSprites` the first time a level has one. Their sounds
 are synthesised by `node tools/make-enemy-sounds.js`. `EnemyFactory.bs` makes them all, at the

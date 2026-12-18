@@ -45,7 +45,17 @@ class Drone extends ShotTarget
   farDistance = 8.0
   speed = 2.5
   bobHeight = 0.15
+  ' radians a second through the bob's cycle
+  bobRate = 2.2
   hitPoints = 3
+  ' seconds between volleys: fireInterval plus up to fireJitter
+  fireInterval = 1.5
+  fireJitter = 1.0
+  ' a volley: burstSize shots burstGap seconds apart, or, with fanRadians above 0, burstSize shots
+  ' at once, fanned that far apart across the aim
+  burstSize = 1
+  burstGap = 0.25
+  fanRadians = 0.0
   alert = false
   ' openings from its spawn room it may fly through
   moveHops = 1
@@ -93,6 +103,9 @@ class Drone extends ShotTarget
   protected clearShot = false
   protected sightSeconds = 0.0
   protected fireSeconds = 0.0
+  ' shots left in this volley, and seconds to the next
+  protected burstLeft = 0
+  protected burstWait = 0.0
   protected strafe = 1.0
   protected strafeSeconds = 0.0
   protected unit = 32.0
@@ -246,7 +259,7 @@ class Drone extends ShotTarget
       dt = m.unseenSeconds
     end if
     m.unseenSeconds = 0
-    m.bobPhase += dt * 2.2
+    m.bobPhase += dt * m.bobRate
     if m.bobPhase > 2 * BGE.Math.PI
       m.bobPhase -= 2 * BGE.Math.PI
     end if
@@ -302,6 +315,7 @@ class Drone extends ShotTarget
     ' hover a little above eye height, inside the room
     wantY = eyeY + 0.5 * m.unit
     m.baseY += (wantY - m.baseY) * BGE.Math.Min(1, dt * 1.5)
+    m.keepBobInRoom()
     ny = m.baseY + bob
     if not m.moveBy(vx * stepSize, ny - m.position.y, vz * stepSize)
       ' blocked: turn the strafe round; it slid along what stopped it, so hover from the height
@@ -311,10 +325,57 @@ class Drone extends ShotTarget
       m.baseY = m.position.y - bob
     end if
 
+    m.updateFire(dt, who.position.x, eyeY - 0.3 * m.unit, who.position.z)
+  end sub
+
+  ' Counts down to the next volley, at (tx, ty, tz), and fires it while it has a clear shot:
+  ' burstSize shots burstGap apart (the first next frame), or a fan of them at once.
+  '
+  ' @return {boolean} whether a volley's last shot went this frame
+  protected function updateFire(dt as float, tx as float, ty as float, tz as float) as boolean
+    if m.burstLeft > 0
+      m.burstWait -= dt
+      if m.burstWait > 0
+        return false
+      end if
+      m.fire(tx, ty, tz)
+      m.burstLeft--
+      m.burstWait = m.burstGap
+      return m.burstLeft = 0
+    end if
     m.fireSeconds -= dt
-    if m.fireSeconds <= 0 and m.clearShot
-      m.fireSeconds = 1.5 + Rnd(0)
-      m.fire(who.position.x, eyeY - 0.3 * m.unit, who.position.z)
+    if m.fireSeconds > 0 or not m.clearShot
+      return false
+    end if
+    m.fireSeconds = m.fireInterval + Rnd(0) * m.fireJitter
+    if m.fanRadians > 0
+      ' across the aim, centred on it; one sound and flash for the lot
+      first = -0.5 * (m.burstSize - 1) * m.fanRadians
+      for i = 0 to m.burstSize - 1
+        m.fire(tx, ty, tz, first + i * m.fanRadians, i = 0)
+      end for
+      return true
+    end if
+    m.burstLeft = m.burstSize
+    m.burstWait = 0
+    return false
+  end function
+
+  ' Keeps the hover height far enough from the room's floor and ceiling for the whole bob (a big
+  ' bob, the bobber's, would otherwise bump them and turn its strafe round).
+  protected sub keepBobInRoom()
+    if m.room < 0 or m.bobHeight <= 0
+      return
+    end if
+    reach = m.bodyRadius + m.bobHeight
+    low = m.level.getFloor(m.room) + reach
+    high = m.level.getCeiling(m.room) - reach
+    if high < low
+      m.baseY = 0.5 * (low + high)
+    else if m.baseY < low
+      m.baseY = low
+    else if m.baseY > high
+      m.baseY = high
     end if
   end sub
 
@@ -426,14 +487,22 @@ class Drone extends ShotTarget
     m.alert = true
   end sub
 
-  ' Launches a free pooled shot at (tx, ty, tz); none free, it holds its fire.
-  protected sub fire(tx as float, ty as float, tz as float)
+  ' Launches a free pooled shot at (tx, ty, tz), turned `turn` radians across (a fan's side
+  ' shots); none free, it holds its fire. `loud`: the sound and the muzzle flash.
+  protected sub fire(tx as float, ty as float, tz as float, turn = 0.0 as float, loud = true as boolean)
     if not m.shots.hasIdle()
       return
     end if
     dx = tx - m.position.x
     dy = ty - m.position.y
     dz = tz - m.position.z
+    if turn <> 0
+      c = cos(turn)
+      sn = sin(turn)
+      ax = dx * c - dz * sn
+      dz = dx * sn + dz * c
+      dx = ax
+    end if
     dist = sqr(dx * dx + dy * dy + dz * dz)
     if dist > 0
       ' from the nose, so it doesn't cover the eye
@@ -452,6 +521,9 @@ class Drone extends ShotTarget
         end if
       end if
       m.shots.launch(room, x, m.position.y, z, dx / dist, dy / dist, dz / dist)
+      if not loud
+        return
+      end if
       m.firePoint.x = x
       m.firePoint.y = m.position.y
       m.firePoint.z = z
