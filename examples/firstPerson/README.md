@@ -296,7 +296,8 @@ it shuts its eye (shots ping off) and builds a wave from the fabricators either 
 two drones, then two drones and a rammer, then two of each, one every 1.1 s. Once the wave is
 down, or after 18 s, its eye opens for 7, 6, then 5 s and fires one bolt, then spreads of three
 and five, and only then do shots hurt it (100 hit points). Reaching a new phase shuts its eye
-and starts the next wave at once.
+and starts the next wave at once. It speaks (a random line from `archon_bark_*.wav`) as it wakes, at
+each new phase and at about half its eye openings.
 
 When it dies every drone on the section dies with it (`EnemyFactory.shutDownAll()`), and the
 self-destruct starts: 45 s on a countdown under a pulsing red screen and an alarm, to get back
