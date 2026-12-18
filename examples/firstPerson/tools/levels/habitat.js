@@ -1,9 +1,9 @@
 // Level 3: the habitat ring. Off the freight lift along a concourse into the atrium, a
-// garden open to the stars; the hydroponics bay (planter beds under grow lights) to the west,
+// garden under a glass roof; the hydroponics bay (planter beds under grow lights) to the west,
 // the lab (a bench, a specimen tank) to the east, and north past the crew quarters to the
 // service shaft (the exit), down to the coolant tunnels. West off the concourse, a passage to
 // the octagonal commons, and the ring walk curving from it up to the observatory, a round dome
-// open to the stars, whose east door comes back into the hydroponics bay.
+// under a glass roof, whose east door comes back into the hydroponics bay.
 const { shipLevel, octagon, roundRoom, curvedHall } = require('../ship-objects.js');
 
 module.exports = (lib) => {
@@ -31,17 +31,17 @@ module.exports = (lib) => {
     floor: 0, ceiling: 2.8, wall: 'wall', floorTex: 'floor', ceilingTex: 'lightCeil', tile: [2, 2.8],
     outer: { tex: 'ribs' }
   });
-  // the observatory: a twelve-sided dome open to the stars
+  // the observatory: a twelve-sided dome with a glass roof onto the stars
   room('dome door', [-17.7, -7.9, -16.1, -7.5], { floor: 0, ceiling: 2.6, ...door });
   roundRoom(lib, 'observatory', -16.9, -12.4, 4.5, 12, {
-    floor: 0, ceiling: 5, sky: true, wall: 'trim', floorTex: 'grate', tile: [2.5, 2.5],
+    floor: 0, ceiling: 5, wall: 'trim', floorTex: 'grate', ceilingTex: 'roof', tile: [2.5, 2.5],
     sides: { n: { tex: 'grow' }, w: { tex: 'monitor' } }
   });
   room('observatory door', [-12.4, -13.2, -12, -11.6], { floor: 0, ceiling: 2.6, ...door });
 
-  // the atrium: open to the stars, ringed by 6 m walls
+  // the atrium: a glass roof onto the stars, ringed by 6 m walls
   area('atrium', [-4, -15, 6, -6], {
-    floor: 0, ceiling: 6, sky: true, wall: 'trim', floorTex: 'floor', tile: [2.5, 3],
+    floor: 0, ceiling: 6, wall: 'trim', floorTex: 'floor', ceilingTex: 'roof', tile: [2.5, 3],
     blocks: [
       { name: 'garden', rect: [0, -12, 2, -9], top: 0.8, wall: 'planter', w: 1.5, topTex: 'leaves' }
     ],
@@ -99,7 +99,7 @@ module.exports = (lib) => {
       wall: 'tile192', trim: 'tile187', hazard: 'tile30', planter: 'tile176', grow: 'lightstripe6',
       specimen: 'light7', bench: 'tile215', bunk: 'tile152', comp1: 'tile210', comp2: 'tile213', monitor: 'monitor',
       floor: 'tile138', grate: 'tile105', ceilGrid: 'tile167', lightCeil: 'lightile14', growCeil: 'lightile12',
-      leaves: 'alienpipe', benchTop: 'tile1510', ribs: 'tile154', liftWall: 'tile339', pad: 'teleport_light'
+      leaves: 'alienpipe', benchTop: 'tile1510', ribs: 'tile154', liftWall: 'tile339', pad: 'teleport_light', roof: 'glass_roof'
     },
     player: { x: 1, z: 1.6, heading: 0 },
     exit: 'service shaft',
