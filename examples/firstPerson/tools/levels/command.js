@@ -6,7 +6,7 @@
 // officers' mess, and from it a curved hall round to the captain's ready room (the yellow
 // keycard). Its yellow door opens the captain's passage east to the comms room, and north of
 // that the bridge: consoles down both sides, windows across its front onto open space, and the
-// helm, a low platform in the middle. Clear the deck and take the helm to win.
+// captain's lift in the middle. Clear the deck and take the lift to win.
 const { shipLevel, octagon, roundRoom, curvedHall } = require('../ship-objects.js');
 
 module.exports = (lib) => {
@@ -117,7 +117,8 @@ module.exports = (lib) => {
     blocks: [
       { name: 'consoles west', rect: [-6, -28.4, -5.2, -23.4], top: 1, wall: 'console', w: 1.25, topTex: 'consoleTop' },
       { name: 'consoles east', rect: [7.2, -28.4, 8, -23.4], top: 1, wall: 'console', w: 1.25, topTex: 'consoleTop' },
-      { name: 'helm', rect: [0, -26.4, 2, -24.4], top: 0.5, wall: 'trim', w: 1, topTex: 'grate' }
+      // the lift's shaft: a pillar, so the bridge cuts round it as it did round the old helm
+      { name: 'lift shaft', rect: [0, -26.4, 2, -24.4], wall: 'liftWall', w: 1.3, h: 2.8 }
     ],
     deco: [
       { side: 'n', from: -4, to: 6, openingBottom: 1, openingTop: 3.8, glassTexture: 'glass' },
@@ -128,12 +129,18 @@ module.exports = (lib) => {
       { side: 's', from: 5.4, to: 6, tex: 'blue', h: 4.5 }
     ]
   });
+  // the captain's lift in the shaft, open to the south (the bridge door) between two jambs
+  room("captain's lift", [0, -26.4, 2, -24.4], {
+    floor: 0, ceiling: 2.8, ...lift,
+    sides: { n: { solid: true }, e: { solid: true }, w: { solid: true } },
+    deco: [{ side: 's', from: 0, to: 0.2, solid: true }, { side: 's', from: 1.8, to: 2, solid: true }]
+  });
   // open space past the windows (untextured, so the skybox shows)
   room('space north', [-30, -72, 32, -31], { floor: -20, ceiling: 20, sky: true, space: true });
 
   return shipLevel(lib, {
     title: 'COMMAND DECK',
-    objective: 'Clear the command deck, then take the helm on the bridge',
+    objective: "Clear the command deck, then take the captain's lift on the bridge",
     defaults: { wallTileWidth: 2.5, wallTileHeight: 2.5, floorTileSize: 2, ceilingTileSize: 2 },
     textures: {
       glass: 'glass',
@@ -143,7 +150,7 @@ module.exports = (lib) => {
       liftWall: 'tile339', pad: 'teleport_light'
     },
     player: { x: 1, z: 1.6, heading: 0 },
-    exit: 'helm',
+    exit: "captain's lift",
     ambient: { color: '7080C0', intensity: 0.43 },
     lights: [
       { x: 1, y: 2.8, z: -4, radius: 9, color: '90A8FF', intensity: 1.1 },
