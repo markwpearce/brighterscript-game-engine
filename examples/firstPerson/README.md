@@ -296,8 +296,9 @@ ship has only drones):
   shots hurt it: five damage downs it (five pistol or machine gun hits, two rifle hits, or a
   close shotgun blast). Other hits ricochet with a ping and no hit marker (`ShotTarget.takesDamage()`), and the first one tells you to wait for the glow.
 
-From the middle levels come variants of them (#1083, `EnemyVariants.bs`), each its own colour so
-you can tell them apart at a glance; the two that hit harder fire red bolts (a second shot pool,
+Variants of them come in level by level (#1083, `EnemyVariants.bs`: the bobber from the hangar,
+the gunner from the habitat, the striker from the coolant tunnels, the spreader from the reactor),
+each its own colour so you can tell them apart at a glance; the two that hit harder fire red bolts (a second shot pool,
 15 damage, `shot_red.png`):
 
 - **Bobber** (green fins): a drone that rises and falls over half a metre either way as it holds
