@@ -152,8 +152,9 @@ There are four guns, each a model from drummyfish's Oldschool AFPS Weapons (`src
 
 You start with the pistol and find the others on the way (the shotgun in the ship's cargo bay,
 the rifle in the hangar, the machine gun in the habitat), each with a magazine and some spare,
-then boxes of ammo for them (`FloatingPickup.bs`: walk into one; a full reserve leaves it lying). A gun
-picked up comes straight to hand. Fast-forward / rewind, R1 / L1 or, on the browser page, E / Q
+then boxes of ammo for them (`FloatingPickup.bs`: walk into one; a full reserve leaves it lying).
+Miss a gun and, until you have it, any level with boxes of its ammo turns the first into the gun
+(`src/source/Level/MissedWeapons.bs`). A gun picked up comes straight to hand. Fast-forward / rewind, R1 / L1 or, on the browser page, E / Q
 step through the guns carried, and its 1-4 pick one; the gun drops out of view and the next comes
 up (0.4 s). Fire with none left in a gun clicks and changes to one with rounds (the pistol never
 runs out). The shotgun's pellets each trace their own ray, so up close all eight down a drone at
