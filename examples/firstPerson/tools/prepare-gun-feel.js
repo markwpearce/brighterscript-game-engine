@@ -10,7 +10,7 @@
 // SHOOTER_DIR holds: q009/ (Sauerbraten weapon sounds), reloads/ (Gun reload sounds),
 // kenney_impact-sounds/, kenney_sci-fi-sounds/ and qubodup-rts_warsounds_v2/. (The muzzle flash
 // frames are drawn by make-muzzle-flashes.js.)
-// All sounds together stay under 300 KB (the script prints what it built).
+// The script prints what it built and the total.
 
 const fs = require('fs');
 const path = require('path');
@@ -48,7 +48,7 @@ const SOUNDS = [
 // made by hand, not here.) [inputs, output, buildSfx options]
 const DERIVED = [
   [['gun_fire_1.wav'], 'pistol_fire.wav', { filter: `asetrate=${RATE}*1.35,aresample=${RATE},highpass=f=350,atrim=0:0.22,afade=t=out:st=0.12:d=0.1` }],
-  // a heavy's wake barks, the drones' a fifth or so lower
+  // a heavy's wake barks, the drones' a major third (0.78x) lower
   ...[1, 2, 3, 4].map((i) => [[`drone_wake_${i}.wav`], `heavy_wake_${i}.wav`, { filter: `asetrate=${RATE}*0.78,aresample=${RATE}` }]),
   [['gun_fire_1.wav', 'gun_fire_2.wav'], 'shotgun_fire.wav', { filter: `asetrate=${RATE}*0.62,aresample=${RATE},lowpass=f=3200,aecho=0.8:0.6:70:0.35,atrim=0:0.6,afade=t=out:st=0.35:d=0.25` }],
 ];
