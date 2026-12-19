@@ -1,10 +1,12 @@
 import "pkg:/source/engine/Game.bs"
 import "pkg:/source/engine/GameEntity.bs"
+import "pkg:/source/engine/SoundPool.bs"
 import "pkg:/source/utils/LaunchParams.bs"
 import "pkg:/source/math/math.bs"
 import "GameSettings.bs"
 import "SettingsData.bs"
 import "RemoteFiles.bs"
+import "World.bs"
 
 ' A scene's music (ThirdPersonScene.musicTrack). The files aren't packaged: they download from
 ' remote-assets/music/ (RemoteFiles.bs).
@@ -20,9 +22,9 @@ enum MusicTrack
   forest = "the_wraiths_of_winter.mp3"
 end enum
 
-' A named sound effect: a few loaded variants, one picked at random each time
+' A named sound effect: a BGE.SoundPool of a few loaded variants, never the same one twice in a row
 interface SoundGroup extends roAssociativeArray
-  ' Game.loadSound() keys (pkg:/sounds/<key>.wav)
+  ' Game.loadSound() keys (pkg:/sounds/<key>.wav), the pool's sounds
   keys as string[]
   ' Before the sound volume setting, 0-100
   volume as integer
@@ -52,6 +54,8 @@ class GameAudio extends BGE.GameEntity
   ' When each group last played (seconds on `clock`)
   private lastPlayed as roAssociativeArray = {}
   private clock as roTimespan = CreateObject("roTimespan")
+  ' playAt()'s falloff, reused (its volumes are set per play)
+  private atOptions as BGE.SoundAtOptions
 
   sub new(game as BGE.Game)
     super(game)
@@ -59,6 +63,7 @@ class GameAudio extends BGE.GameEntity
     m.persistent = true
     ' so the music player's events are still logged while the pause menu's Options are open
     m.pauseable = false
+    m.atOptions = {range: World.metres(30), minVolume: 0, maxVolume: 100, channel: 0}
     m.groups = {
       swing: m.group(["swing1", "swing2"], 70, 0),
       equip: m.group(["sword_unsheathe"], 80, 0),
@@ -93,9 +98,11 @@ class GameAudio extends BGE.GameEntity
   ' Loads every effect (pkg:/sounds/), and the menus' focus and click sounds
   sub loadSounds()
     for each name in m.groups
-      for each key in m.groups[name].keys
+      info = m.groups[name] as SoundGroup
+      for each key in info.keys
         m.game.loadSound(key, `pkg:/sounds/${key}.wav`)
       end for
+      m.game.addLoadedSoundPool(name, info.keys)
     end for
     m.game.loadSound("uiFocus", "pkg:/sounds/ui_focus.wav")
     m.game.loadSound("uiClick", "pkg:/sounds/ui_click.wav")
@@ -108,29 +115,51 @@ class GameAudio extends BGE.GameEntity
   ' Plays one of a group's sounds at the sound volume setting, unless it played within its gap.
   ' An unknown or empty name plays nothing.
   sub play(name as string)
-    if name = ""
+    volume = m.startPlay(name)
+    if volume > 0
+      m.game.playSoundPool(name, volume, m.groups[name].channel)
+    end if
+  end sub
+
+  ' play(), quieter the farther `position` is from the camera: a third as loud 30 m away. For
+  ' sounds that come from somewhere in the world (an enemy's voice).
+  sub playAt(name as string, position as BGE.Math.Vector)
+    volume = m.startPlay(name)
+    if volume <= 0
       return
+    end if
+    options = m.atOptions
+    options.maxVolume = volume
+    options.minVolume = Int(volume / 3)
+    options.channel = m.groups[name].channel
+    m.game.playSoundPoolAt(name, position, options)
+  end sub
+
+  ' The volume to play a group at now, or 0 when it's unknown, muted or played within its gap.
+  ' A non-zero answer counts as playing it.
+  private function startPlay(name as string) as integer
+    if name = ""
+      return 0
     end if
     info = m.groups[name]
     if invalid = info
-      return
+      return 0
     end if
     now = m.clock.TotalMilliseconds() / 1000.0
     last = m.lastPlayed[name]
     if invalid <> last and now - last < info.gap
-      return
+      return 0
     end if
     volume = Int(info.volume * Settings.current().soundVolume() / 100)
     if volume <= 0
-      return
+      return 0
     end if
     m.lastPlayed[name] = now
-    key = info.keys[Rnd(info.keys.count()) - 1]
-    m.game.playSound(key, volume, info.channel)
     if m.logSounds
-      print `[audio] sfx ${name}: ${key} at ${volume}`
+      print `[audio] sfx ${name} at ${volume}`
     end if
-  end sub
+    return volume
+  end function
 
   ' The menus' sounds follow the sound volume setting
   sub applySoundVolume()
