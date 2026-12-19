@@ -1058,11 +1058,11 @@ one `cell`-square bitmap per view) as its `sprites`, and while a view would be a
 `RenderQualitySettings.modelSpriteMaxPixels` across on screen, it draws as one scaled blit of the
 view nearest the direction it's seen from: always at Basic and Low, all but close ones at Medium,
 small or far ones at High and Ultra. Projection takes only its centre, and while it stays a sprite
-a move or turn moves only its bounding box, not every vertex. It switches back at the full size and to a sprite 10% under it, so
-one at the limit doesn't flicker. Views are drawn unlit; a sprite takes the drawable's color,
-flash and distance fade, but not lighting. Bake once per model and share it (firstPerson's drones:
-48 views, ~1.8 MB at 96 px; ~0.2 ms each a frame on a Roku Ultra as sprites, against ~2-2.6 ms as
-models).
+a move or turn moves only its bounding box, not every vertex. It switches back at the full size
+and to a sprite 10% under it, so one at the limit doesn't flicker. Views are drawn unlit; a sprite
+takes the drawable's color, flash and distance fade, but not lighting. Bake once per model and
+share it (firstPerson's drones: 48 views, ~1.8 MB at 96 px; ~0.2 ms each a frame on a Roku Ultra
+as sprites, against ~2-2.6 ms as models).
 
 ```brighterscript
 sprites = new BGE.ModelSprites(game, droneModel, {cell: 96, elevations: [-40.0, -18.0, 6.0]})
