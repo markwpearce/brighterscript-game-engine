@@ -14,7 +14,8 @@ UI that goes away with its scene.
 
 Give a `BGE.UI.Button` an `actionId` and a `listener`. On click the button calls
 `listener.onUiAction(actionId, button)`, so one scene or entity can handle all of its buttons
-without looking itself up again:
+without looking itself up again. OK clicks the focused button, and so does the browser
+controller page's left mouse click (see `FocusManager.isAcceptButton()`):
 
 ```brighterscript
 class TitleScene extends BGE.GameScene
