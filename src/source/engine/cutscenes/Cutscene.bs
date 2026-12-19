@@ -1,0 +1,643 @@
+import "../../math/vector.bs"
+import "../../utils/tweens.bs"
+import "../../utils/utils.bs"
+import "../debug/LogLevel.bs"
+import "../Game.bs"
+import "../GameEntity.bs"
+import "../GameInput.bs"
+import "../GameScene.bs"
+import "../drawables/Drawable.bs"
+import "../drawables/ParticleBurstPool.bs"
+import "../renderer/cameras/Camera.bs"
+import "../renderer/cameras/Camera2d.bs"
+import "../renderer/cameras/Camera3d.bs"
+import "../ui/NoticeLine.bs"
+import "CutsceneTrack.bs"
+
+namespace BGE
+
+  ' Options for BGE.Cutscene. Every field is optional.
+  interface CutsceneOptions extends roAssociativeArray
+    ' Can the player skip it (default true)?
+    optional skippable as boolean
+    ' Buttons that skip it (default back and OK). Matched with GameInput.isButton().
+    optional skipButtons as string[]
+    ' Hold the game's input while it plays (Game.holdInput(); default true).
+    optional holdsInput as boolean
+    ' Called once when it ends, with `context` and whether it was skipped. Not when stop() ends
+    ' it or the scene changes under it.
+    optional onEnd as sub(context as dynamic, skipped as boolean) as void
+    ' Handed to onEnd and to callAt() events.
+    optional context as dynamic
+    ' Remove it from the game when it ends (default true). false keeps it to play again.
+    optional removeWhenDone as boolean
+    ' Seconds it lasts (default: its last key or event).
+    optional duration as float
+  end interface
+
+  ' What a cutscene event does - internal.
+  enum CutsceneEventKind
+    callback = "callback"
+    sound = "sound"
+    music = "music"
+    musicStop = "musicStop"
+    spawn = "spawn"
+    destroy = "destroy"
+    burst = "burst"
+    fade = "fade"
+    caption = "caption"
+    gameEvent = "gameEvent"
+  end enum
+
+  ' One timed event - internal: the add methods (callAt(), playSound(), ...) build these.
+  interface CutsceneEvent
+    time as float
+    kind as BGE.CutsceneEventKind
+    optional callback as sub(context as dynamic, cutscene as object) as void
+    optional name as string
+    optional path as string
+    optional loop as boolean
+    optional restart as boolean
+    optional volume as integer
+    optional entity as BGE.GameEntity
+    optional pool as BGE.ParticleBurstPool
+    optional position as BGE.Math.Vector
+    optional direction as BGE.Math.Vector
+    optional style as BGE.ParticleBurstStyle
+    optional opacity as float
+    optional seconds as float
+    optional color as integer
+    optional text as string
+    optional data as roAssociativeArray
+  end interface
+
+  ' A scripted scene: tracks move entities, the camera and any number field through keyframes,
+  ' and events fire at set times (sounds, spawns, particle bursts, screen fades, captions).
+  ' While it plays, the game keeps running but its input is held (Game.holdInput()); back or OK
+  ' skips to the end. Works in 2D and 3D scenes alike.
+  '
+  ' Build it, then play(): it adds itself to the game if it isn't added yet. Each key's easing
+  ' shapes the segment arriving at it. A track writes nothing before its first key and lets go
+  ' of its target after its last, so the game can take over. Tracks and events run after every
+  ' entity's onUpdate(), tweens and the scene's onPostUpdate(), so they win over them each frame.
+  '
+  ' @example
+  ' cut = new BGE.Cutscene(m.game, {onEnd: onIntroDone, context: m})
+  ' cut.moveEntity(m.ship, [
+  '   {time: 0, value: BGE.Math.VectorOps.create(100, 360)},
+  '   {time: 3, value: BGE.Math.VectorOps.create(640, 360), easing: BGE.Tweens.Easing.QuadraticEaseOut}
+  ' ])
+  ' cut.caption(0.5, "SECTOR 7", 2.5)
+  ' cut.playSound(3, "boom")
+  ' cut.fade(3.5, 1, 0.5)
+  ' cut.play()
+  class Cutscene extends GameEntity
+
+    ' Can the player skip it?
+    skippable as boolean = true
+    skipButtons as string[] = ["back", "OK"]
+    holdsInput as boolean = true
+    removeWhenDone as boolean = true
+    ' The caption line, made by the first play() with a caption event: restyle it after that,
+    ' or assign your own BGE.UI.NoticeLine before play().
+    captionLine as BGE.UI.NoticeLine = invalid
+
+    private onEnd as sub(context as dynamic, skipped as boolean) as void = invalid
+    private context as dynamic = invalid
+    private fixedDuration as float = -1.0
+    private duration as float = 0.0
+    private tracks as BGE.CutsceneTrack[] = []
+    private events as BGE.CutsceneEvent[] = []
+    private nextEvent as integer = 0
+    private time as float = 0.0
+    private playing as boolean = false
+    private finished as boolean = false
+    private holdingInput as boolean = false
+    private addedToGame as boolean = false
+    private hasCaptions as boolean = false
+    private captionShown as boolean = false
+    ' skip() asked for; applied by the next advance()
+    private skipPending as boolean = false
+    ' play() was called this frame: the first advance() starts at 0
+    private startingFrame as boolean = false
+
+    ' @param {BGE.Game} game
+    ' @param {BGE.CutsceneOptions} [options={}]
+    sub new(game as BGE.Game, options = {} as BGE.CutsceneOptions)
+      super(game, {})
+      m.name = "Cutscene"
+      ' its own skip button still reaches it while the game's input is held
+      m.ignoresInputHold = true
+      if invalid <> options.skippable
+        m.skippable = options.skippable
+      end if
+      if invalid <> options.skipButtons
+        m.skipButtons = options.skipButtons
+      end if
+      if invalid <> options.holdsInput
+        m.holdsInput = options.holdsInput
+      end if
+      if invalid <> options.removeWhenDone
+        m.removeWhenDone = options.removeWhenDone
+      end if
+      if invalid <> options.duration
+        m.fixedDuration = options.duration
+      end if
+      m.onEnd = options.onEnd
+      m.context = options.context
+    end sub
+
+    override sub onCreate(args as roAssociativeArray)
+      m.addedToGame = true
+    end sub
+
+    ' ---------------------------------------- Tracks ----------------------------------------
+
+    ' Moves an entity through positions.
+    '
+    ' @param {BGE.GameEntity} entity
+    ' @param {BGE.CutsceneVectorKey[]} keys - in time order
+    sub moveEntity(entity as BGE.GameEntity, keys as BGE.CutsceneVectorKey[])
+      m.addVectorTrack(entity, "position", keys)
+    end sub
+
+    ' Turns an entity through rotations (radians, like GameEntity.rotation).
+    '
+    ' @param {BGE.GameEntity} entity
+    ' @param {BGE.CutsceneVectorKey[]} keys - in time order
+    sub rotateEntity(entity as BGE.GameEntity, keys as BGE.CutsceneVectorKey[])
+      m.addVectorTrack(entity, "rotation", keys)
+    end sub
+
+    ' Scales an entity.
+    '
+    ' @param {BGE.GameEntity} entity
+    ' @param {BGE.CutsceneVectorKey[]} keys - in time order
+    sub scaleEntity(entity as BGE.GameEntity, keys as BGE.CutsceneVectorKey[])
+      m.addVectorTrack(entity, "scale", keys)
+    end sub
+
+    ' Moves any vector in place.
+    '
+    ' @param {BGE.Math.Vector} vector
+    ' @param {BGE.CutsceneVectorKey[]} keys - in time order
+    sub animateVector(vector as BGE.Math.Vector, keys as BGE.CutsceneVectorKey[])
+      m.addVectorTrack(vector, "", keys)
+    end sub
+
+    ' Moves a camera, 2D or 3D, through each key's `position` and `zoom`; a Camera3d also turns
+    ' to each key's `lookAt`. A Camera2d following an entity stops following it while the
+    ' cutscene plays, and follows it again when it ends.
+    '
+    ' @param {BGE.Camera} camera - a Camera2d or Camera3d
+    ' @param {BGE.CutsceneCameraKey[]} keys - in time order
+    sub moveCamera(camera as BGE.Camera, keys as BGE.CutsceneCameraKey[])
+      ' each camera class names itself, and neither has subclasses
+      kind = BGE.CutsceneTrackKind.camera3d
+      if camera.name = "Camera2d"
+        kind = BGE.CutsceneTrackKind.camera2d
+      end if
+      track = new BGE.CutsceneTrack(kind)
+      if kind = BGE.CutsceneTrackKind.camera2d
+        track.camera2d = camera as BGE.Camera2d
+      else
+        track.camera = camera as BGE.Camera3d
+      end if
+      for each key in keys
+        track.addCameraKey(key)
+      end for
+      track.finishKeys()
+      m.tracks.push(track)
+    end sub
+
+    ' Fades a drawable's alpha (0-255).
+    '
+    ' @param {BGE.Drawable} drawable
+    ' @param {BGE.CutsceneKey[]} keys - in time order
+    sub fadeDrawable(drawable as BGE.Drawable, keys as BGE.CutsceneKey[])
+      m.animateField(drawable, "alpha", keys)
+    end sub
+
+    ' Moves one number field on any object.
+    '
+    ' @param {object} target
+    ' @param {string} fieldName
+    ' @param {BGE.CutsceneKey[]} keys - in time order
+    sub animateField(target as object, fieldName as string, keys as BGE.CutsceneKey[])
+      track = new BGE.CutsceneTrack(BGE.CutsceneTrackKind.field)
+      track.target = target
+      track.fieldName = fieldName
+      for each key in keys
+        track.addNumberKey(key)
+      end for
+      m.tracks.push(track)
+    end sub
+
+    ' An entity's vector is named, not held: integer movement, or an onCreate() that assigns a
+    ' new position, replaces it, and the track would write to one nothing reads.
+    '
+    ' @param {object} target - the entity with `fieldName`, or the vector itself when it's ""
+    private sub addVectorTrack(target as object, fieldName as string, keys as BGE.CutsceneVectorKey[])
+      track = new BGE.CutsceneTrack(BGE.CutsceneTrackKind.vector)
+      if fieldName = ""
+        track.target = target
+      else
+        track.entity = target
+        track.fieldName = fieldName
+      end if
+      for each key in keys
+        track.addVectorKey(key)
+      end for
+      m.tracks.push(track)
+    end sub
+
+    ' ---------------------------------------- Events ----------------------------------------
+    ' When skipped, the events left still change the game's state (callAt, spawn, destroy,
+    ' postEvent; fades jump to where they end; only the last music event plays), but sounds,
+    ' captions and bursts are dropped.
+
+    ' Calls `callback(context, cutscene)` at `time`.
+    '
+    ' @param {float} time - seconds
+    ' @param {sub} callback - sub(context as dynamic, cutscene as object) as void
+    sub callAt(time as float, callback as sub(context as dynamic, cutscene as object) as void)
+      m.addEvent({time: time, kind: BGE.CutsceneEventKind.callback, callback: callback} as BGE.CutsceneEvent)
+    end sub
+
+    ' Plays a sound added with Game.addSound()/loadSound().
+    '
+    ' @param {float} time - seconds
+    ' @param {string} soundName
+    ' @param {integer} [volume=100]
+    sub playSound(time as float, soundName as string, volume = 100 as integer)
+      m.addEvent({time: time, kind: BGE.CutsceneEventKind.sound, name: soundName, volume: volume} as BGE.CutsceneEvent)
+    end sub
+
+    ' Plays music (Game.musicPlay()), replacing any playing. Fires on a skip too, so a skipped
+    ' cutscene still leaves the music it ends with.
+    '
+    ' @param {float} time - seconds
+    ' @param {string} path - the path or URL of the music file
+    ' @param {boolean} [loop=false]
+    ' @param {boolean} [restart=true] - false leaves it alone if this path is already playing
+    sub playMusic(time as float, path as string, loop = false as boolean, restart = true as boolean)
+      m.addEvent({time: time, kind: BGE.CutsceneEventKind.music, path: path, loop: loop, restart: restart} as BGE.CutsceneEvent)
+    end sub
+
+    ' Stops the music (Game.musicStop()). Fires on a skip too.
+    '
+    ' @param {float} time - seconds
+    sub stopMusic(time as float)
+      m.addEvent({time: time, kind: BGE.CutsceneEventKind.musicStop} as BGE.CutsceneEvent)
+    end sub
+
+    ' Adds an entity, built beforehand, to the game. Its tracks can start at the same time.
+    '
+    ' @param {float} time - seconds
+    ' @param {BGE.GameEntity} entity
+    sub spawn(time as float, entity as BGE.GameEntity)
+      m.addEvent({time: time, kind: BGE.CutsceneEventKind.spawn, entity: entity} as BGE.CutsceneEvent)
+    end sub
+
+    ' Invalidates an entity, if it's still valid.
+    '
+    ' @param {float} time - seconds
+    ' @param {BGE.GameEntity} entity
+    sub destroy(time as float, entity as BGE.GameEntity)
+      m.addEvent({time: time, kind: BGE.CutsceneEventKind.destroy, entity: entity} as BGE.CutsceneEvent)
+    end sub
+
+    ' Plays a particle burst (see BGE.ParticleBurstPool.play()).
+    '
+    ' @param {float} time - seconds
+    ' @param {BGE.ParticleBurstPool} pool
+    ' @param {BGE.Math.Vector} position
+    ' @param {BGE.Math.Vector} direction
+    ' @param {BGE.ParticleBurstStyle} style
+    sub burst(time as float, pool as BGE.ParticleBurstPool, position as BGE.Math.Vector, direction as BGE.Math.Vector, style as BGE.ParticleBurstStyle)
+      m.addEvent({time: time, kind: BGE.CutsceneEventKind.burst, pool: pool, position: position, direction: direction, style: style} as BGE.CutsceneEvent)
+    end sub
+
+    ' Fades the whole screen (game.screenFade) to `opacity`: 1 covers it, 0 clears it.
+    '
+    ' @param {float} time - seconds
+    ' @param {float} opacity - 0 to 1
+    ' @param {float} seconds - how long the fade takes
+    ' @param {integer} [color=-1] - RGB (0xRRGGBB); -1 keeps the fade's color
+    sub fade(time as float, opacity as float, seconds as float, color = -1 as integer)
+      m.addEvent({time: time, kind: BGE.CutsceneEventKind.fade, opacity: opacity, seconds: seconds, color: color} as BGE.CutsceneEvent)
+    end sub
+
+    ' Shows a line of text (`captionLine`, a BGE.UI.NoticeLine) for `seconds`.
+    '
+    ' @param {float} time - seconds
+    ' @param {string} text
+    ' @param {float} [seconds=3]
+    sub caption(time as float, text as string, seconds = 3.0 as float)
+      m.hasCaptions = true
+      m.addEvent({time: time, kind: BGE.CutsceneEventKind.caption, text: text, seconds: seconds} as BGE.CutsceneEvent)
+    end sub
+
+    ' Posts a game event (Game.postGameEvent()), for entities to react to in onGameEvent().
+    '
+    ' @param {float} time - seconds
+    ' @param {string} eventName
+    ' @param {roAssociativeArray} [data={}]
+    sub postEvent(time as float, eventName as string, data = {} as roAssociativeArray)
+      m.addEvent({time: time, kind: BGE.CutsceneEventKind.gameEvent, name: eventName, data: data} as BGE.CutsceneEvent)
+    end sub
+
+    ' Inserts in time order; events at the same time fire in the order added.
+    private sub addEvent(event as BGE.CutsceneEvent)
+      event.time = event.time * 1.0
+      index = m.events.count()
+      while index > 0 and m.events[index - 1].time > event.time
+        index--
+      end while
+      if index = m.events.count()
+        m.events.push(event)
+        return
+      end if
+      reordered = [] as BGE.CutsceneEvent[]
+      for i = 0 to m.events.count() - 1
+        if i = index
+          reordered.push(event)
+        end if
+        reordered.push(m.events[i])
+      end for
+      m.events = reordered
+    end sub
+
+    ' ---------------------------------------- Playback ----------------------------------------
+
+    ' Starts it from the beginning, adding it to the game if it isn't yet. Its first frame (keys
+    ' and events at 0) runs at this frame's cutscene step. The buttons held now are ignored until
+    ' released, so the press that started it can't skip it.
+    sub play()
+      if invalid = m.id
+        ' ended with removeWhenDone: holding input now would never be released
+        m.game.log("Cutscene.play() - this cutscene was removed from the game; pass removeWhenDone: false to replay it", BGE.Debug.LogLevel.warning)
+        return
+      end if
+      if not m.addedToGame
+        m.game.addEntity(m)
+      end if
+      if m.playing
+        m.stop()
+      end if
+      m.duration = m.fixedDuration
+      if m.duration < 0
+        m.duration = 0.0
+        for each track in m.tracks
+          trackEnd = track.getEndTime()
+          if trackEnd > m.duration
+            m.duration = trackEnd
+          end if
+        end for
+        eventCount = m.events.count()
+        if eventCount > 0 and m.events[eventCount - 1].time > m.duration
+          m.duration = m.events[eventCount - 1].time
+        end if
+      end if
+      for each track in m.tracks
+        track.reset()
+        track.begin()
+      end for
+      m.time = 0.0
+      m.nextEvent = 0
+      m.finished = false
+      m.skipPending = false
+      m.playing = true
+      if m.holdsInput and not m.holdingInput
+        m.holdingInput = true
+        m.game.holdInput()
+      end if
+      m.game.suppressInputUntilRelease()
+      if m.hasCaptions and not m.captionShown
+        if invalid = m.captionLine
+          m.captionLine = new BGE.UI.NoticeLine(m.game)
+        end if
+        m.game.gameUi.addChild(m.captionLine)
+        m.captionShown = true
+      end if
+      ' keys and events at 0 take hold at this frame's cutscene step, after the entities update
+      m.startingFrame = true
+      m.game.addActiveCutscene(m)
+    end sub
+
+    ' Jumps to the end at this frame's cutscene step, after the entities update: every track to
+    ' its last key, and the events left fire (see the Events section), then it ends as if it
+    ' played out, onEnd and all.
+    sub skip()
+      if m.playing
+        m.skipPending = true
+      end if
+    end sub
+
+    ' Written after the entities update (in advance()): a write during the entity loop is lost
+    ' when an entity later in it checks its own movement.
+    ' Events before tracks, as in advance(): a spawned entity's onCreate() can't undo its last key.
+    private sub applySkip()
+      m.skipPending = false
+      while m.playing and m.nextEvent < m.events.count()
+        event = m.events[m.nextEvent]
+        m.nextEvent++
+        m.fireEvent(event, true)
+      end while
+      if m.playing
+        for each track in m.tracks
+          track.finish()
+        end for
+        m.time = m.duration
+        m.endPlayback(true)
+      end if
+    end sub
+
+    ' Ends it where it is, without onEnd: the tracks leave their targets as they are now.
+    sub stop()
+      if not m.playing
+        return
+      end if
+      m.releasePlayback()
+    end sub
+
+    ' @return {boolean} is it playing?
+    function isPlaying() as boolean
+      return m.playing
+    end function
+
+    ' @return {boolean} did it end by playing out or being skipped (since the last play())?
+    function isFinished() as boolean
+      return m.finished
+    end function
+
+    ' @return {float} seconds since play()
+    function getTime() as float
+      return m.time
+    end function
+
+    ' @return {float} seconds it lasts (worked out by play())
+    function getDuration() as float
+      return m.duration
+    end function
+
+    ' Moves it on: called by Game every frame while it plays (not while the game is paused),
+    ' after the entities and the scene's onPostUpdate(). Call it yourself only in tests.
+    '
+    ' @param {float} dt - seconds
+    sub advance(dt as float)
+      if not m.playing
+        return
+      end if
+      if m.skipPending
+        m.applySkip()
+        return
+      end if
+      if m.startingFrame
+        ' this frame's dt was spent before play()
+        m.startingFrame = false
+        dt = 0
+      end if
+      m.time += dt
+      t = m.time
+      events = m.events
+      eventCount = events.count()
+      while m.nextEvent < eventCount and events[m.nextEvent].time <= t
+        event = events[m.nextEvent]
+        m.nextEvent++
+        m.fireEvent(event, false)
+        ' an event can end it (stop(), a scene change)
+        if not m.playing
+          return
+        end if
+      end while
+      tracks = m.tracks
+      for i = 0 to tracks.count() - 1
+        tracks[i].evaluate(t)
+      end for
+      if t >= m.duration
+        m.endPlayback(false)
+      end if
+    end sub
+
+    override sub onInput(input as BGE.GameInput)
+      if not (m.playing and m.skippable and input.press)
+        return
+      end if
+      for each buttonName in m.skipButtons
+        if input.isButton(buttonName)
+          m.skip()
+          return
+        end if
+      end for
+    end sub
+
+    ' Left with the scene: it can't play on, so it lets go without onEnd.
+    override sub onChangeScene(newScene as BGE.GameScene)
+      m.stop()
+    end sub
+
+    override sub invalidate()
+      m.stop()
+      super.invalidate()
+    end sub
+
+    private sub fireEvent(event as BGE.CutsceneEvent, skipping as boolean)
+      kind = event.kind
+      if kind = BGE.CutsceneEventKind.callback
+        callback = event.callback
+        callback(m.context, m)
+      else if kind = BGE.CutsceneEventKind.sound
+        if not skipping
+          m.game.playSound(event.name, event.volume)
+        end if
+      else if kind = BGE.CutsceneEventKind.music
+        if not (skipping and m.hasLaterMusicEvent())
+          m.game.musicPlay(event.path, event.loop, event.restart)
+        end if
+      else if kind = BGE.CutsceneEventKind.musicStop
+        if not (skipping and m.hasLaterMusicEvent())
+          m.game.musicStop()
+        end if
+      else if kind = BGE.CutsceneEventKind.spawn
+        entity = event.entity
+        if invalid <> entity.id and not m.isInGame(entity)
+          m.game.addEntity(entity)
+        end if
+      else if kind = BGE.CutsceneEventKind.destroy
+        entity = event.entity
+        if invalid <> entity.id
+          entity.invalidate()
+        end if
+      else if kind = BGE.CutsceneEventKind.burst
+        if not skipping and BGE.isValidEntity(event.pool)
+          event.pool.play(event.position, event.direction, event.style)
+        end if
+      else if kind = BGE.CutsceneEventKind.fade
+        screenFade = m.game.screenFade
+        if event.color >= 0
+          screenFade.color = event.color
+        end if
+        seconds = event.seconds
+        if skipping
+          seconds = 0
+        end if
+        screenFade.fadeTo(event.opacity, seconds)
+      else if kind = BGE.CutsceneEventKind.caption
+        if not skipping and invalid <> m.captionLine
+          m.captionLine.show(event.text, event.seconds)
+        end if
+      else if kind = BGE.CutsceneEventKind.gameEvent
+        m.game.postGameEvent(event.name, event.data)
+      end if
+    end sub
+
+    ' Is there a music event after the one just fired? A skip only plays the last one.
+    private function hasLaterMusicEvent() as boolean
+      for i = m.nextEvent to m.events.count() - 1
+        kind = m.events[i].kind
+        if kind = BGE.CutsceneEventKind.music or kind = BGE.CutsceneEventKind.musicStop
+          return true
+        end if
+      end for
+      return false
+    end function
+
+    ' getEntityByID() would log a warning for one not added yet
+    private function isInGame(entity as BGE.GameEntity) as boolean
+      named = m.game.Entities[entity.name]
+      return invalid <> named and named.DoesExist(entity.id)
+    end function
+
+    private sub endPlayback(skipped as boolean)
+      m.releasePlayback()
+      m.finished = true
+      if invalid <> m.onEnd
+        onEnd = m.onEnd
+        onEnd(m.context, skipped)
+      end if
+      if m.removeWhenDone and not m.playing and invalid <> m.id
+        m.invalidate()
+      end if
+    end sub
+
+    private sub releasePlayback()
+      m.playing = false
+      for each track in m.tracks
+        track.finishPlayback()
+      end for
+      if m.holdingInput
+        m.holdingInput = false
+        m.game.releaseInput()
+      end if
+      if m.captionShown
+        m.captionShown = false
+        m.captionLine.hide()
+        m.game.gameUi.removeChild(m.captionLine)
+      end if
+      m.game.removeActiveCutscene(m)
+    end sub
+
+  end class
+
+end namespace
