@@ -195,9 +195,13 @@ at most `modelSpriteMaxPixels` across on screen:
 | ------ | ---------------------- |
 | Basic  | 100000 (always)        |
 | Low    | 100000 (always)        |
-| Medium | 100000 (always)        |
+| Medium | 240                    |
 | High   | 120                    |
 | Ultra  | 72                     |
+
+A model up close costs a few ms a frame as a mesh (an ammo box 1.4 m away in firstPerson took a
+Roku Ultra at Medium from 25.5 to 22.4 fps as a mesh; at 240 px it stays a sprite there), so Basic
+and Low, the levels low-end devices run at, always draw sprites.
 
 ## Walls
 
