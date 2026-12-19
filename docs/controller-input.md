@@ -467,6 +467,11 @@ held until its button is released; `blockHeldActions()` does that for every held
 the actions pressed that frame (`blockPressedActions()`) and the rest of that frame's raw input
 to pauseable entities - see [Menus and Panels](/ui-menus).
 
+To keep input from gameplay for a while without pausing it, call `game.holdInput()` and later
+`game.releaseInput()`. While held, pauseable entities get no input callbacks and every action
+reads as idle; the release then suppresses held buttons. A `BGE.Cutscene` does this for you -
+see [Cutscenes](/cutscenes).
+
 ## Simulator analog sticks
 
 The brs-engine simulator (not real Roku hardware) can report a connected
