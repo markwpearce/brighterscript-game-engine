@@ -172,7 +172,7 @@ delta (`BGE.FirstPersonControls` does).
 - **Mouse buttons.** While the mouse is captured, left click sends `"r2"` and right click `"l2"`
   (a gamepad's triggers: fire and alt-fire in `FirstPersonControls`). In menus the left click
   presses the focused button like OK (`FocusManager.isAcceptButton()` follows the layout's
-  `mouse` map), so a gamepad's R2 does too.
+  `mouse` map), so a browser controller gamepad's R2 does too.
 
 Mouse look is a relative amount ("turn by this much"), not a stick position ("turn at this rate"),
 so it never goes through the stick path. Read it once a frame with `consumeLookDelta()`:
