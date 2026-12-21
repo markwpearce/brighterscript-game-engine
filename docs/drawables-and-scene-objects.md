@@ -1652,8 +1652,8 @@ m.addLight(torch)
 
 A light lights every floor it can see: its own room's, and through an opening the next room's,
 each at that floor's own height. Walls throw shadows (a torch round a corner leaves the corridor
-past it dark, and one on a wall doesn't light the room behind it), and so does the light's own
-floor: the floor below a ledge, and a storey under the light, stay dark. Steps and lintels shade
+past it dark, and one on a wall doesn't light the room behind it), and so do floors: the floor
+below a ledge, and a storey under the light or under the room next to it, stay dark. Steps and lintels shade
 only where they actually block the line from the light.
 
 The pools are baked into the floors' top-down copies of their textures, so they cost nothing more
@@ -1676,8 +1676,9 @@ end sub
 
 While any light casts a pool, floors are lit by ambient and directional light plus their pools
 only: a moving point light (one not marked `isStatic`, like a lantern the player carries) still
-lights walls, ceilings and figures, but not floors. Moving a static light rebuilds every pool, so
-keep lights that move unmarked. Lights loaded from a level file (`getLights()`) are static.
+lights walls, ceilings and figures, but not floors. Moving a static light, or changing its color
+or intensity (a flicker), rebuilds every pool, so keep lights that change unmarked. A static light
+in no room casts no pools. Lights loaded from a level file (`getLights()`) are static.
 
 **Things in rooms.** Every drawable belongs to a room (`Drawable.room`) and draws with it: after
 the farther rooms and before the nearer ones, sorted among that room's other drawables as usual,
