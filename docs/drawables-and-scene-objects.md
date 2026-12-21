@@ -1629,9 +1629,10 @@ behind. Rooms no open ray reaches cost nothing. What's left of a ray's window in
 room's edges is that room's floor and ceiling, drawn DOOM style: a screen row of floor is all one
 depth, so each run of rays sharing a row is one scaled row of a camera-aligned top-down copy of
 the texture, every `roomSurfaceRowStep` rows (see [Render quality](/render-quality)). Far off,
-where one span covers many rows of that copy, it reads a copy with those rows averaged
-(`roomSurfaceDepthMips` levels, each halving the rows), so the floor doesn't shimmer as you
-move; only the far rows each level serves are built. Rooms draw
+where one span covers more rows of that copy than it's tall, it reads a copy with those rows
+averaged (`roomSurfaceDepthMips` levels, each halving the rows): every row of the first copy
+whose rows are at least a pixel each, so detail fades out in halves rather than at a line, and
+the floor doesn't shimmer as you move; only the far rows each level serves are built. Rooms draw
 farthest first, each its floor and ceiling and then its walls, so nearer rooms cover what's
 behind. Openings stacked on one stretch of edge (a stairwell wall opening onto two floors) each
 walk the room behind through their own window.
@@ -1651,8 +1652,8 @@ m.addLight(torch)
 
 A light lights every floor it can see: its own room's, and through an opening the next room's,
 each at that floor's own height. Walls throw shadows (a torch round a corner leaves the corridor
-past it dark, and one on a wall doesn't light the room behind it), and so does the light's own
-floor: the floor below a ledge, and a storey under the light, stay dark. Steps and lintels shade
+past it dark, and one on a wall doesn't light the room behind it), and so do floors: the floor
+below a ledge, and a storey under the light or under the room next to it, stay dark. Steps and lintels shade
 only where they actually block the line from the light.
 
 The pools are baked into the floors' top-down copies of their textures, so they cost nothing more
@@ -1662,21 +1663,30 @@ layers that don't overlap, with one lit copy of a floor texture per layer, so a 
 split levels takes one and each storey over another adds one more. As on ground planes, a pool
 fades the floor toward the light's color, up to `lightPoolOpacity` (0.4 by default).
 
-Baking works out each light's shadows, so do it while the level loads: once the scene's lights
-are in, at the end of `onCreate()`, call `bakeLights()`. Otherwise it happens on the first
-frame drawn.
+Baking works out each light's shadows, which takes a while for a level with many lights (seconds
+on an Express), so do it while the level loads. If you know the scene's lights in `onLoad()`, add
+a loading step with `addLightBakeStep()`: it bakes a light a call under the loading screen.
+Otherwise call `bakeLights()` once the lights are in, at the end of `onCreate()`; that bakes them
+all at once. With neither, it happens on the first frame drawn.
 
 ```brighterscript
+override sub onLoad(loader as BGE.AssetLoader, args as roAssociativeArray)
+  ' ... the level, and the lights the scene will add
+  m.level.addLightBakeStep(loader, m.lights)
+end sub
+
 override sub onCreate(args as roAssociativeArray)
-  ' ... the level, its torches and their lights
+  ' ... adds the level and the same lights
+  ' finds the pools current if the step baked them (or bakes them now, if the lights changed)
   m.level.bakeLights()
 end sub
 ```
 
 While any light casts a pool, floors are lit by ambient and directional light plus their pools
 only: a moving point light (one not marked `isStatic`, like a lantern the player carries) still
-lights walls, ceilings and figures, but not floors. Moving a static light rebuilds every pool, so
-keep lights that move unmarked. Lights loaded from a level file (`getLights()`) are static.
+lights walls, ceilings and figures, but not floors. Moving a static light, or changing its color
+or intensity (a flicker), rebuilds every pool, so keep lights that change unmarked. A static light
+in no room casts no pools. Lights loaded from a level file (`getLights()`) are static.
 
 **Things in rooms.** Every drawable belongs to a room (`Drawable.room`) and draws with it: after
 the farther rooms and before the nearer ones, sorted among that room's other drawables as usual,
