@@ -1639,6 +1639,29 @@ walk the room behind through their own window.
 `isShaded` lights walls along their length and each room's floor and ceiling at its centre;
 `color` tints everything.
 
+**Light pools on floors.** A torch should light the flagstones around it, not the whole room. Mark
+a point light that never moves `isStatic`, give it a `range`, and it casts a pool of light on the
+floor of the room it's in:
+
+```brighterscript
+torch = new BGE.PointLight(BGE.Math.VectorOps.create(400, 100, -500), 300, &hFF9440, 1.6)
+torch.isStatic = true
+m.addLight(torch)
+```
+
+The pools are baked into the floors' top-down copies of their textures, so they cost nothing more
+while the camera stands still or walks, and about a draw per pool when it turns. Each pool stops
+at its own room's walls rather than showing through into the room next door, and rooms whose
+floors overlap seen from above (a storey over another) keep apart: the rooms are sorted into
+layers that don't overlap, with one lit copy of a floor texture per layer, so a level of steps and
+split levels takes one and each storey over another adds one more. As on ground planes, a pool
+fades the floor toward the light's color, up to `lightPoolOpacity` (0.4 by default).
+
+While any light casts a pool, floors are lit by ambient and directional light plus their pools
+only: a moving point light (one not marked `isStatic`, like a lantern the player carries) still
+lights walls, ceilings and figures, but not floors. Moving a static light rebuilds every pool, so
+keep lights that move unmarked. Lights loaded from a level file (`getLights()`) are static.
+
 **Things in rooms.** Every drawable belongs to a room (`Drawable.room`) and draws with it: after
 the farther rooms and before the nearer ones, sorted among that room's other drawables as usual,
 so a door frame or a ledge in front cuts a figure off and a floor in front hides its feet. While

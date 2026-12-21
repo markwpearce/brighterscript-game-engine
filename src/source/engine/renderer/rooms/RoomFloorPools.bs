@@ -1,0 +1,349 @@
+import "../../../math/math.bs"
+import "../../../math/vector.bs"
+import "../lighting/Lighting.bs"
+import "../lighting/LightPoolGradients.bs"
+import "RoomLevel.bs"
+
+namespace BGE
+
+  ' One static light's pool on its room's floor, for BGE.RoomSurfaceTexture: a square of the
+  ' floor seen from above (x along world +x, y along world +z), cut to the room's outline.
+  interface RoomFloorPool extends roAssociativeArray
+    ' world x and z of its square's corner nearest -x, -z, and the world units it covers each way
+    x as float
+    z as float
+    size as float
+    ' the pool's disc, cut to the room (a pixel per region pixel across `size`)
+    region as roRegion
+    ' kept with region: a cut disc's own bitmap, or invalid for a shared gradient
+    bmp as dynamic
+    rgba as integer
+  end interface
+
+  ' Where a shaded BGE.DrawableRoomLevel's floors take their static lights' pools from: rooms
+  ' sorted into layers that never overlap seen from above, so one top-down texture per floor
+  ' texture and layer holds every pool in it, each cut to its own room. Steps and split levels
+  ' share a layer; a storey over another takes the next.
+  class RoomFloorPools
+
+    ' Per room, its layer (see computeLayers())
+    roomLayer = [] as integer[]
+    ' Per room, which lit floor texture it reads: "" for none (no texture, or no pool mode),
+    ' "lit" for the layer-wide one with no pools in it, "lit<layer>" for its layer's
+    roomVariant = [] as string[]
+    ' Lit floor texture key (texture name @ tile size # variant) to its pools
+    variantPools = {} as roAssociativeArray
+    ' Bumped each time the pools change
+    version as integer = 0
+    ' Pools made last update(), and how many of them had to be cut to their room
+    poolCount as integer = 0
+    cutCount as integer = 0
+
+    private layersFor as integer = -1
+    private signature = [] as object[]
+    private gradients as BGE.LightPoolGradients = invalid
+    private up as BGE.Math.Vector
+    private floorPoint as BGE.Math.Vector
+
+    sub new()
+      m.up = BGE.Math.VectorOps.create(0, 1, 0)
+      m.floorPoint = BGE.Math.VectorOps.create(0, 0, 0)
+    end sub
+
+    ' The static ranged point lights in `lights` (BGE.Lighting.isPoolLight() and isStatic).
+    '
+    ' @param {BGE.Lighting.PreparedLight[]} lights
+    ' @return {BGE.Lighting.PreparedLight[]}
+    function staticPoolLights(lights as BGE.Lighting.PreparedLight[]) as BGE.Lighting.PreparedLight[]
+      found = [] as BGE.Lighting.PreparedLight[]
+      for each light in lights
+        if light.isStatic and BGE.Lighting.isPoolLight(light)
+          found.push(light)
+        end if
+      end for
+      return found
+    end function
+
+    ' The lit floor texture key for a texture name, tile size and variant.
+    '
+    ' @param {string} name
+    ' @param {float} tileSize
+    ' @param {string} variant
+    ' @return {string}
+    function textureKey(name as string, tileSize as float, variant as string) as string
+      return name + "@" + tileSize.toStr() + "#" + variant
+    end function
+
+    ' Sorts the rooms into layers, each the lowest whose rooms it doesn't overlap seen from above
+    ' (edges touching don't count). Kept until the level's room count changes.
+    '
+    ' @param {BGE.RoomLevel} level
+    sub computeLayers(level as BGE.RoomLevel)
+      count = level.rooms.count()
+      if m.layersFor = count and m.roomLayer.count() = count
+        return
+      end if
+      m.layersFor = count
+      layers = [] as integer[]
+      tolerance = level.joinTolerance
+      for r = 0 to count - 1
+        layer = 0
+        placed = false
+        while not placed
+          placed = true
+          for other = 0 to r - 1
+            if layers[other] = layer and m.overlapInPlan(level, r, other, tolerance)
+              placed = false
+            end if
+          end for
+          if not placed
+            layer++
+          end if
+        end while
+        layers.push(layer)
+      end for
+      m.roomLayer = layers
+    end sub
+
+    ' Whether two convex rooms overlap seen from above by more than `tolerance` (separating axes).
+    private function overlapInPlan(level as BGE.RoomLevel, a as integer, b as integer, tolerance as float) as boolean
+      if level.roomMinX[a] >= level.roomMaxX[b] - tolerance or level.roomMinX[b] >= level.roomMaxX[a] - tolerance
+        return false
+      end if
+      if level.roomMinZ[a] >= level.roomMaxZ[b] - tolerance or level.roomMinZ[b] >= level.roomMaxZ[a] - tolerance
+        return false
+      end if
+      outlineA = level.rooms[a].outline
+      outlineB = level.rooms[b].outline
+      for each outline in [outlineA, outlineB]
+        n = outline.count()
+        for i = 0 to n - 1
+          p = outline[i]
+          q = outline[(i + 1) mod n]
+          nx = q.z - p.z
+          nz = p.x - q.x
+          length = Sqr(nx * nx + nz * nz)
+          if length > 0
+            nx = nx / length
+            nz = nz / length
+            minA = 1.0e30
+            maxA = -1.0e30
+            for each v in outlineA
+              d = v.x * nx + v.z * nz
+              minA = BGE.Math.Min(minA, d)
+              maxA = BGE.Math.Max(maxA, d)
+            end for
+            minB = 1.0e30
+            maxB = -1.0e30
+            for each v in outlineB
+              d = v.x * nx + v.z * nz
+              minB = BGE.Math.Min(minB, d)
+              maxB = BGE.Math.Max(maxB, d)
+            end for
+            if minA >= maxB - tolerance or minB >= maxA - tolerance
+              return false
+            end if
+          end if
+        end for
+      end for
+      return true
+    end function
+
+    ' Brings the pools up to date for these lights; true if they changed (version bumped). Only
+    ' static lights count, so a moving light changing doesn't make them again.
+    '
+    ' @param {BGE.RoomLevel} level
+    ' @param {BGE.Lighting.PreparedLight[]} lights every prepared light
+    ' @param {float} opacity the most a pool covers the floor (DrawableRoomLevel.lightPoolOpacity)
+    ' @param {float} defaultTileSize floor tile size for rooms that don't give one
+    ' @return {boolean}
+    function update(level as BGE.RoomLevel, lights as BGE.Lighting.PreparedLight[], opacity as float, defaultTileSize as float) as boolean
+      poolLights = m.staticPoolLights(lights)
+      signature = [opacity, defaultTileSize, level.rooms.count()] as object[]
+      for each light in poolLights
+        signature.append([light.position.x, light.position.y, light.position.z, light.range, light.r, light.g, light.b])
+      end for
+      if BGE.Lighting.isSameLightingSignature(signature, m.signature)
+        return false
+      end if
+      m.signature = signature
+      m.version++
+      m.computeLayers(level)
+      count = level.rooms.count()
+      ' pools per room first: a texture and layer with none reads the shared "lit" texture
+      roomPools = [] as object[]
+      for r = 0 to count - 1
+        roomPools.push(invalid)
+      end for
+      m.poolCount = 0
+      m.cutCount = 0
+      if invalid = m.gradients
+        m.gradients = new BGE.LightPoolGradients()
+      end if
+      for each light in poolLights
+        p = light.position
+        r = level.findRoom(p.x, p.y, p.z)
+        if r >= 0
+          pool = m.makePool(level, r, light, opacity)
+          if invalid <> pool
+            if invalid = roomPools[r]
+              roomPools[r] = [] as BGE.RoomFloorPool[]
+            end if
+            roomPools[r].push(pool)
+            m.poolCount++
+          end if
+        end if
+      end for
+      variantPools = {}
+      variants = [] as string[]
+      for r = 0 to count - 1
+        variants.push("")
+      end for
+      ' every pool under its room's texture and layer
+      for r = 0 to count - 1
+        name = level.rooms[r].floorTexture ?? "" ' nullish-ok: once per room per light change
+        if name <> "" and invalid <> roomPools[r]
+          key = m.textureKey(name, level.rooms[r].floorTileSize ?? defaultTileSize, "lit" + m.roomLayer[r].toStr()) ' nullish-ok: once per room per light change
+          if invalid = variantPools[key]
+            variantPools[key] = [] as BGE.RoomFloorPool[]
+          end if
+          variantPools[key].append(roomPools[r])
+        end if
+      end for
+      for r = 0 to count - 1
+        name = level.rooms[r].floorTexture ?? "" ' nullish-ok: once per room per light change
+        if name <> ""
+          variant = "lit" + m.roomLayer[r].toStr()
+          if invalid = variantPools[m.textureKey(name, level.rooms[r].floorTileSize ?? defaultTileSize, variant)] ' nullish-ok: once per room per light change
+            variant = "lit"
+          end if
+          variants[r] = variant
+        end if
+      end for
+      m.roomVariant = variants
+      m.variantPools = variantPools
+      return true
+    end function
+
+    ' The pools for a lit floor texture key (empty for one with none).
+    '
+    ' @param {string} key
+    ' @return {BGE.RoomFloorPool[]}
+    function getPools(key as string) as BGE.RoomFloorPool[]
+      pools = m.variantPools[key]
+      if invalid = pools
+        return [] as BGE.RoomFloorPool[]
+      end if
+      return pools
+    end function
+
+    ' A light's pool on room r's floor, cut to the room; invalid if it doesn't reach the floor.
+    private function makePool(level as BGE.RoomLevel, r as integer, light as BGE.Lighting.PreparedLight, opacity as float) as dynamic
+      m.floorPoint.y = level.roomFloor[r]
+      found = BGE.Lighting.getPlaneLightPools([light], m.floorPoint, m.up)
+      if found.count() = 0
+        return invalid
+      end if
+      pool = found[0]
+      rgba = BGE.Lighting.getLightPoolRGBA(pool, opacity)
+      if rgba = 0
+        return invalid
+      end if
+      gradient = m.gradients.get(pool.heightRatio)
+      if invalid = gradient
+        return invalid
+      end if
+      cx = pool.center.x
+      cz = pool.center.z
+      radius = pool.radius
+      result = {x: cx - radius, z: cz - radius, size: 2 * radius, region: gradient, bmp: invalid, rgba: rgba} as BGE.RoomFloorPool
+      outline = level.rooms[r].outline
+      if m.circleInside(outline, cx, cz, radius)
+        return result
+      end if
+      cut = m.cutToRoom(outline, gradient, result)
+      if invalid <> cut
+        result.bmp = cut
+        result.region = CreateObject("roRegion", cut, 0, 0, cut.GetWidth(), cut.GetHeight())
+        m.cutCount++
+      end if
+      return result
+    end function
+
+    ' Whether a circle lies wholly inside a convex outline (its centre is inside it).
+    private function circleInside(outline as BGE.Math.Vector[], cx as float, cz as float, radius as float) as boolean
+      n = outline.count()
+      for i = 0 to n - 1
+        p = outline[i]
+        q = outline[(i + 1) mod n]
+        ex = q.x - p.x
+        ez = q.z - p.z
+        length = Sqr(ex * ex + ez * ez)
+        if length > 0
+          if Abs((cx - p.x) * ez - (cz - p.z) * ex) / length < radius
+            return false
+          end if
+        end if
+      end for
+      return true
+    end function
+
+    ' A copy of the pool's disc holding only its pixels inside the outline, a row at a time
+    ' (drawn onto a clear bitmap: clearing pixels with blending off isn't the same everywhere);
+    ' invalid if it couldn't be made (the pool then spills past the room).
+    private function cutToRoom(outline as BGE.Math.Vector[], gradient as roRegion, pool as BGE.RoomFloorPool) as dynamic
+      size = gradient.GetWidth()
+      bmp = CreateObject("roBitmap", {width: size, height: size, alphaEnable: true})
+      if invalid = bmp
+        return invalid
+      end if
+      bmp.Clear(&hFFFFFF00)
+      source = gradient.GetBitmap()
+      sourceX = gradient.GetX()
+      sourceY = gradient.GetY()
+      unitsPerPx = pool.size / size
+      n = outline.count()
+      for row = 0 to size - 1
+        z = pool.z + (row + 0.5) * unitsPerPx
+        ' where the row's line crosses the outline
+        left = 1.0e30
+        right = -1.0e30
+        for i = 0 to n - 1
+          p = outline[i]
+          q = outline[(i + 1) mod n]
+          if (p.z <= z and q.z >= z) or (q.z <= z and p.z >= z)
+            if q.z = p.z
+              left = BGE.Math.Min(left, BGE.Math.Min(p.x, q.x))
+              right = BGE.Math.Max(right, BGE.Math.Max(p.x, q.x))
+            else
+              x = p.x + (z - p.z) * (q.x - p.x) / (q.z - p.z)
+              left = BGE.Math.Min(left, x)
+              right = BGE.Math.Max(right, x)
+            end if
+          end if
+        end for
+        if right >= left
+          a = cint((left - pool.x) / unitsPerPx)
+          b = cint((right - pool.x) / unitsPerPx)
+          if a < 0
+            a = 0
+          end if
+          if b > size
+            b = size
+          end if
+          if b > a
+            span = CreateObject("roRegion", source, sourceX + a, sourceY + row, b - a, 1)
+            if invalid <> span
+              bmp.DrawObject(a, row, span)
+            end if
+          end if
+        end if
+      end for
+      ' drawn from with draws still queued into it, a device never frees it (#748)
+      bmp.Finish()
+      return bmp
+    end function
+
+  end class
+
+end namespace
