@@ -195,9 +195,13 @@ at most `modelSpriteMaxPixels` across on screen:
 | ------ | ---------------------- |
 | Basic  | 100000 (always)        |
 | Low    | 100000 (always)        |
-| Medium | 100000 (always)        |
+| Medium | 240                    |
 | High   | 120                    |
 | Ultra  | 72                     |
+
+A model up close costs a few ms a frame as a mesh (an ammo box 1.4 m away in firstPerson took a
+Roku Ultra at Medium from 25.5 to 22.4 fps as a mesh; at 240 px it stays a sprite there), so Basic
+and Low, the levels low-end devices run at, always draw sprites.
 
 ## Walls
 
@@ -346,6 +350,8 @@ in up to `wallMaxSubStrips` pieces, each ending on a whole texel row placed exac
 stray about 1 / n² as far as one, and each costs a draw. Near walls nearly always need it once
 the camera pitches, so on a Roku Express (firstPerson's corridor, Medium) 2 pieces took
 35° down from 10.9 to 8.8 fps and 15° down from 17.9 to 12.7. A level camera never splits.
+A `wallMaxAffineErrorPixels` of 0 never splits either: thirdPerson sets it on every level, as
+its chase camera always looks down a little (crypt level 1 on a Roku Ultra: 19.7 to 40 fps).
 
 | Level  | `wallMaxAffineErrorPixels` | `wallMaxSubStrips` |
 | ------ | -------------------------- | ------------------ |

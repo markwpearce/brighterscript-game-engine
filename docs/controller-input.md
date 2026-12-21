@@ -170,7 +170,9 @@ delta (`BGE.FirstPersonControls` does).
   through menus). Space and Enter send `"ok"`, R `"x"`, E `"y"`, Q `"b"`, and Tab and P `"back"`.
   Keys held with Ctrl, Alt or Cmd are left to the browser.
 - **Mouse buttons.** While the mouse is captured, left click sends `"r2"` and right click `"l2"`
-  (a gamepad's triggers: fire and alt-fire in `FirstPersonControls`).
+  (a gamepad's triggers: fire and alt-fire in `FirstPersonControls`). In menus the left click
+  presses the focused button like OK (`FocusManager.isAcceptButton()` follows the layout's
+  `mouse` map), so a browser controller gamepad's R2 does too.
 
 Mouse look is a relative amount ("turn by this much"), not a stick position ("turn at this rate"),
 so it never goes through the stick path. Read it once a frame with `consumeLookDelta()`:
@@ -464,6 +466,11 @@ held until its button is released; `blockHeldActions()` does that for every held
 `onInput()` and the UI too. `game.popModal()` calls it for you, and `game.pushModal()` blocks
 the actions pressed that frame (`blockPressedActions()`) and the rest of that frame's raw input
 to pauseable entities - see [Menus and Panels](/ui-menus).
+
+To keep input from gameplay for a while without pausing it, call `game.holdInput()` and later
+`game.releaseInput()`. While held, pauseable entities get no input callbacks and every action
+reads as idle; the release then suppresses held buttons. A `BGE.Cutscene` does this for you -
+see [Cutscenes](/cutscenes).
 
 ## Simulator analog sticks
 

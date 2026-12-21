@@ -38,6 +38,7 @@ Real 2D and 3D games on a Roku: chase cameras, voxel terrain, textured 3D models
 - `GameEntity` and `GameScene` with `onCreate`, `onUpdate`, `onCollision` and `onDrawBegin`/`onDrawEnd` hooks, much like Phaser, HaxeFlixel or GameMaker. [Overview](https://markwpearce.github.io/brighterscript-game-engine/game-engine-overview)
 - Branching stories and visual novels: flags, an inventory, a backlog and a dialogue view. [Story](https://markwpearce.github.io/brighterscript-game-engine/story)
 - A retained-mode UI: menus, pause menus, sliders, text input and an on-screen keyboard, with HUD widgets for meters, banners and credits. [UI menus](https://markwpearce.github.io/brighterscript-game-engine/ui-menus) · [HUD widgets](https://markwpearce.github.io/brighterscript-game-engine/hud-widgets)
+- Cutscenes: keyframed tracks for entities, the camera and any value, with timed sounds, fades and captions, skippable. [Cutscenes](https://markwpearce.github.io/brighterscript-game-engine/cutscenes)
 - Score, lives and game-over flow, plus health, stamina and respawn helpers. [Game session](https://markwpearce.github.io/brighterscript-game-engine/game-session)
 - Save slots and profiles in the Roku registry. [Saving](https://markwpearce.github.io/brighterscript-game-engine/saving)
 - Asset loading in the background, with loading screens, and an engine splash screen. [Loading assets](https://markwpearce.github.io/brighterscript-game-engine/loading-assets) · [Splash screen](https://markwpearce.github.io/brighterscript-game-engine/splash-screen)

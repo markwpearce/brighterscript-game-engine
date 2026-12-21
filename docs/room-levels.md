@@ -104,7 +104,7 @@ four types; every other type is yours to read with `getObjects()`:
 | Type | Becomes | Properties |
 | --- | --- | --- |
 | `spawn` | a spawn point in `getSpawnPoints()`, named by `name` (or its `id` when it has no name) | |
-| `light` | a `BGE.PointLight` in `getLights()` | `color` (`"RRGGBB"`), `range` (metres; 0 never fades), `intensity` |
+| `light` | a static `BGE.PointLight` in `getLights()` (it pools on its room's floor) | `color` (`"RRGGBB"`), `range` (metres; 0 never fades), `intensity` |
 | `ambient` | a `BGE.AmbientLight` in `getLights()` | `color`, `intensity` (default 0.25) |
 | `exit` | a `BGE.RoomsExitArea` for its `room`, or the room at its position, in `getExitAreas()` | yours, e.g. the scene to go to |
 
