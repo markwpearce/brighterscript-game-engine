@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Builds src/levels/crypt<n>.rooms.json from the crypt's text grids (CryptLevels.bs), merging
-// open cells into as few rectangular rooms as it can. Prototype for #984's benchmark.
+// open cells into as few rectangular rooms as it can: the walls and floors CryptScene draws (#984).
+// Rerun it after editing a layout: movement and enemies still use the grid.
 // node tools/crypt-rooms.js (crypt<n>c: with ceilings)
 const fs = require('fs');
 const path = require('path');
