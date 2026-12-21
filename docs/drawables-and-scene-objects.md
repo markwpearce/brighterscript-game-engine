@@ -1629,9 +1629,10 @@ behind. Rooms no open ray reaches cost nothing. What's left of a ray's window in
 room's edges is that room's floor and ceiling, drawn DOOM style: a screen row of floor is all one
 depth, so each run of rays sharing a row is one scaled row of a camera-aligned top-down copy of
 the texture, every `roomSurfaceRowStep` rows (see [Render quality](/render-quality)). Far off,
-where one span covers many rows of that copy, it reads a copy with those rows averaged
-(`roomSurfaceDepthMips` levels, each halving the rows), so the floor doesn't shimmer as you
-move; only the far rows each level serves are built. Rooms draw
+where one span covers more rows of that copy than it's tall, it reads a copy with those rows
+averaged (`roomSurfaceDepthMips` levels, each halving the rows): every row of the first copy
+whose rows are at least a pixel each, so detail fades out in halves rather than at a line, and
+the floor doesn't shimmer as you move; only the far rows each level serves are built. Rooms draw
 farthest first, each its floor and ceiling and then its walls, so nearer rooms cover what's
 behind. Openings stacked on one stretch of edge (a stairwell wall opening onto two floors) each
 walk the room behind through their own window.
