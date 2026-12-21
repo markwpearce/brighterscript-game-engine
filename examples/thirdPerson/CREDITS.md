@@ -25,6 +25,7 @@
 | `src/models/chapel/*` (shared with `examples/terrain`) | - | CC0 | this repo |
 | `src/models/chest/*` (`chest_closed.obj`, `chest_open.obj`, `chest.mtl`, `chest.png`; the crypt's treasure chests) | Mark Pearce | MIT (the repo's `LICENSE`) | made for this repo |
 | `src/models/chapel/textures/*` (`cross.png`, `naveWall.png`, `slate.png`, `stone.png`, `towerFace.png`; the chapel's textures, shared with `examples/terrain`) | - | CC0 | this repo |
+| `src/levels/crypt*.rooms.json` (the crypt's walls and floors, built by `tools/crypt-rooms.js` from the layouts in `Crypt/CryptLevels.bs`) | - | MIT (the repo's `LICENSE`) | made for this repo |
 | `src/sprites/crypt_wall.webp`, `crypt_floor.webp`, `crypt_alcove.webp`, `crypt_rubble.webp`, `crypt_block.webp`, `crypt_bones.webp`, `crypt_skulls.webp`, `crypt_ribs.webp` (drawn by `tools/crypt-art.py`) | - | CC0 | this repo |
 | `src/sprites/crypt_steps_down.webp`, `crypt_steps_up.webp` (painted by `tools/crypt-signs.js`) | - | CC0 | made for this repo |
 | `src/sprites/keep_door.webp`, `chapel_door.webp`, `chapel_window.webp`, `keep_banner.webp`, `keep_banner_blue.webp`, `shop_door.webp` (drawn by `tools/interior-art.py`) | - | CC0 | this repo |

@@ -17,6 +17,8 @@ import "../Audio.bs"
 import "ThirdPersonScene.bs"
 import "pkg:/source/engine/sceneFlow/SpawnPoints.bs"
 import "pkg:/source/engine/gridMaps/GridSides.bs"
+import "pkg:/source/engine/renderer/rooms/RoomLevels.bs"
+import "pkg:/source/engine/drawables/DrawableRoomLevel.bs"
 
 ' A solid on the floor: its -x, -z corner and its size, in world units
 interface CryptFootprint extends roAssociativeArray
@@ -55,6 +57,8 @@ class CryptScene extends ThirdPersonScene
   ' Seconds since the Barrow King fell (the ending's banners, then the keep), -1 before
   private endingClock as float = -1
   private showEnemies as boolean = true
+  private roomsMode as string = ""
+  private roomLevel as BGE.DrawableRoomLevel = invalid
   ' While the boss lives, a solid and a wall of spirit fire close the way down
   private sealSolidId as string = ""
   private sealInside as BGE.CharGridCell
@@ -115,23 +119,27 @@ class CryptScene extends ThirdPersonScene
     m.sealFlames = []
     m.footprints = []
     m.chest = invalid
+    m.roomLevel = invalid
     m.game.setBackgroundColor(&h000000FF)
     layout = new CryptLayout(m.levelInfo.layout)
     m.layout = layout
 
-    floorBmp = m.game.getBitmap("cryptFloor")
-    floorRegion = CreateObject("roRegion", floorBmp, 0, 0, floorBmp.GetWidth(), floorBmp.GetHeight())
-    floor = new BGE.DrawablePlane(m, floorRegion, {normal: {x: 0, y: 1, z: 0}, point: {x: 0, y: 0, z: 0}}, {
-      fillMode: BGE.PlaneFillMode.tiledImage,
-      scale: BGE.Math.VectorOps.create(m.floorTexelScale, m.floorTexelScale, 1)
-    })
-    floor.isShaded = true
-    m.addDrawable("Floor", floor)
+    ' A room level with baked torch light (#984); `rooms=ceiling` adds ceilings, `rooms=0` draws
+    ' the old grid walls and floor plane, for comparing
+    m.roomsMode = m.params.getString("rooms")
+    if m.roomsMode = ""
+      m.roomsMode = "1"
+    else if m.roomsMode = "0"
+      m.roomsMode = ""
+    end if
 
     ' Just enough cold light that unlit stone isn't pure black
     m.addLight(new BGE.AmbientLight(m.levelInfo.ambientColor, m.levelInfo.ambientIntensity))
 
     m.addWalls()
+    if invalid = m.roomLevel
+      m.addFloor()
+    end if
     for each cell in m.layout.cells
       m.addCellContents(cell)
     end for
@@ -207,6 +215,14 @@ class CryptScene extends ThirdPersonScene
     m.addUndead()
     if invalid <> m.layout.downCell and invalid <> m.boss
       m.sealWayDown(solids)
+    end if
+    if invalid <> m.roomLevel
+      ' every torch is in: bake their floor pools now, not on the first frame
+      timer = CreateObject("roTimespan")
+      pools = m.roomLevel.bakeLights()
+      if invalid <> m.perfLog
+        print "[crypt] baked"; pools; " light pools in"; timer.TotalMilliseconds(); " ms (build"; m.roomLevel.floorPools.lastBuildMs; " ms)"
+      end if
     end if
   end sub
 
@@ -296,7 +312,8 @@ class CryptScene extends ThirdPersonScene
     for i = -1 to 1
       flame = new Torch(m.game)
       offset = i * World.metres(1.6)
-      m.game.addEntity(flame, {x: doorway.x + delta[1] * offset, y: World.metres(0.2), z: doorway.z + delta[0] * offset, kind: FlameKind.spirit})
+      ' not static: they go out with the boss, which would rebake the floors in one frame
+      m.game.addEntity(flame, {x: doorway.x + delta[1] * offset, y: World.metres(0.2), z: doorway.z + delta[0] * offset, kind: FlameKind.spirit, static: false})
       m.sealFlames.push(flame)
     end for
   end sub
@@ -349,8 +366,28 @@ class CryptScene extends ThirdPersonScene
     SaveData.current().saveProgress(m.game)
   end sub
 
+  private sub addFloor()
+    floor = new BGE.DrawablePlane(m, m.wholeRegion("cryptFloor"), {normal: {x: 0, y: 1, z: 0}, point: {x: 0, y: 0, z: 0}}, {
+      fillMode: BGE.PlaneFillMode.tiledImage,
+      scale: BGE.Math.VectorOps.create(m.floorTexelScale, m.floorTexelScale, 1)
+    })
+    floor.isShaded = true
+    m.addDrawable("Floor", floor)
+  end sub
+
   ' Every wall from the same grid: one drawable however many walls there are
   private sub addWalls()
+    size = World.metres(CryptMap.CELL_METRES)
+    map = new BGE.GridWallsMap(m.levelInfo.layout, {
+      cellSize: size,
+      wallHeight: World.metres(CryptMap.WALL_METRES),
+      origin: m.layout.origin,
+      solid: {"#": "stone"}
+    })
+    m.wallsMap = map
+    if m.roomsMode <> "" and m.addRoomLevel()
+      return
+    end if
     tile = m.game.getBitmap("cryptWall")
     ' The 2 m tile three times across a cell, so texels stay square
     tilesPerCell = CryptMap.CELL_METRES / CryptMap.SEGMENT_METRES
@@ -360,18 +397,34 @@ class CryptScene extends ThirdPersonScene
     end for
     bmp.Finish()
     region = CreateObject("roRegion", bmp, 0, 0, bmp.GetWidth(), bmp.GetHeight())
-    size = World.metres(CryptMap.CELL_METRES)
-    map = new BGE.GridWallsMap(m.levelInfo.layout, {
-      cellSize: size,
-      wallHeight: World.metres(CryptMap.WALL_METRES),
-      origin: m.layout.origin,
-      solid: {"#": "stone"}
-    })
-    m.wallsMap = map
     ' Torches hang just off a wall, so their own wall is lit edge-on; wrap lets it glow
     walls = new BGE.DrawableGridWalls(m, map, {stone: region}, {isShaded: true, lightWrap: 0.5, castsFogSilhouette: true})
     m.addDrawable("Walls", walls)
   end sub
+
+  ' The walls and floors as a room level (levels/crypt<n>.rooms.json, from tools/crypt-rooms.js),
+  ' false if its file won't load
+  private function addRoomLevel() as boolean
+    file = `pkg:/levels/crypt${m.level.toStr()}.rooms.json`
+    if m.roomsMode = "ceiling"
+      file = `pkg:/levels/crypt${m.level.toStr()}c.rooms.json`
+    end if
+    ' the scene's loaded images, so fromFile doesn't decode them again
+    textures = {stone: m.wholeRegion("cryptWall"), flags: m.wholeRegion("cryptFloor")}
+    level = BGE.RoomLevels.fromFile(file, {textures: textures})
+    if invalid = level
+      return false
+    end if
+    rooms = new BGE.DrawableRoomLevel(m, level.rooms, level.textures, {level: level, isShaded: true, lightWrap: 0.5, castsFogSilhouette: true})
+    m.addDrawable("Walls", rooms)
+    m.roomLevel = rooms
+    return true
+  end function
+
+  private function wholeRegion(name as string) as roRegion
+    bmp = m.game.getBitmap(name)
+    return CreateObject("roRegion", bmp, 0, 0, bmp.GetWidth(), bmp.GetHeight())
+  end function
 
   ' Torches, props and doorways for one floor cell
   private sub addCellContents(cell as BGE.CharGridCell)
@@ -549,6 +602,7 @@ class CryptScene extends ThirdPersonScene
     super.onDestroy()
     m.sealFlames = []
     m.chest = invalid
+    m.roomLevel = invalid
   end sub
 
   ' Start over: the undead back in their places and asleep
