@@ -1,0 +1,285 @@
+import "pkg:/source/testing/PixelReadback.spec.bs"
+import "../../../math/vector.bs"
+import "../lighting/Light.bs"
+import "../lighting/Lighting.bs"
+import "RoomFloorPools.bs"
+import "RoomLevel.bs"
+
+namespace tests
+
+  @suite("BGE.RoomFloorPools")
+  class RoomFloorPoolsTests extends rooibos.BaseTestSuite
+
+    private function v(x as float, y as float, z as float) as BGE.Math.Vector
+      return BGE.Math.VectorOps.create(x, y, z)
+    end function
+
+    ' x to x + width, z down to z - depth (clockwise from above, as the renderer specs' rooms)
+    private function room(x as float, z as float, width as float, depth as float, floor as float, ceiling as float) as BGE.Room
+      return {
+        outline: [m.v(x, 0, z), m.v(x + width, 0, z), m.v(x + width, 0, z - depth), m.v(x, 0, z - depth)],
+        floor: floor,
+        ceiling: ceiling,
+        floorTexture: "floor"
+      }
+    end function
+
+    private function torch(x as float, y as float, z as float, isStatic = true as boolean) as BGE.PointLight
+      light = new BGE.PointLight(m.v(x, y, z), 300, &hFFAA55, 1.0)
+      light.isStatic = isStatic
+      return light
+    end function
+
+    private function update(pools as BGE.RoomFloorPools, level as BGE.RoomLevel, lights as BGE.Light[]) as boolean
+      return pools.update(level, BGE.Lighting.prepareLights(lights), 0.5, 64)
+    end function
+
+    @describe("layers")
+
+    @it("keeps rooms side by side in one layer, whatever their floor heights (steps)")
+    function _()
+      level = new BGE.RoomLevel([m.room(0, 0, 400, 400, 0, 200), m.room(400, 0, 400, 400, 32, 200), m.room(800, 0, 400, 400, 64, 220)])
+      pools = new BGE.RoomFloorPools()
+      pools.computeLayers(level)
+      m.assertEqual("0,0,0", m.joined(pools.roomLayer))
+    end function
+
+    @it("puts a room over another in the next layer")
+    function _()
+      level = new BGE.RoomLevel([m.room(0, 0, 400, 400, 0, 200), m.room(100, -100, 200, 200, 300, 500), m.room(400, 0, 400, 400, 0, 200)])
+      pools = new BGE.RoomFloorPools()
+      pools.computeLayers(level)
+      m.assertEqual("0,1,0", m.joined(pools.roomLayer))
+    end function
+
+    @describe("pools")
+
+    @it("pools a static light on its own room's floor, uncut while it's clear of the walls")
+    function _()
+      level = new BGE.RoomLevel([m.room(0, 0, 800, 800, 0, 200)])
+      pools = new BGE.RoomFloorPools()
+      m.assertTrue(m.update(pools, level, [m.torch(400, 100, -400)]))
+      m.assertEqual(1, pools.poolCount)
+      m.assertEqual(0, pools.cutCount)
+      list = pools.getPools(pools.textureKey("floor", 64, "lit0"))
+      m.assertEqual(1, list.count())
+      ' radius sqrt(300^2 - 100^2)
+      radius = Sqr(300 * 300 - 100 * 100)
+      m.assertTrue(Abs(list[0].x - (400 - radius)) < 0.01)
+      m.assertTrue(Abs(list[0].z - (-400 - radius)) < 0.01)
+      m.assertTrue(Abs(list[0].size - 2 * radius) < 0.01)
+      m.assertInvalid(list[0].bmp)
+      m.assertEqual("lit0", pools.roomVariant[0])
+    end function
+
+    @it("spills through an open edge onto the next room's floor, cut to each room")
+    function _()
+      level = new BGE.RoomLevel([m.room(0, 0, 800, 800, 0, 200), m.room(800, 0, 400, 800, 0, 200)])
+      pools = new BGE.RoomFloorPools()
+      m.update(pools, level, [m.torch(798, 100, -400)])
+      m.assertEqual(2, pools.poolCount)
+      m.assertEqual(2, pools.cutCount)
+      list = pools.getPools(pools.textureKey("floor", 64, "lit0"))
+      m.assertEqual(2, list.count())
+      m.assertTrue(m.alphaAt(list[0], 790, -400) > 0, "own room, beside the light")
+      m.assertEqual(0, m.alphaAt(list[0], 850, -400), "own pool stops at its room")
+      m.assertTrue(m.alphaAt(list[1], 850, -400) > 0, "next room, through the opening")
+      m.assertEqual(0, m.alphaAt(list[1], 790, -400), "next room's pool stops at it")
+    end function
+
+    @it("stops at a solid wall between rooms")
+    function _()
+      ' not touching, so walled on both sides
+      level = new BGE.RoomLevel([m.room(0, 0, 400, 400, 0, 200), m.room(410, 0, 400, 400, 0, 200)])
+      pools = new BGE.RoomFloorPools()
+      m.update(pools, level, [m.torch(398, 100, -200)])
+      m.assertEqual(1, pools.poolCount)
+    end function
+
+    @it("leaves floor round a corner dark, lighting only what the light sees through the opening")
+    function _()
+      ' a corridor off the hall's corner: the hall's east edge is wall down to z -300, then opens
+      level = new BGE.RoomLevel([m.room(0, 0, 400, 400, 0, 200), m.room(400, -300, 400, 100, 0, 200)])
+      pools = new BGE.RoomFloorPools()
+      m.update(pools, level, [m.torch(390, 100, -250)])
+      m.assertEqual(2, pools.poolCount)
+      corridor = pools.getPools(pools.textureKey("floor", 64, "lit0"))[1]
+      m.assertTrue(m.alphaAt(corridor, 410, -390) > 0, "seen through the opening")
+      m.assertEqual(0, m.alphaAt(corridor, 520, -330), "behind the hall's wall")
+    end function
+
+    @it("doesn't light a floor under the light's own floor")
+    function _()
+      level = new BGE.RoomLevel([m.room(0, 0, 800, 800, 0, 200), m.room(200, -200, 400, 400, 300, 600)])
+      pools = new BGE.RoomFloorPools()
+      lamp = m.torch(400, 400, -400)
+      lamp.range = 500
+      m.update(pools, level, [lamp])
+      m.assertEqual(1, pools.poolCount)
+      m.assertEqual("lit1", pools.roomVariant[1])
+    end function
+
+    @it("doesn't light a floor under another room's floor, reached past the light's own")
+    function _()
+      ' a hall, a room off it at the same height, and a cellar under that room
+      level = new BGE.RoomLevel([m.room(0, 0, 400, 400, 0, 200), m.room(400, 0, 400, 400, 0, 200), m.room(400, 0, 400, 400, -300, 0)])
+      pools = new BGE.RoomFloorPools()
+      lamp = m.torch(390, 100, -200)
+      lamp.range = 500
+      m.update(pools, level, [lamp])
+      m.assertEqual(2, pools.poolCount)
+      m.assertEqual("lit", pools.roomVariant[2])
+    end function
+
+    @it("doesn't light a lower floor from a light on its own room's floor")
+    function _()
+      ' a step down beside the light's room
+      level = new BGE.RoomLevel([m.room(0, 0, 400, 400, 0, 200), m.room(400, 0, 400, 400, -100, 200)])
+      pools = new BGE.RoomFloorPools()
+      m.update(pools, level, [m.torch(390, 0, -200)])
+      m.assertEqual(0, pools.poolCount)
+      m.assertEqual(1, pools.placedCount, "the light was placed")
+    end function
+
+    @it("culls walls without changing a pool")
+    function _()
+      ' a window with a sill and lintel, steps up and down, a room touching two others in part,
+      ' and a storey over the hall
+      hall = m.room(0, 0, 400, 400, 0, 200)
+      hall.edges = [invalid, {openingBottom: 60, openingTop: 140}, invalid, invalid]
+      rooms = [hall, m.room(400, 0, 400, 400, 40, 200), m.room(0, -400, 400, 300, -60, 200), m.room(400, -400, 200, 200, 0, 200), m.room(100, -100, 200, 200, 250, 450)]
+      lights = [m.torch(200, 150, -200), m.torch(390, 120, -50), m.torch(600, 180, -300), m.torch(200, 100, -550), m.torch(500, 100, -500), m.torch(200, 350, -200)]
+      for each light in lights
+        light.range = 500
+      end for
+      culled = new BGE.RoomFloorPools()
+      m.update(culled, new BGE.RoomLevel(rooms), lights)
+      full = new BGE.RoomFloorPools()
+      full.cullsWalls = false
+      m.update(full, new BGE.RoomLevel(rooms), lights)
+      m.assertTrue(culled.cutCount > 3, "enough cut pools to compare")
+      m.assertEqual(full.poolCount, culled.poolCount)
+      m.assertEqual(full.cutCount, culled.cutCount)
+      m.assertEqual(m.describePools(full), m.describePools(culled))
+    end function
+
+    @it("builds a light a step, keeping the pools in use until it's done")
+    function _()
+      level = new BGE.RoomLevel([m.room(0, 0, 800, 800, 0, 200)])
+      pools = new BGE.RoomFloorPools()
+      m.update(pools, level, [m.torch(200, 100, -200)])
+      version = pools.version
+      lights = BGE.Lighting.prepareLights([m.torch(200, 100, -200), m.torch(600, 100, -600)])
+      m.assertTrue(pools.beginBuild(level, lights, 0.5, 64))
+      m.assertFalse(pools.buildStep(), "one light made, one to go")
+      m.assertTrue(pools.isBuilding())
+      m.assertEqual(1, pools.poolCount, "the old pools still in use")
+      m.assertEqual(version, pools.version)
+      m.assertTrue(pools.buildStep())
+      m.assertFalse(pools.isBuilding())
+      m.assertEqual(2, pools.poolCount)
+      m.assertEqual(version + 1, pools.version)
+      m.assertFalse(pools.beginBuild(level, lights, 0.5, 64), "already current")
+    end function
+
+    @it("finishes a build under way when updated for the same lights")
+    function _()
+      level = new BGE.RoomLevel([m.room(0, 0, 800, 800, 0, 200)])
+      pools = new BGE.RoomFloorPools()
+      lights = [m.torch(200, 100, -200), m.torch(600, 100, -600)] as BGE.Light[]
+      pools.beginBuild(level, BGE.Lighting.prepareLights(lights), 0.5, 64)
+      pools.buildStep()
+      m.assertTrue(m.update(pools, level, lights))
+      m.assertEqual(2, pools.poolCount)
+      m.assertEqual(1, pools.version)
+      m.assertFalse(m.update(pools, level, lights))
+    end function
+
+    @it("counts only the lights placed in a room")
+    function _()
+      level = new BGE.RoomLevel([m.room(0, 0, 800, 800, 0, 200)])
+      pools = new BGE.RoomFloorPools()
+      m.update(pools, level, [m.torch(5000, 100, -400)])
+      m.assertEqual(0, pools.placedCount)
+      m.update(pools, level, [m.torch(5000, 100, -400), m.torch(400, 100, -400)])
+      m.assertEqual(1, pools.placedCount)
+    end function
+
+    @it("gives rooms in a layer with no pools the shared lit texture")
+    function _()
+      level = new BGE.RoomLevel([m.room(0, 0, 400, 400, 0, 200), m.room(100, -100, 200, 200, 300, 500)])
+      pools = new BGE.RoomFloorPools()
+      m.update(pools, level, [m.torch(200, 100, -50)])
+      m.assertEqual("lit0", pools.roomVariant[0])
+      m.assertEqual("lit", pools.roomVariant[1])
+    end function
+
+    @it("ignores moving lights, and lights out of reach of the floor or in no room")
+    function _()
+      level = new BGE.RoomLevel([m.room(0, 0, 800, 800, 0, 200)])
+      pools = new BGE.RoomFloorPools()
+      m.update(pools, level, [m.torch(400, 100, -400, false), m.torch(400, 150, -400, true), m.torch(5000, 100, -400)])
+      ' only the second: 150 up, inside its 300 range
+      m.assertEqual(1, pools.poolCount)
+      high = m.torch(400, 199, -400)
+      high.range = 150
+      m.update(pools, level, [high])
+      m.assertEqual(0, pools.poolCount)
+    end function
+
+    @it("keeps the pools while only moving lights change")
+    function _()
+      level = new BGE.RoomLevel([m.room(0, 0, 800, 800, 0, 200)])
+      pools = new BGE.RoomFloorPools()
+      lantern = m.torch(100, 100, -100, false)
+      torch = m.torch(400, 100, -400)
+      lights = [torch, lantern] as BGE.Light[]
+      m.assertTrue(m.update(pools, level, lights))
+      version = pools.version
+      lantern.position = m.v(300, 100, -300)
+      m.assertFalse(m.update(pools, level, lights))
+      m.assertEqual(version, pools.version)
+      torch.position = m.v(410, 100, -400)
+      m.assertTrue(m.update(pools, level, lights))
+      m.assertEqual(version + 1, pools.version)
+    end function
+
+    ' A pool's alpha at a world point (x, z)
+    private function alphaAt(pool as BGE.RoomFloorPool, x as float, z as float) as integer
+      bmp = pool.bmp
+      m.assertNotInvalid(bmp, "the pool was cut")
+      size = bmp.GetWidth()
+      col = Int((x - pool.x) / pool.size * size)
+      row = Int((z - pool.z) / pool.size * size)
+      return tests.readPixels(bmp, col, row, 1, 1)[3]
+    end function
+
+    ' Every pool's place, colour and (cut ones) pixels, by texture key.
+    private function describePools(pools as BGE.RoomFloorPools) as string
+      keys = pools.variantPools.Keys()
+      keys.Sort()
+      parts = [] as string[]
+      for each key in keys
+        for each pool in pools.getPools(key)
+          pixels = "whole"
+          if invalid <> pool.bmp
+            bmp = pool.bmp as roBitmap
+            pixels = tests.readPixels(bmp, 0, 0, bmp.GetWidth(), bmp.GetHeight()).ToHexString()
+          end if
+          parts.push(key + " " + pool.x.toStr() + "," + pool.z.toStr() + "," + pool.size.toStr() + "," + pool.rgba.toStr() + " " + pixels)
+        end for
+      end for
+      return parts.join(chr(10))
+    end function
+
+    private function joined(values as integer[]) as string
+      parts = [] as string[]
+      for each value in values
+        parts.push(value.toStr())
+      end for
+      return parts.join(",")
+    end function
+
+  end class
+
+end namespace

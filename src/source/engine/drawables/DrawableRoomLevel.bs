@@ -1,6 +1,10 @@
 import "../../math/vector.bs"
 import "../GameEntity.bs"
 import "../renderer/Renderer.bs"
+import "../loading/AssetLoader.bs"
+import "../renderer/lighting/Light.bs"
+import "../renderer/lighting/Lighting.bs"
+import "../renderer/rooms/RoomFloorPools.bs"
 import "../renderer/rooms/RoomLevel.bs"
 import "../renderer/sceneObjects/SceneObject.bs"
 import "../renderer/sceneObjects/SceneObjectRoomLevel.bs"
@@ -27,7 +31,12 @@ namespace BGE
   ' collision are the game's.
   '
   ' `isShaded` lights walls along their length and each floor and ceiling at its room's
-  ' centre; `color` tints all of it.
+  ' centre; `color` tints all of it. A ranged `PointLight` with `isStatic` set (a torch) casts
+  ' pools of light instead, on every floor it can see (its room's, and through openings the next
+  ' ones'), shadowed by walls and ledges and baked into the floor texture, so it costs nothing
+  ' more while the camera stands or moves (see `lightPoolOpacity`, and `bakeLights()` to
+  ' bake them while the level loads). While any light does, floors take only ambient and directional
+  ' light besides their pools: moving point lights still light walls and ceilings.
   '
   ' @example
   ' rooms = [
@@ -51,10 +60,18 @@ namespace BGE
     ' otherwise (floorTileSize, ceilingTileSize)
     defaultSurfaceTileSize as float = 64.0
 
+    ' How far a static light's pool covers the floor at its centre, 0-1 (ifDraw2D only blends:
+    ' a pool fades the texture toward the light's color, so keep it low enough to see through)
+    lightPoolOpacity as float = 0.4
+
     ' How wall textures fit, per axis, unless a room says otherwise (`Room.wallTextureFit`; see
     ' BGE.RoomLevel.wallTextureFit). Default none: walls stretch up and repeat along from each
     ' wall's start. Set it in `args`, or call setRooms() after changing it.
     wallTextureFit as BGE.WallTextureFitOptions
+
+    ' The static lights' floor pools, shared by every renderer it draws in; made again when the
+    ' rooms change
+    floorPools as BGE.RoomFloorPools
 
     ' @param {BGE.GameEntity} owner
     ' @param {BGE.Room[]} rooms
@@ -82,6 +99,7 @@ namespace BGE
         fit = {} as BGE.WallTextureFitOptions
       end if
       m.level = new BGE.RoomLevel(rooms, fit)
+      m.floorPools = new BGE.RoomFloorPools()
       m.segments = m.level.segments
       m.bsp = m.level.parts
       m.invalidateGeometry()
@@ -94,6 +112,7 @@ namespace BGE
     ' @param {BGE.RoomLevel} level
     sub setLevel(level as BGE.RoomLevel)
       m.level = level
+      m.floorPools = new BGE.RoomFloorPools()
       m.wallTextureFit = level.wallTextureFit
       m.segments = level.segments
       m.bsp = level.parts
@@ -142,11 +161,64 @@ namespace BGE
       return m.level.rooms.count()
     end function
 
+    ' Bakes the static lights' floor pools as a loading step, a light a call, so a level with
+    ' many doesn't stall a frame: the scene's lights (as it will add them) must be known in
+    ' `onLoad()`. The first draw (or bakeLights()) then finds them current, unless the lights
+    ' or this level's shading fields change before it.
+    '
+    ' @param {BGE.AssetLoader} loader the scene's, in `onLoad()`
+    ' @param {BGE.Light[]} lights every light the scene will add
+    ' @return {boolean} true if a step was added (false if not shaded or no static lights pool)
+    function addLightBakeStep(loader as BGE.AssetLoader, lights as BGE.Light[]) as boolean
+      if not m.isShaded
+        return false
+      end if
+      prepared = BGE.Lighting.prepareLights(lights)
+      count = m.floorPools.staticPoolLights(prepared).count()
+      if count = 0 or not m.floorPools.beginBuild(m.level, prepared, m.lightPoolOpacity, m.defaultSurfaceTileSize)
+        return false
+      end if
+      loader.addStep(BGE.bakeFloorPoolsStep, m.floorPools, count)
+      return true
+    end function
+
+    ' Bakes the level's static lighting now, instead of on the first frame drawn: today the
+    ' static lights' pools on the floors. Call it once the scene's lights are in (the end of
+    ' `onCreate()`), so the work happens while the level loads rather than as it first shows.
+    '
+    ' @param {BGE.Renderer} [rendererObj=invalid] the renderer it draws in (default the game's)
+    ' @return {integer} the floor pools made (0 if not shaded, no static lights, or not in that renderer)
+    function bakeLights(rendererObj = invalid as dynamic) as integer
+      if invalid = rendererObj
+        game = m.getGame()
+        if invalid = game
+          return 0
+        end if
+        rendererObj = game.canvas.renderer
+      end if
+      renderer = rendererObj as BGE.Renderer
+      made = 0
+      for each sceneObj in m.getSceneObjects()
+        if renderer.getSceneObjectIndexById(sceneObj.id) >= 0
+          made += (sceneObj as SceneObjectRoomLevel).bakeLights(renderer)
+        end if
+      end for
+      return made
+    end function
+
     override function addToRenderer(rendererObj as Renderer) as BGE.SceneObject
       sceneObj = new SceneObjectRoomLevel(m.getSceneObjectName("rooms"), m)
       return m.addSceneObjectToRenderer(sceneObj, rendererObj)
     end function
 
   end class
+
+  ' A loading step: the next light's floor pools (see DrawableRoomLevel.addLightBakeStep()).
+  '
+  ' @param {BGE.RoomFloorPools} pools
+  ' @return {boolean} true once every light's are made
+  function bakeFloorPoolsStep(pools as BGE.RoomFloorPools) as boolean
+    return pools.buildStep()
+  end function
 
 end namespace

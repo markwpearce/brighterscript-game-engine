@@ -3,6 +3,7 @@ import "../../../utils/colors.bs"
 import "../../drawables/DrawableRoomLevel.bs"
 import "../cameras/Camera3d.bs"
 import "../lighting/Lighting.bs"
+import "../rooms/RoomFloorPools.bs"
 import "../rooms/RoomLevel.bs"
 import "../rooms/RoomSurfaces.bs"
 import "../rooms/RoomSurfaceTexture.bs"
@@ -42,6 +43,18 @@ namespace BGE
     ' Per room, its first visit this frame (see drawPieces())
     private roomFirstVisit = [] as integer[]
     private shadeKey as string = ""
+    ' Static lights' pools (see DrawableRoomLevel): whether floors read lit textures this
+    ' frame, the tint and draw color those take, and a version bumped when either changes
+    floorPools as BGE.RoomFloorPools
+    private poolMode as boolean = false
+    private poolsVersion as integer = -1
+    private litTint as integer = &hFFFFFFFF
+    private litRgba as integer = &hFFFFFFFF
+    private litVersion as integer = 0
+    ' Per room, its lit floor texture and that texture's pools (resolved on first use)
+    private roomLitTexture = [] as dynamic[]
+    private roomLitPools = [] as dynamic[]
+    private litResolved = [] as boolean[]
     private shadePointRoom as BGE.Math.Vector
     private upNormal as BGE.Math.Vector
     private downNormal as BGE.Math.Vector
@@ -149,8 +162,20 @@ namespace BGE
         runEnd = view.visitFloorRunEnd[v]
         if runEnd > runFirst
           tex = m.roomTextures[r * 2]
+          rgba = roomRgba[r * 2]
+          if m.poolMode
+            if not m.litResolved[r]
+              m.resolveLitTexture(r)
+            end if
+            lit = m.roomLitTexture[r]
+            if invalid <> lit
+              lit.setLighting(m.litTint, m.roomLitPools[r], m.litVersion)
+              tex = lit
+              rgba = m.litRgba
+            end if
+          end if
           if invalid <> tex and surfaces.prepareTexture(tex, maxPixels, finish)
-            surfaceDraws += surfaces.drawRuns(draw2d, view, false, runFirst, runEnd, level.roomFloor[r], tex, roomRgba[r * 2], fadeStart)
+            surfaceDraws += surfaces.drawRuns(draw2d, view, false, runFirst, runEnd, level.roomFloor[r], tex, rgba, fadeStart)
           end if
         end if
         runFirst = view.visitCeilingRunFirst[v]
@@ -203,7 +228,16 @@ namespace BGE
       m.roomRgba = []
       m.roomShadeValid = []
       m.roomFirstVisit = []
+      m.roomLitTexture = []
+      m.roomLitPools = []
+      m.litResolved = []
+      m.floorPools = m.drawable.floorPools
+      m.poolsVersion = -1
+      m.poolMode = false
       for r = 0 to count - 1
+        m.roomLitTexture.push(invalid)
+        m.roomLitPools.push(invalid)
+        m.litResolved.push(false)
         m.roomTextures.push(invalid)
         m.roomTextures.push(invalid)
         m.texturesResolved.push(false)
@@ -230,15 +264,83 @@ namespace BGE
       m.texturesResolved[r] = true
     end sub
 
+    ' Bakes the static lighting now (see DrawableRoomLevel.bakeLights()); returns the floor
+    ' pools made. The first draw then finds them current.
+    '
+    ' @param {BGE.Renderer} rendererObj
+    ' @return {integer}
+    function bakeLights(rendererObj as Renderer) as integer
+      rendererObj.updateLighting()
+      m.preparePools(rendererObj, m.drawable.getFillColorRGBA(), rendererObj.hasLights())
+      if not m.poolMode
+        return 0
+      end if
+      return m.floorPools.poolCount
+    end function
+
+    ' The lit floor texture room r reads while static lights cast pools (invalid for none).
+    private sub resolveLitTexture(r as integer)
+      m.litResolved[r] = true
+      d = m.drawable
+      room = d.level.rooms[r]
+      variant = m.floorPools.roomVariant[r]
+      name = room.floorTexture ?? "" ' nullish-ok: once per room per light change
+      if variant = "" or name = ""
+        return
+      end if
+      tileSize = room.floorTileSize ?? d.defaultSurfaceTileSize ' nullish-ok: once per room per light change
+      m.roomLitTexture[r] = m.surfaces.getTexture(name, d.textures[name], tileSize, variant)
+      m.roomLitPools[r] = m.floorPools.getPools(m.floorPools.textureKey(name, tileSize, variant))
+    end sub
+
+    ' Whether static lights cast pools on the floors, and if so brings them and the lit floors'
+    ' tint (ambient and directional light only) up to date.
+    private sub preparePools(rendererObj as Renderer, base as integer, hasLights as boolean)
+      d = m.drawable
+      pools = m.floorPools
+      lights = rendererObj.getPreparedLights()
+      m.poolMode = d.isShaded and hasLights and pools.staticPoolLights(lights).count() > 0
+      if not m.poolMode
+        return
+      end if
+      pools.update(d.level, lights, d.lightPoolOpacity, d.defaultSurfaceTileSize)
+      ' by version: a loading step or another renderer may have made them
+      changed = pools.version <> m.poolsVersion
+      m.poolsVersion = pools.version
+      ' static lights in no room make no pools: floors keep their usual lighting
+      m.poolMode = pools.placedCount > 0
+      if changed
+        for r = 0 to m.litResolved.count() - 1
+          m.litResolved[r] = false
+          m.roomLitTexture[r] = invalid
+          m.roomLitPools[r] = invalid
+        end for
+      end if
+      uniform = [] as BGE.Lighting.PreparedLight[]
+      for each light in lights
+        if light.type <> BGE.LightType.point
+          uniform.push(light)
+        end if
+      end for
+      tint = BGE.Lighting.shadeColor(base, uniform, m.shadePointRoom, m.upNormal, d.ambientBrightness, d.lightWrap)
+      tint = (tint and &hFFFFFF00) or &hFF
+      if changed or tint <> m.litTint
+        m.litTint = tint
+        m.litVersion++
+      end if
+      m.litRgba = &hFFFFFF00 or (base and &hFF)
+    end sub
+
     ' Lights each visited room's floor and ceiling at its centre (cached until the lights or
     ' shading change; with no lights, shading follows the camera, so every frame).
     private sub prepareRoomShades(rendererObj as Renderer)
       d = m.drawable
       base = d.getFillColorRGBA()
       hasLights = rendererObj.hasLights()
-      key = base.toStr() + "," + d.isShaded.toStr() + "," + d.ambientBrightness.toStr() + "," + d.lightWrap.toStr()
+      key = base.toStr() + "," + d.isShaded.toStr() + "," + d.ambientBrightness.toStr() + "," + d.lightWrap.toStr() + "," + d.lightPoolOpacity.toStr()
       if key <> m.shadeKey or m.lightingChangedThisDraw or (d.isShaded and not hasLights)
         m.shadeKey = key
+        m.preparePools(rendererObj, base, hasLights)
         valid = m.roomShadeValid
         for r = 0 to valid.count() - 1
           valid[r] = false

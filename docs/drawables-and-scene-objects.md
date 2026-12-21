@@ -1640,6 +1640,54 @@ walk the room behind through their own window.
 `isShaded` lights walls along their length and each room's floor and ceiling at its centre;
 `color` tints everything.
 
+**Light pools on floors.** A torch should light the flagstones around it, not the whole room. Mark
+a point light that never moves `isStatic`, give it a `range`, and it casts a pool of light on the
+floor of the room it's in:
+
+```brighterscript
+torch = new BGE.PointLight(BGE.Math.VectorOps.create(400, 100, -500), 300, &hFF9440, 1.6)
+torch.isStatic = true
+m.addLight(torch)
+```
+
+A light lights every floor it can see: its own room's, and through an opening the next room's,
+each at that floor's own height. Walls throw shadows (a torch round a corner leaves the corridor
+past it dark, and one on a wall doesn't light the room behind it), and so do floors: the floor
+below a ledge, and a storey under the light or under the room next to it, stay dark. Steps and lintels shade
+only where they actually block the line from the light.
+
+The pools are baked into the floors' top-down copies of their textures, so they cost nothing more
+while the camera stands still or walks, and about a draw per pool when it turns. Rooms whose
+floors overlap seen from above (a storey over another) keep apart: the rooms are sorted into
+layers that don't overlap, with one lit copy of a floor texture per layer, so a level of steps and
+split levels takes one and each storey over another adds one more. As on ground planes, a pool
+fades the floor toward the light's color, up to `lightPoolOpacity` (0.4 by default).
+
+Baking works out each light's shadows, which takes a while for a level with many lights (seconds
+on an Express), so do it while the level loads. If you know the scene's lights in `onLoad()`, add
+a loading step with `addLightBakeStep()`: it bakes a light a call under the loading screen.
+Otherwise call `bakeLights()` once the lights are in, at the end of `onCreate()`; that bakes them
+all at once. With neither, it happens on the first frame drawn.
+
+```brighterscript
+override sub onLoad(loader as BGE.AssetLoader, args as roAssociativeArray)
+  ' ... the level, and the lights the scene will add
+  m.level.addLightBakeStep(loader, m.lights)
+end sub
+
+override sub onCreate(args as roAssociativeArray)
+  ' ... adds the level and the same lights
+  ' finds the pools current if the step baked them (or bakes them now, if the lights changed)
+  m.level.bakeLights()
+end sub
+```
+
+While any light casts a pool, floors are lit by ambient and directional light plus their pools
+only: a moving point light (one not marked `isStatic`, like a lantern the player carries) still
+lights walls, ceilings and figures, but not floors. Moving a static light, or changing its color
+or intensity (a flicker), rebuilds every pool, so keep lights that change unmarked. A static light
+in no room casts no pools. Lights loaded from a level file (`getLights()`) are static.
+
 **Things in rooms.** Every drawable belongs to a room (`Drawable.room`) and draws with it: after
 the farther rooms and before the nearer ones, sorted among that room's other drawables as usual,
 so a door frame or a ledge in front cuts a figure off and a floor in front hides its feet. While
