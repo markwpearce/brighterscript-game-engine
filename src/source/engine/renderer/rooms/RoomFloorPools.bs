@@ -38,12 +38,27 @@ namespace BGE
     ' Pools made last update(), and how many of them had to be cut to their room
     poolCount as integer = 0
     cutCount as integer = 0
+    ' how long the last update() that made them took
+    lastBuildMs as integer = 0
 
     private layersFor as integer = -1
     private signature = [] as object[]
     private gradients as BGE.LightPoolGradients = invalid
     private up as BGE.Math.Vector
     private floorPoint as BGE.Math.Vector
+    ' the walls that may shade the current light (see listBlockers()): plan ends and heights
+    private blockAx = [] as float[]
+    private blockAz = [] as float[]
+    private blockBx = [] as float[]
+    private blockBz = [] as float[]
+    private blockBottom = [] as float[]
+    private blockTop = [] as float[]
+    ' a row's lit spans and shadows, as start/end pairs (see makePool())
+    private lit = [] as float[]
+    private shade = [] as float[]
+    ' clipLinear()'s running interval
+    private lo as float = 0
+    private hi as float = 0
 
     sub new()
       m.up = BGE.Math.VectorOps.create(0, 1, 0)
@@ -180,20 +195,32 @@ namespace BGE
       if invalid = m.gradients
         m.gradients = new BGE.LightPoolGradients()
       end if
+      timer = CreateObject("roTimespan")
       for each light in poolLights
         p = light.position
-        r = level.findRoom(p.x, p.y, p.z)
-        if r >= 0
-          pool = m.makePool(level, r, light, opacity)
-          if invalid <> pool
-            if invalid = roomPools[r]
-              roomPools[r] = [] as BGE.RoomFloorPool[]
+        lightRoom = level.findRoom(p.x, p.y, p.z)
+        if lightRoom >= 0
+          m.listBlockers(level, light)
+          ' every floor below the light and within its reach, its own room's or not
+          for q = 0 to count - 1
+            h = p.y - level.roomFloor[q]
+            if h > 0 and h < light.range
+              reach = Sqr(light.range * light.range - h * h)
+              if level.roomMinX[q] < p.x + reach and level.roomMaxX[q] > p.x - reach and level.roomMinZ[q] < p.z + reach and level.roomMaxZ[q] > p.z - reach
+                pool = m.makePool(level, q, lightRoom, light, opacity)
+                if invalid <> pool
+                  if invalid = roomPools[q]
+                    roomPools[q] = [] as BGE.RoomFloorPool[]
+                  end if
+                  roomPools[q].push(pool)
+                  m.poolCount++
+                end if
+              end if
             end if
-            roomPools[r].push(pool)
-            m.poolCount++
-          end if
+          end for
         end if
       end for
+      m.lastBuildMs = timer.TotalMilliseconds()
       variantPools = {}
       variants = [] as string[]
       for r = 0 to count - 1
@@ -237,9 +264,38 @@ namespace BGE
       return pools
     end function
 
-    ' A light's pool on room r's floor, cut to the room; invalid if it doesn't reach the floor.
-    private function makePool(level as BGE.RoomLevel, r as integer, light as BGE.Lighting.PreparedLight, opacity as float) as dynamic
-      m.floorPoint.y = level.roomFloor[r]
+    ' The level's walls the light could reach: solid (not openings or glass), with height,
+    ' within its range in plan.
+    private sub listBlockers(level as BGE.RoomLevel, light as BGE.Lighting.PreparedLight)
+      for each list in [m.blockAx, m.blockAz, m.blockBx, m.blockBz, m.blockBottom, m.blockTop]
+        list.Clear()
+      end for
+      p = light.position
+      range = light.range
+      segments = level.segments
+      portals = level.segmentPortal
+      glass = level.segmentGlass
+      for i = 0 to segments.count() - 1
+        seg = segments[i]
+        if portals[i] < 0 and not glass[i] and seg.top > seg.bottom and seg.bottom < p.y
+          if BGE.Math.Min(seg.ax, seg.bx) < p.x + range and BGE.Math.Max(seg.ax, seg.bx) > p.x - range and BGE.Math.Min(seg.az, seg.bz) < p.z + range and BGE.Math.Max(seg.az, seg.bz) > p.z - range
+            m.blockAx.push(seg.ax)
+            m.blockAz.push(seg.az)
+            m.blockBx.push(seg.bx)
+            m.blockBz.push(seg.bz)
+            m.blockBottom.push(seg.bottom)
+            m.blockTop.push(seg.top)
+          end if
+        end if
+      end for
+    end sub
+
+    ' A light's pool on room q's floor, holding only what it lights there: inside q, and not
+    ' shaded by a wall or by the floor of the light's own room (a ledge, a storey over q).
+    ' Invalid if it lights none of it.
+    private function makePool(level as BGE.RoomLevel, q as integer, lightRoom as integer, light as BGE.Lighting.PreparedLight, opacity as float) as dynamic
+      fq = level.roomFloor[q]
+      m.floorPoint.y = fq
       found = BGE.Lighting.getPlaneLightPools([light], m.floorPoint, m.up)
       if found.count() = 0
         return invalid
@@ -253,45 +309,247 @@ namespace BGE
       if invalid = gradient
         return invalid
       end if
-      cx = pool.center.x
-      cz = pool.center.z
       radius = pool.radius
-      result = {x: cx - radius, z: cz - radius, size: 2 * radius, region: gradient, bmp: invalid, rgba: rgba} as BGE.RoomFloorPool
-      outline = level.rooms[r].outline
-      if m.circleInside(outline, cx, cz, radius)
+      result = {x: pool.center.x - radius, z: pool.center.z - radius, size: 2 * radius, region: gradient, bmp: invalid, rgba: rgba} as BGE.RoomFloorPool
+      size = gradient.GetWidth()
+      unitsPerPx = result.size / size
+      lx = light.position.x
+      ly = light.position.y
+      lz = light.position.z
+      outline = level.rooms[q].outline
+      ' the light's room's floor, seen from the light, shades a lower floor where it covers it:
+      ' that's the room's outline pushed out from the light by (ly - fq) / (ly - floor)
+      floorShade = invalid
+      lightFloor = level.roomFloor[lightRoom]
+      if fq < lightFloor - level.joinTolerance
+        k = (ly - fq) / (ly - lightFloor)
+        floorShade = [] as BGE.Math.Vector[]
+        for each v in level.rooms[lightRoom].outline
+          floorShade.push(BGE.Math.VectorOps.create(lx + k * (v.x - lx), 0, lz + k * (v.z - lz)))
+        end for
+      end if
+      blockers = m.blockAx.count()
+      ' spans per row (start column, end column), drawn once the whole pool's known to be cut
+      spans = [] as integer[]
+      cut = false
+      anyLit = false
+      for row = 0 to size - 1
+        z = result.z + (row + 0.5) * unitsPerPx
+        rowSpans = spans.count()
+        if m.rowCrossing(outline, z)
+          left = BGE.Math.Max(m.lo, result.x)
+          right = BGE.Math.Min(m.hi, result.x + result.size)
+          if right > left
+            if left > result.x or right < result.x + result.size
+              cut = true
+            end if
+            lit = m.lit
+            lit.Clear()
+            lit.push(left)
+            lit.push(right)
+            shade = m.shade
+            shade.Clear()
+            if invalid <> floorShade and m.rowCrossing(floorShade, z)
+              shade.push(m.lo)
+              shade.push(m.hi)
+            end if
+            for i = 0 to blockers - 1
+              m.wallShade(i, lx, ly, lz, fq, z, left, right, result.x, unitsPerPx)
+            end for
+            if shade.count() > 0
+              cut = true
+              m.subtractShade()
+            end if
+            for i = 0 to lit.count() - 2 step 2
+              a = cint((lit[i] - result.x) / unitsPerPx)
+              b = cint((lit[i + 1] - result.x) / unitsPerPx)
+              if a < 0
+                a = 0
+              end if
+              if b > size
+                b = size
+              end if
+              if b > a
+                spans.push(row)
+                spans.push(a)
+                spans.push(b)
+                anyLit = true
+              end if
+            end for
+          end if
+        else
+          cut = true
+        end if
+        if spans.count() = rowSpans
+          cut = true
+        end if
+      end for
+      if not anyLit
+        return invalid
+      end if
+      if not cut
         return result
       end if
-      cut = m.cutToRoom(outline, gradient, result)
-      if invalid <> cut
-        result.bmp = cut
-        result.region = CreateObject("roRegion", cut, 0, 0, cut.GetWidth(), cut.GetHeight())
+      bmp = m.drawSpans(gradient, spans)
+      if invalid <> bmp
+        result.bmp = bmp
+        result.region = CreateObject("roRegion", bmp, 0, 0, size, size)
         m.cutCount++
       end if
       return result
     end function
 
-    ' Whether a circle lies wholly inside a convex outline (its centre is inside it).
-    private function circleInside(outline as BGE.Math.Vector[], cx as float, cz as float, radius as float) as boolean
+    ' Where the line at z crosses a convex outline: true with lo..hi set, or false if it misses.
+    private function rowCrossing(outline as BGE.Math.Vector[], z as float) as boolean
+      left = 1.0e30
+      right = -1.0e30
       n = outline.count()
       for i = 0 to n - 1
         p = outline[i]
         q = outline[(i + 1) mod n]
-        ex = q.x - p.x
-        ez = q.z - p.z
-        length = Sqr(ex * ex + ez * ez)
-        if length > 0
-          if Abs((cx - p.x) * ez - (cz - p.z) * ex) / length < radius
-            return false
+        if (p.z <= z and q.z >= z) or (q.z <= z and p.z >= z)
+          if q.z = p.z
+            left = BGE.Math.Min(left, BGE.Math.Min(p.x, q.x))
+            right = BGE.Math.Max(right, BGE.Math.Max(p.x, q.x))
+          else
+            x = p.x + (z - p.z) * (q.x - p.x) / (q.z - p.z)
+            left = BGE.Math.Min(left, x)
+            right = BGE.Math.Max(right, x)
           end if
         end if
       end for
-      return true
+      m.lo = left
+      m.hi = right
+      return right >= left
     end function
 
-    ' A copy of the pool's disc holding only its pixels inside the outline, a row at a time
-    ' (drawn onto a clear bitmap: clearing pixels with blending off isn't the same everywhere);
-    ' invalid if it couldn't be made (the pool then spills past the room).
-    private function cutToRoom(outline as BGE.Math.Vector[], gradient as roRegion, pool as BGE.RoomFloorPool) as dynamic
+    ' Adds to `shade` where wall i shades the row at z between left and right: floor points P
+    ' (height fq) whose line to the light crosses the wall within its height. In plan, those
+    ' behind the wall inside the wedge its ends make from the light (three half-lines along the
+    ' row); a wall from below fq to above the light shades all of that, a step or a lintel only
+    ' where the line crosses it between its bottom and top (tested a pixel at a time).
+    private sub wallShade(i as integer, lx as float, ly as float, lz as float, fq as float, z as float, left as float, right as float, x0 as float, unitsPerPx as float)
+      ax = m.blockAx[i]
+      az = m.blockAz[i]
+      bx = m.blockBx[i]
+      bz = m.blockBz[i]
+      c = (ax - lx) * (bz - lz) - (az - lz) * (bx - lx)
+      if c > -0.0001 and c < 0.0001
+        return
+      end if
+      if c < 0
+        t = ax
+        ax = bx
+        bx = t
+        t = az
+        az = bz
+        bz = t
+      end if
+      m.lo = left
+      m.hi = right
+      dz = z - lz
+      ' within the wedge: cross(A - L, P - L) >= 0 and cross(P - L, B - L) >= 0
+      m.clipLinear(-(az - lz), (ax - lx) * dz + (az - lz) * lx)
+      m.clipLinear(bz - lz, -lx * (bz - lz) - dz * (bx - lx))
+      ' beyond the wall: the other side of its line from the light
+      sideL = (bx - ax) * (lz - az) - (bz - az) * (lx - ax)
+      sign = -1.0
+      if sideL < 0
+        sign = 1.0
+      end if
+      m.clipLinear(-sign * (bz - az), sign * ((bx - ax) * (z - az) + (bz - az) * ax))
+      if m.hi <= m.lo
+        return
+      end if
+      bottom = m.blockBottom[i]
+      top = m.blockTop[i]
+      shade = m.shade
+      if bottom <= fq + 0.001 and top >= ly
+        shade.push(m.lo)
+        shade.push(m.hi)
+        return
+      end if
+      ' the line from the light to P meets the wall's line at L + t (P - L), at height
+      ' ly + t (fq - ly)
+      num = (ax - lx) * (bz - az) - (az - lz) * (bx - ax)
+      c0 = Int((m.lo - x0) / unitsPerPx)
+      c1 = Int((m.hi - x0) / unitsPerPx)
+      runStart = -1.0
+      for col = c0 to c1
+        px = x0 + (col + 0.5) * unitsPerPx
+        blocked = false
+        if px >= m.lo and px <= m.hi
+          den = (px - lx) * (bz - az) - dz * (bx - ax)
+          if den > 0.000001 or den < -0.000001
+            h = ly + (num / den) * (fq - ly)
+            blocked = h >= bottom and h <= top
+          end if
+        end if
+        if blocked and runStart < 0
+          runStart = x0 + col * unitsPerPx
+        else if not blocked and runStart >= 0
+          shade.push(runStart)
+          shade.push(x0 + col * unitsPerPx)
+          runStart = -1.0
+        end if
+      end for
+      if runStart >= 0
+        shade.push(runStart)
+        shade.push(x0 + (c1 + 1) * unitsPerPx)
+      end if
+    end sub
+
+    ' Narrows lo..hi to where alpha * x + beta >= 0.
+    private sub clipLinear(alpha as float, beta as float)
+      if alpha > 0.0000001
+        bound = -beta / alpha
+        if bound > m.lo
+          m.lo = bound
+        end if
+      else if alpha < -0.0000001
+        bound = -beta / alpha
+        if bound < m.hi
+          m.hi = bound
+        end if
+      else if beta < 0
+        m.hi = m.lo
+      end if
+    end sub
+
+    ' Takes every shade span out of the lit spans.
+    private sub subtractShade()
+      lit = m.lit
+      shade = m.shade
+      for s = 0 to shade.count() - 2 step 2
+        s0 = shade[s]
+        s1 = shade[s + 1]
+        kept = [] as float[]
+        for i = 0 to lit.count() - 2 step 2
+          a = lit[i]
+          b = lit[i + 1]
+          if s1 <= a or s0 >= b
+            kept.push(a)
+            kept.push(b)
+          else
+            if s0 > a
+              kept.push(a)
+              kept.push(s0)
+            end if
+            if s1 < b
+              kept.push(s1)
+              kept.push(b)
+            end if
+          end if
+        end for
+        lit.Clear()
+        lit.append(kept)
+      end for
+    end sub
+
+    ' A copy of the pool's disc holding only the given spans (row, first column, end column),
+    ' drawn onto a clear bitmap (clearing pixels with blending off isn't the same everywhere).
+    ' Invalid if it couldn't be made (the pool then spills past what it should light).
+    private function drawSpans(gradient as roRegion, spans as integer[]) as dynamic
       size = gradient.GetWidth()
       bmp = CreateObject("roBitmap", {width: size, height: size, alphaEnable: true})
       if invalid = bmp
@@ -301,42 +559,13 @@ namespace BGE
       source = gradient.GetBitmap()
       sourceX = gradient.GetX()
       sourceY = gradient.GetY()
-      unitsPerPx = pool.size / size
-      n = outline.count()
-      for row = 0 to size - 1
-        z = pool.z + (row + 0.5) * unitsPerPx
-        ' where the row's line crosses the outline
-        left = 1.0e30
-        right = -1.0e30
-        for i = 0 to n - 1
-          p = outline[i]
-          q = outline[(i + 1) mod n]
-          if (p.z <= z and q.z >= z) or (q.z <= z and p.z >= z)
-            if q.z = p.z
-              left = BGE.Math.Min(left, BGE.Math.Min(p.x, q.x))
-              right = BGE.Math.Max(right, BGE.Math.Max(p.x, q.x))
-            else
-              x = p.x + (z - p.z) * (q.x - p.x) / (q.z - p.z)
-              left = BGE.Math.Min(left, x)
-              right = BGE.Math.Max(right, x)
-            end if
-          end if
-        end for
-        if right >= left
-          a = cint((left - pool.x) / unitsPerPx)
-          b = cint((right - pool.x) / unitsPerPx)
-          if a < 0
-            a = 0
-          end if
-          if b > size
-            b = size
-          end if
-          if b > a
-            span = CreateObject("roRegion", source, sourceX + a, sourceY + row, b - a, 1)
-            if invalid <> span
-              bmp.DrawObject(a, row, span)
-            end if
-          end if
+      for i = 0 to spans.count() - 3 step 3
+        row = spans[i]
+        a = spans[i + 1]
+        b = spans[i + 2]
+        span = CreateObject("roRegion", source, sourceX + a, sourceY + row, b - a, 1)
+        if invalid <> span
+          bmp.DrawObject(a, row, span)
         end if
       end for
       ' drawn from with draws still queued into it, a device never frees it (#748)
