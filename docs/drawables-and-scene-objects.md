@@ -1663,13 +1663,21 @@ layers that don't overlap, with one lit copy of a floor texture per layer, so a 
 split levels takes one and each storey over another adds one more. As on ground planes, a pool
 fades the floor toward the light's color, up to `lightPoolOpacity` (0.4 by default).
 
-Baking works out each light's shadows, so do it while the level loads: once the scene's lights
-are in, at the end of `onCreate()`, call `bakeLights()`. Otherwise it happens on the first
-frame drawn.
+Baking works out each light's shadows, which takes a while for a level with many lights (seconds
+on an Express), so do it while the level loads. If you know the scene's lights in `onLoad()`, add
+a loading step with `addLightBakeStep()`: it bakes a light a call under the loading screen.
+Otherwise call `bakeLights()` once the lights are in, at the end of `onCreate()`; that bakes them
+all at once. With neither, it happens on the first frame drawn.
 
 ```brighterscript
+override sub onLoad(loader as BGE.AssetLoader, args as roAssociativeArray)
+  ' ... the level, and the lights the scene will add
+  m.level.addLightBakeStep(loader, m.lights)
+end sub
+
 override sub onCreate(args as roAssociativeArray)
-  ' ... the level, its torches and their lights
+  ' ... adds the level and the same lights
+  ' finds the pools current if the step baked them (or bakes them now, if the lights changed)
   m.level.bakeLights()
 end sub
 ```

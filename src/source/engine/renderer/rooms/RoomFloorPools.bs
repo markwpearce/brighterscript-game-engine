@@ -40,10 +40,25 @@ namespace BGE
     ' Pools made last update(), and how many of them had to be cut to their room
     poolCount as integer = 0
     cutCount as integer = 0
-    ' how long the last update() that made them took
+    ' how long the last build took (its steps' own time, not the frames between them)
     lastBuildMs as integer = 0
+    ' False tests every wall in a light's range on every row (to check the culls change nothing)
+    cullsWalls as boolean = true
 
     private layersFor as integer = -1
+    ' the build beginBuild() started (see buildStep())
+    private building as boolean = false
+    private buildSignature = [] as object[]
+    private buildLevel as dynamic = invalid
+    private buildLights = [] as BGE.Lighting.PreparedLight[]
+    private buildRoomPools = [] as object[]
+    private buildOpacity as float = 0
+    private buildTileSize as float = 0
+    private buildNext as integer = 0
+    private buildPlaced as integer = 0
+    private buildPoolCount as integer = 0
+    private buildCutCount as integer = 0
+    private buildUs as integer = 0
     private signature = [] as object[]
     private gradients as BGE.LightPoolGradients = invalid
     private up as BGE.Math.Vector
@@ -55,6 +70,16 @@ namespace BGE
     private blockBz = [] as float[]
     private blockBottom = [] as float[]
     private blockTop = [] as float[]
+    ' of those, the ones that can shade the current pool, and the rows and columns they can reach
+    private poolBlock = [] as integer[]
+    private poolZ0 = [] as float[]
+    private poolZ1 = [] as float[]
+    private poolX0 = [] as float[]
+    private poolX1 = [] as float[]
+    ' room edges the light is inside of, as inward unit normals and offsets (see cullBlockers())
+    private edgeNx = [] as float[]
+    private edgeNz = [] as float[]
+    private edgeD = [] as float[]
     ' a row's lit spans and shadows, as start/end pairs (see makePool())
     private lit = [] as float[]
     private shade = [] as float[]
@@ -167,7 +192,8 @@ namespace BGE
     end function
 
     ' Brings the pools up to date for these lights; true if they changed (version bumped). Only
-    ' static lights count, so a moving light changing doesn't make them again.
+    ' static lights count, so a moving light changing doesn't make them again. Finishes a build
+    ' beginBuild() started for the same lights.
     '
     ' @param {BGE.RoomLevel} level
     ' @param {BGE.Lighting.PreparedLight[]} lights every prepared light
@@ -175,56 +201,122 @@ namespace BGE
     ' @param {float} defaultTileSize floor tile size for rooms that don't give one
     ' @return {boolean}
     function update(level as BGE.RoomLevel, lights as BGE.Lighting.PreparedLight[], opacity as float, defaultTileSize as float) as boolean
+      if not m.beginBuild(level, lights, opacity, defaultTileSize)
+        return false
+      end if
+      while not m.buildStep()
+      end while
+      return true
+    end function
+
+    ' Starts making the pools for these lights, a light at a time (buildStep()), keeping the
+    ' current ones in use until it's done. True if a build is under way: false if the pools
+    ' are already for these lights.
+    '
+    ' @param {BGE.RoomLevel} level
+    ' @param {BGE.Lighting.PreparedLight[]} lights every prepared light
+    ' @param {float} opacity the most a pool covers the floor (DrawableRoomLevel.lightPoolOpacity)
+    ' @param {float} defaultTileSize floor tile size for rooms that don't give one
+    ' @return {boolean}
+    function beginBuild(level as BGE.RoomLevel, lights as BGE.Lighting.PreparedLight[], opacity as float, defaultTileSize as float) as boolean
       poolLights = m.staticPoolLights(lights)
       signature = [opacity, defaultTileSize, level.rooms.count()] as object[]
       for each light in poolLights
         signature.append([light.position.x, light.position.y, light.position.z, light.range, light.r, light.g, light.b])
       end for
+      if m.building and BGE.Lighting.isSameLightingSignature(signature, m.buildSignature)
+        return true
+      end if
       if BGE.Lighting.isSameLightingSignature(signature, m.signature)
+        m.building = false
         return false
       end if
-      m.signature = signature
-      m.version++
+      m.building = true
+      m.buildSignature = signature
+      m.buildLevel = level
+      m.buildLights = poolLights
+      m.buildOpacity = opacity
+      m.buildTileSize = defaultTileSize
+      m.buildNext = 0
+      m.buildPlaced = 0
+      m.buildPoolCount = 0
+      m.buildCutCount = 0
+      m.buildUs = 0
       m.computeLayers(level)
-      count = level.rooms.count()
       ' pools per room first: a texture and layer with none reads the shared "lit" texture
       roomPools = [] as object[]
-      for r = 0 to count - 1
+      for r = 0 to level.rooms.count() - 1
         roomPools.push(invalid)
       end for
-      m.placedCount = 0
-      m.poolCount = 0
-      m.cutCount = 0
+      m.buildRoomPools = roomPools
       if invalid = m.gradients
         m.gradients = new BGE.LightPoolGradients()
       end if
+      return true
+    end function
+
+    ' Whether beginBuild() started a build that isn't done.
+    '
+    ' @return {boolean}
+    function isBuilding() as boolean
+      return m.building
+    end function
+
+    ' Makes the next light's pools for the build beginBuild() started; true once it's done (or
+    ' there's none), the new pools then in use and version bumped.
+    '
+    ' @return {boolean}
+    function buildStep() as boolean
+      if not m.building
+        return true
+      end if
       timer = CreateObject("roTimespan")
-      for each light in poolLights
+      level = m.buildLevel
+      lights = m.buildLights
+      if m.buildNext < lights.count()
+        light = lights[m.buildNext]
+        m.buildNext++
+        roomPools = m.buildRoomPools
         p = light.position
         lightRoom = level.findRoom(p.x, p.y, p.z)
         if lightRoom >= 0
-          m.placedCount++
+          m.buildPlaced++
           m.listBlockers(level, light)
           ' every floor below the light and within its reach, its own room's or not
-          for q = 0 to count - 1
+          for q = 0 to level.rooms.count() - 1
             h = p.y - level.roomFloor[q]
             if h > 0 and h < light.range
               reach = Sqr(light.range * light.range - h * h)
               if level.roomMinX[q] < p.x + reach and level.roomMaxX[q] > p.x - reach and level.roomMinZ[q] < p.z + reach and level.roomMaxZ[q] > p.z - reach
-                pool = m.makePool(level, q, lightRoom, light, opacity)
+                pool = m.makePool(level, q, lightRoom, light, m.buildOpacity)
                 if invalid <> pool
                   if invalid = roomPools[q]
                     roomPools[q] = [] as BGE.RoomFloorPool[]
                   end if
                   roomPools[q].push(pool)
-                  m.poolCount++
+                  m.buildPoolCount++
                 end if
               end if
             end if
           end for
         end if
-      end for
-      m.lastBuildMs = timer.TotalMilliseconds()
+        m.buildUs += timer.TotalMicroseconds()
+        if m.buildNext < lights.count()
+          return false
+        end if
+      end if
+      m.finishBuild()
+      m.buildUs += timer.TotalMicroseconds()
+      m.lastBuildMs = m.buildUs \ 1000
+      return true
+    end function
+
+    ' Puts the finished build's pools in use.
+    private sub finishBuild()
+      level = m.buildLevel
+      defaultTileSize = m.buildTileSize
+      roomPools = m.buildRoomPools
+      count = level.rooms.count()
       variantPools = {}
       variants = [] as string[]
       for r = 0 to count - 1
@@ -253,8 +345,17 @@ namespace BGE
       end for
       m.roomVariant = variants
       m.variantPools = variantPools
-      return true
-    end function
+      m.signature = m.buildSignature
+      m.placedCount = m.buildPlaced
+      m.poolCount = m.buildPoolCount
+      m.cutCount = m.buildCutCount
+      m.version++
+      m.building = false
+      ' let go of what only the build needed
+      m.buildRoomPools = []
+      m.buildLights = []
+      m.buildLevel = invalid
+    end sub
 
     ' The pools for a lit floor texture key (empty for one with none).
     '
@@ -294,6 +395,116 @@ namespace BGE
       end for
     end sub
 
+    ' Picks the light's walls (listBlockers()) that can shade its pool on room q's floor into
+    ' poolBlock, with the rows (z) and columns (x) their shade can reach; returns how many.
+    ' A wall shades P only if the line from the light to P crosses it, so it has to come
+    ' within `reach` (of the farthest floor point lit) of the light, and can't lie wholly
+    ' outside an edge of q that the light is inside of. Its shade lies beyond it from the light.
+    private function cullBlockers(level as BGE.RoomLevel, q as integer, lx as float, lz as float, reach as float) as integer
+      edgeNx = m.edgeNx
+      edgeNz = m.edgeNz
+      edgeD = m.edgeD
+      edgeNx.Clear()
+      edgeNz.Clear()
+      edgeD.Clear()
+      outline = level.rooms[q].outline
+      n = outline.count()
+      cx = level.roomCentreX[q]
+      cz = level.roomCentreZ[q]
+      for e = 0 to n - 1
+        p = outline[e]
+        p2 = outline[(e + 1) mod n]
+        nx = p.z - p2.z
+        nz = p2.x - p.x
+        length = Sqr(nx * nx + nz * nz)
+        if length > 0
+          nx = nx / length
+          nz = nz / length
+          if (cx - p.x) * nx + (cz - p.z) * nz < 0
+            nx = -nx
+            nz = -nz
+          end if
+          d = p.x * nx + p.z * nz
+          if lx * nx + lz * nz - d > 0.001
+            edgeNx.push(nx)
+            edgeNz.push(nz)
+            edgeD.push(d)
+          end if
+        end if
+      end for
+      edges = edgeNx.count()
+      poolBlock = m.poolBlock
+      poolZ0 = m.poolZ0
+      poolZ1 = m.poolZ1
+      poolX0 = m.poolX0
+      poolX1 = m.poolX1
+      for each list in [poolBlock, poolZ0, poolZ1, poolX0, poolX1]
+        list.Clear()
+      end for
+      reach2 = reach * reach
+      for i = 0 to m.blockAx.count() - 1
+        ax = m.blockAx[i]
+        az = m.blockAz[i]
+        bx = m.blockBx[i]
+        bz = m.blockBz[i]
+        ' nearest point of the wall to the light, in plan
+        dx = bx - ax
+        dz = bz - az
+        t = 0.0
+        len2 = dx * dx + dz * dz
+        if len2 > 0
+          t = ((lx - ax) * dx + (lz - az) * dz) / len2
+          if t < 0
+            t = 0.0
+          else if t > 1
+            t = 1.0
+          end if
+        end if
+        ex = ax + t * dx - lx
+        ez = az + t * dz - lz
+        if not m.cullsWalls
+          poolBlock.push(i)
+          poolZ0.push(-1.0e30)
+          poolZ1.push(1.0e30)
+          poolX0.push(-1.0e30)
+          poolX1.push(1.0e30)
+        end if
+        keep = m.cullsWalls and ex * ex + ez * ez < reach2
+        e = 0
+        while keep and e < edges
+          nx = edgeNx[e]
+          nz = edgeNz[e]
+          d = edgeD[e]
+          if ax * nx + az * nz - d <= 0.001 and bx * nx + bz * nz - d <= 0.001
+            keep = false
+          end if
+          e++
+        end while
+        if keep
+          poolBlock.push(i)
+          z0 = -1.0e30
+          z1 = 1.0e30
+          if az >= lz and bz >= lz
+            z0 = BGE.Math.Min(az, bz)
+          else if az <= lz and bz <= lz
+            z1 = BGE.Math.Max(az, bz)
+          end if
+          x0 = -1.0e30
+          x1 = 1.0e30
+          if ax >= lx and bx >= lx
+            x0 = BGE.Math.Min(ax, bx)
+          else if ax <= lx and bx <= lx
+            x1 = BGE.Math.Max(ax, bx)
+          end if
+          poolZ0.push(z0)
+          poolZ1.push(z1)
+          poolX0.push(x0)
+          poolX1.push(x1)
+        end if
+      end for
+      return poolBlock.count()
+    end function
+
     ' A light's pool on room q's floor, holding only what it lights there: inside q, and not
     ' shaded by a wall or by a higher room's floor (the light's own: a ledge, a storey over q).
     ' Invalid if it lights none of it.
@@ -325,6 +536,8 @@ namespace BGE
       ' cellar) shades fq where it covers it seen from the light: that room's outline pushed
       ' out from the light by (ly - fq) / (ly - floor)
       floorShades = [] as object[]
+      ' each shade's z extent, to skip rows it can't cross
+      shadeZ = [] as float[]
       above = fq + level.joinTolerance
       poolRight = result.x + result.size
       poolFar = result.z + result.size
@@ -344,66 +557,105 @@ namespace BGE
                 floorShade.push(BGE.Math.VectorOps.create(lx + k * (v.x - lx), 0, lz + k * (v.z - lz)))
               end for
               floorShades.push(floorShade)
+              shadeZ.push(lz + k * (level.roomMinZ[r] - lz))
+              shadeZ.push(lz + k * (level.roomMaxZ[r] - lz))
             end if
           end if
         end if
       end for
-      blockers = m.blockAx.count()
+      shadeCount = floorShades.count()
+      ' picked once a row reaches q's floor (many pools reach none of it)
+      blockers = -1
+      poolBlock = m.poolBlock
+      poolZ0 = m.poolZ0
+      poolZ1 = m.poolZ1
+      poolX0 = m.poolX0
+      poolX1 = m.poolX1
       ' spans per row (start column, end column), drawn once the whole pool's known to be cut
       spans = [] as integer[]
       cut = false
       anyLit = false
-      for row = 0 to size - 1
+      ' only the disc lights anything: rows keep to it, a pixel wider (its edge rounds outward)
+      discX = result.x + radius
+      discZ = result.z + radius
+      discReach = radius + unitsPerPx
+      squareRight = result.x + result.size
+      ' rows past q's extent light nothing (a row either side kept for rowCrossing() to judge)
+      rowFirst = Int((level.roomMinZ[q] - result.z) / unitsPerPx - 0.5)
+      rowLast = Int((level.roomMaxZ[q] - result.z) / unitsPerPx - 0.5) + 1
+      if rowFirst > 0
+        cut = true
+      else
+        rowFirst = 0
+      end if
+      if rowLast < size - 1
+        cut = true
+      else
+        rowLast = size - 1
+      end if
+      for row = rowFirst to rowLast
         z = result.z + (row + 0.5) * unitsPerPx
-        rowSpans = spans.count()
-        if m.rowCrossing(outline, z)
-          left = BGE.Math.Max(m.lo, result.x)
-          right = BGE.Math.Min(m.hi, result.x + result.size)
-          if right > left
-            if left > result.x or right < result.x + result.size
-              cut = true
+        dz = z - discZ
+        half2 = discReach * discReach - dz * dz
+        if half2 > 0
+          half = Sqr(half2)
+          discLeft = BGE.Math.Max(discX - half, result.x)
+          discRight = BGE.Math.Min(discX + half, squareRight)
+          rowSpans = spans.count()
+          if m.rowCrossing(outline, z)
+            left = BGE.Math.Max(m.lo, discLeft)
+            right = BGE.Math.Min(m.hi, discRight)
+            if right > left
+              if left > discLeft or right < discRight
+                cut = true
+              end if
+              lit = m.lit
+              lit.Clear()
+              lit.push(left)
+              lit.push(right)
+              shade = m.shade
+              shade.Clear()
+              for s = 0 to shadeCount - 1
+                if z >= shadeZ[s * 2] and z <= shadeZ[s * 2 + 1]
+                  if m.rowCrossing(floorShades[s], z)
+                    shade.push(m.lo)
+                    shade.push(m.hi)
+                  end if
+                end if
+              end for
+              if blockers < 0
+                blockers = m.cullBlockers(level, q, lx, lz, radius + 2 * unitsPerPx)
+              end if
+              for j = 0 to blockers - 1
+                if z >= poolZ0[j] and z <= poolZ1[j] and right >= poolX0[j] and left <= poolX1[j]
+                  m.wallShade(poolBlock[j], lx, ly, lz, fq, z, left, right, result.x, unitsPerPx)
+                end if
+              end for
+              if shade.count() > 0
+                cut = true
+                m.subtractShade()
+              end if
+              for i = 0 to lit.count() - 2 step 2
+                a = cint((lit[i] - result.x) / unitsPerPx)
+                b = cint((lit[i + 1] - result.x) / unitsPerPx)
+                if a < 0
+                  a = 0
+                end if
+                if b > size
+                  b = size
+                end if
+                if b > a
+                  spans.push(row)
+                  spans.push(a)
+                  spans.push(b)
+                  anyLit = true
+                end if
+              end for
             end if
-            lit = m.lit
-            lit.Clear()
-            lit.push(left)
-            lit.push(right)
-            shade = m.shade
-            shade.Clear()
-            for each floorShade in floorShades
-              if m.rowCrossing(floorShade, z)
-                shade.push(m.lo)
-                shade.push(m.hi)
-              end if
-            end for
-            for i = 0 to blockers - 1
-              m.wallShade(i, lx, ly, lz, fq, z, left, right, result.x, unitsPerPx)
-            end for
-            if shade.count() > 0
-              cut = true
-              m.subtractShade()
-            end if
-            for i = 0 to lit.count() - 2 step 2
-              a = cint((lit[i] - result.x) / unitsPerPx)
-              b = cint((lit[i + 1] - result.x) / unitsPerPx)
-              if a < 0
-                a = 0
-              end if
-              if b > size
-                b = size
-              end if
-              if b > a
-                spans.push(row)
-                spans.push(a)
-                spans.push(b)
-                anyLit = true
-              end if
-            end for
           end if
-        else
-          cut = true
-        end if
-        if spans.count() = rowSpans
-          cut = true
+          if spans.count() = rowSpans
+            cut = true
+          end if
         end if
       end for
       if not anyLit
@@ -416,7 +668,7 @@ namespace BGE
       if invalid <> bmp
         result.bmp = bmp
         result.region = CreateObject("roRegion", bmp, 0, 0, size, size)
-        m.cutCount++
+        m.buildCutCount++
       end if
       return result
     end function
