@@ -1649,13 +1649,29 @@ torch.isStatic = true
 m.addLight(torch)
 ```
 
+A light lights every floor it can see: its own room's, and through an opening the next room's,
+each at that floor's own height. Walls throw shadows (a torch round a corner leaves the corridor
+past it dark, and one on a wall doesn't light the room behind it), and so does the light's own
+floor: the floor below a ledge, and a storey under the light, stay dark. Steps and lintels shade
+only where they actually block the line from the light.
+
 The pools are baked into the floors' top-down copies of their textures, so they cost nothing more
-while the camera stands still or walks, and about a draw per pool when it turns. Each pool stops
-at its own room's walls rather than showing through into the room next door, and rooms whose
+while the camera stands still or walks, and about a draw per pool when it turns. Rooms whose
 floors overlap seen from above (a storey over another) keep apart: the rooms are sorted into
 layers that don't overlap, with one lit copy of a floor texture per layer, so a level of steps and
 split levels takes one and each storey over another adds one more. As on ground planes, a pool
 fades the floor toward the light's color, up to `lightPoolOpacity` (0.4 by default).
+
+Baking works out each light's shadows, so do it while the level loads: once the scene's lights
+are in, at the end of `onCreate()`, call `bakeLights()`. Otherwise it happens on the first
+frame drawn.
+
+```brighterscript
+override sub onCreate(args as roAssociativeArray)
+  ' ... the level, its torches and their lights
+  m.level.bakeLights()
+end sub
+```
 
 While any light casts a pool, floors are lit by ambient and directional light plus their pools
 only: a moving point light (one not marked `isStatic`, like a lantern the player carries) still
