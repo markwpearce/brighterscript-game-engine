@@ -265,8 +265,8 @@ and a failed one frees every one not drawn in the last frame and tries again.
 | High   | 1                         |
 | Ultra  | 1                         |
 
-Far floor and ceiling spans read rows averaged down to their depth step, up to
-`roomSurfaceDepthMips` halvings (3 from Medium up; 0 reads every span from the full texture),
+Far floor and ceiling spans read rows averaged down to about a pixel each, halving the detail
+in steps as they recede, up to `roomSurfaceDepthMips` halvings (3 from Medium up; 0 reads every span from the full texture),
 so distant floors don't shimmer as the camera moves. About 0.6 ms a frame in firstPerson on a
 Roku Ultra, most of it on turning frames, which rebuild the averaged copies, and texture memory:
 about 11 MB in firstPerson on a Roku Express (HD, 64 MB), which is why Basic and Low go without.
