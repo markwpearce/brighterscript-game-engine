@@ -38,14 +38,16 @@ the visit's ray range so it can't spill onto a sibling room seen through another
 
 ### 1. Data (spike only, not the final format)
 
-- `RoomData` gains optional `floorTo` (the floor's height at the far edge) and `slopeEdge`
-  (the index of the low edge; the floor rises away from it, square to it).
+- `BGE.Room` (rooms built in code; the level file format isn't touched) gains optional
+  `floorTo` (the floor's height at the far edge) and `slopeEdge` (the index of the low edge;
+  the floor rises away from it, square to it).
 - `RoomLevel` keeps a per-room plane: `floorAt(r, x, z) = roomFloor[r] + gx * x + gz * z`
   (gx = gz = 0 for flat rooms), with `roomFloor[r]` adjusted to suit.
-- Load errors for a sloped room that isn't a rectangle, or that has an opening on a side edge
-  (the two edges along the slope). The ceiling stays flat and must clear `floorTo`.
+- A sloped room that isn't a rectangle, or whose flat ceiling doesn't clear `floorTo`, prints
+  a warning and is built flat (`RoomLevel` has no error list; the file loader isn't touched).
 - Joins take an end edge's floor as the plane's height along it (constant there). Side
-  edges are walls whose foot rises along the edge.
+  edges (the two along the slope) are walls whose foot rises along the edge, and never join,
+  from either side.
 
 ### 2. Walls with a sloped foot
 
@@ -54,8 +56,10 @@ the visit's ray range so it can't spill onto a sibling room seen through another
   linear blend of the two ends' feet at that point. While a visible segment slopes, the
   frame takes the general path (the level and pitched paths stay as they are).
 - The walk records the ramp room's floor slices as now (at the foot where each ray meets the
-  wall), so windows close at the floor's far edge and visibility is right. Drawing the ramp's
-  floor ignores them.
+  wall), so windows close at the floor's far edge and visibility is right. A flat floor is
+  recorded only below eye height; a ramp's is recorded wherever the eye is above its plane,
+  as looking up a ramp its far end rises above the eye. Drawing the ramp's floor uses the
+  slices only for its clip box.
 
 ### 3. `RoomSlopeSurface` (in `renderer/rooms/`)
 
