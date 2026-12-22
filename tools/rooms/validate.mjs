@@ -83,7 +83,7 @@ export function isConvex(points) {
 
 // The problems in a parsed level file, as the engine would report them (errors), and things
 // that load but likely aren't meant (warnings: a glassTexture on an edge with no opening, a
-// wallTop the engine ignores).
+// wallTop the engine ignores, a slope steeper than 45 degrees).
 // options.textures: more texture names a room may use (the engine's options.textures).
 export function validateLevel(data, options = {}) {
   const errors = [];
@@ -113,7 +113,7 @@ export function validateLevel(data, options = {}) {
     return { errors, warnings: [] };
   }
   objectsFromData(data, rooms, errors);
-  return { errors, warnings: errors.length ? [] : [...wallTopWarnings(data), ...glassWarnings(data)] };
+  return { errors, warnings: errors.length ? [] : [...wallTopWarnings(data), ...slopeWarnings(data), ...glassWarnings(data)] };
 }
 
 // Edges whose wallTop the engine ignores (not a number, or in a room without sky), or that
@@ -135,6 +135,47 @@ function wallTopWarnings(data) {
         warnings.push(`${label}: wallTop does nothing in a room without sky`);
       } else if (isNumber(get(src, 'floor')) && wallTop <= get(src, 'floor')) {
         warnings.push(`${label}: wallTop ${wallTop} isn't above the floor (${get(src, 'floor')}), so that edge has no wall (it's a height, not a size)`);
+      }
+    }
+  });
+  return warnings;
+}
+
+// How far the room reaches from its low edge `edge`, square to it: the farthest outline point's
+// distance from the edge's line. Points are [x, z]; 0 for a zero-length edge.
+function slopeRun(points, edge) {
+  const a = points[edge];
+  const b = points[(edge + 1) % points.length];
+  const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  if (length === 0) {
+    return 0;
+  }
+  const dx = -(b[1] - a[1]) / length;
+  const dz = (b[0] - a[0]) / length;
+  // convex, so every point is on the room's side of the edge
+  return Math.max(...points.map((p) => Math.abs((p[0] - a[0]) * dx + (p[1] - a[1]) * dz)));
+}
+
+// Slopes rising more than 45 degrees (rise over run above 1): they load, but are likely a
+// height typed where a rise was meant.
+function slopeWarnings(data) {
+  const warnings = [];
+  get(data, 'rooms').forEach((src, r) => {
+    if (!hasExact(src, 'slopeEdge') || !isNumber(get(src, 'slopeEdge'))) {
+      return;
+    }
+    const points = get(src, 'outline').map(readPoint);
+    const first = points[0];
+    const last = points[points.length - 1];
+    if (points.length > 1 && first[0] === last[0] && first[1] === last[1]) {
+      points.pop();
+    }
+    const run = slopeRun(points, get(src, 'slopeEdge'));
+    const label = isString(get(src, 'name')) ? `room "${get(src, 'name')}"` : `room ${r}`;
+    for (const [which, base] of [['floor', get(src, 'floor')], ['ceiling', get(src, 'ceiling')]]) {
+      const to = get(src, which + 'To');
+      if (hasExact(src, which + 'To') && isNumber(to) && Math.abs(to - base) > run) {
+        warnings.push(`${label}: its ${which} rises more than 45 degrees`);
       }
     }
   });
@@ -347,6 +388,35 @@ function readFit(src, base, label, errors) {
   return fit;
 }
 
+// A room's slopeEdge, floorTo and ceilingTo (see RoomLevelData.buildRoom).
+function checkSlope(src, label, points, start, errors) {
+  let hasEdge = hasExact(src, 'slopeEdge');
+  if (hasEdge) {
+    const e = get(src, 'slopeEdge');
+    if (!(isNumber(e) && e === Math.trunc(e) && e >= 0 && e < points.length)) {
+      errors.push(`${label}: slopeEdge must be an edge index (0 to ${points.length - 1})`);
+      hasEdge = false;
+    }
+  } else if (hasExact(src, 'floorTo') || hasExact(src, 'ceilingTo')) {
+    errors.push(`${label}: floorTo and ceilingTo need a slopeEdge`);
+  }
+  for (const field of ['floorTo', 'ceilingTo']) {
+    if (hasExact(src, field) && !isNumber(get(src, field))) {
+      errors.push(`${label}: ${field} must be a number`);
+      hasEdge = false;
+    }
+  }
+  if (hasEdge && get(src, 'sky') === true && hasExact(src, 'ceilingTo')) {
+    errors.push(`${label}: a sky room's ceiling can't slope (ceilingTo)`);
+  } else if (hasEdge && errors.length === start) {
+    const floorTo = hasExact(src, 'floorTo') ? get(src, 'floorTo') : get(src, 'floor');
+    const ceilingTo = hasExact(src, 'ceilingTo') ? get(src, 'ceilingTo') : get(src, 'ceiling');
+    if (!(get(src, 'ceiling') > get(src, 'floor') && ceilingTo > floorTo)) {
+      errors.push(`${label}: its ceiling must be above its floor everywhere (floorTo, ceilingTo)`);
+    }
+  }
+}
+
 function buildRoom(src, index, defaults, defaultFit, known, errors) {
   let label = `room ${index}`;
   if (!isObject(src)) {
@@ -391,6 +461,7 @@ function buildRoom(src, index, defaults, defaultFit, known, errors) {
   } else if (get(src, 'ceiling') <= get(src, 'floor')) {
     errors.push(`${label}: ceiling must be above floor`);
   }
+  checkSlope(src, label, points, start, errors);
   if (errors.length > start) {
     return null;
   }

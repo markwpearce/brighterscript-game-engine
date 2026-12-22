@@ -149,3 +149,13 @@ test('glass on an edge with no opening is a warning, not an error', () => {
   data.rooms[1].ceiling = 8;
   assert.equal(validateLevel(data).warnings.length, 2);
 });
+
+test('warns of a slope steeper than 45 degrees, for the floor and the ceiling', () => {
+  const room = { name: 'a', outline: [[0, 0], [4, 0], [4, -4], [0, -4]], floor: 0, ceiling: 3, slopeEdge: 3 };
+  const warn = (extra) => validateLevel({ rooms: [{ ...room, ...extra }] }).warnings;
+  assert.deepEqual(warn({ floorTo: 4, ceilingTo: 7 }), []);
+  assert.deepEqual(warn({ floorTo: 5, ceilingTo: 7 }), ['room "a": its floor rises more than 45 degrees']);
+  assert.deepEqual(warn({ floorTo: -5, ceilingTo: 3 }), ['room "a": its floor rises more than 45 degrees']);
+  assert.deepEqual(warn({ ceilingTo: 8 }), ['room "a": its ceiling rises more than 45 degrees']);
+  assert.deepEqual(warn({ floorTo: 1, ceilingTo: 4 }), []);
+});
