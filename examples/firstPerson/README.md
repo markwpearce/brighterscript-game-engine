@@ -36,10 +36,13 @@ music starts once it arrives. `assetBase=<url>` fetches them from somewhere else
 Before each level Commander Vance briefs you over the radio, then ARCHON, the *Meridian*'s AI,
 cuts in (`src/source/Scenes/BriefingScene.bs`, text in `src/source/Comms/Briefings.bs`, from
 the mission script on #941). OK shows the rest of the text at once, then deploys; Back skips.
-After the last level comes the epilogue, then the run's final stats: time, enemies destroyed and
-deaths (counted from the level a Continue starts on). A retry after a death skips the briefing,
-and so do runs not started from the title screen; `briefing=<level>` opens one, and
-`briefing=end` the epilogue.
+Back on the pad after ARCHON falls, a short cutscene plays (`src/source/Scenes/EndingScene.bs`,
+a `BGE.Cutscene`, #1092): your starfighter lifts off and flies past the camera, then the
+processing core blows and the section's wings drift apart, dark. OK or Back skips it. Then
+comes the epilogue, then the run's final stats: time, enemies destroyed and deaths (counted from
+the level a Continue starts on). A retry after a death skips the briefing,
+and so do runs not started from the title screen; `briefing=<level>` opens one,
+`briefing=end` the epilogue, and `ending=1` the ending cutscene before it.
 
 Each level hides a crew log, a datapad (`type: 'log'` in a level's pickups, one at most): walking
 over it pauses the game and opens it to read (`src/source/Comms/CrewLogs.bs`). Logs found are
