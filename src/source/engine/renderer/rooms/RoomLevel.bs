@@ -154,6 +154,21 @@ namespace BGE
     roomSegmentCount = [] as integer[]
     roomFloor = [] as float[]
     roomCeiling = [] as float[]
+    ' Per room, its floor and ceiling planes: floorAt(r, x, z) = roomFloorH0[r] +
+    ' roomFloorGx[r] * x + roomFloorGz[r] * z (level rooms: no gradient); the floor normal's
+    ' y; whether either plane slopes; and the slope's low edge as an index into the built
+    ' (clockwise) outline, -1 when level. roomFloor/roomCeiling are the lowest floor and highest
+    ' ceiling over the room
+    roomFloorH0 = [] as float[]
+    roomFloorGx = [] as float[]
+    roomFloorGz = [] as float[]
+    roomCeilingH0 = [] as float[]
+    roomCeilingGx = [] as float[]
+    roomCeilingGz = [] as float[]
+    roomFloorNy = [] as float[]
+    roomSloped = [] as boolean[]
+    roomSlopeEdge = [] as integer[]
+    hasSlopes as boolean = false
     roomSky = [] as boolean[]
     ' Per room, its lowest and highest wall top: its ceiling, unless a sky room's edge sets
     ' wallTop (RoomEdge.wallTop)
@@ -289,14 +304,40 @@ namespace BGE
     end function
 
     ' @param {integer} r room index
-    ' @return {float} its floor height
+    ' @return {float} its lowest floor height (a sloped room's low edge; see floorAt())
     function getFloor(r as integer) as float
       return m.roomFloor[r]
     end function
 
+    ' A room's floor height at (x, z) (a sloped room's rises across it).
+    '
     ' @param {integer} r room index
-    ' @return {float} its ceiling height (for an outdoor room, the height of its walls, unless an
-    ' edge's `wallTop` sets that edge's)
+    ' @param {float} x
+    ' @param {float} z
+    ' @return {float}
+    function floorAt(r as integer, x as float, z as float) as float
+      return m.roomFloorH0[r] + m.roomFloorGx[r] * x + m.roomFloorGz[r] * z
+    end function
+
+    ' A room's ceiling height at (x, z).
+    '
+    ' @param {integer} r room index
+    ' @param {float} x
+    ' @param {float} z
+    ' @return {float}
+    function ceilingAt(r as integer, x as float, z as float) as float
+      return m.roomCeilingH0[r] + m.roomCeilingGx[r] * x + m.roomCeilingGz[r] * z
+    end function
+
+    ' @param {integer} r room index
+    ' @return {boolean} whether its floor or ceiling slopes
+    function isSloped(r as integer) as boolean
+      return m.roomSloped[r]
+    end function
+
+    ' @param {integer} r room index
+    ' @return {float} its highest ceiling height (for an outdoor room, the height of its walls,
+    ' unless an edge's `wallTop` sets that edge's; see ceilingAt())
     function getCeiling(r as integer) as float
       return m.roomCeiling[r]
     end function
@@ -364,7 +405,7 @@ namespace BGE
     ' @param {integer} r room index
     ' @return {BGE.Math.Vector}
     function getRoomCentre(r as integer) as BGE.Math.Vector
-      return BGE.Math.VectorOps.create(m.roomCentreX[r], m.roomFloor[r], m.roomCentreZ[r])
+      return BGE.Math.VectorOps.create(m.roomCentreX[r], m.floorAt(r, m.roomCentreX[r], m.roomCentreZ[r]), m.roomCentreZ[r])
     end function
 
     ' The level file's objects, all or of one type.
@@ -1043,6 +1084,83 @@ namespace BGE
       return false
     end function
 
+    ' Pushes a room's floor and ceiling planes (see roomFloorH0), from its outline as given.
+    ' A level room's roomFloor and roomCeiling are its floor and ceiling exactly.
+    private sub pushPlanes(room as BGE.Room, n as integer)
+      if invalid = room.slopeEdge
+        m.roomFloor.push(room.floor)
+        m.roomCeiling.push(room.ceiling)
+        m.roomFloorH0.push(room.floor)
+        m.roomFloorGx.push(0.0)
+        m.roomFloorGz.push(0.0)
+        m.roomCeilingH0.push(room.ceiling)
+        m.roomCeilingGx.push(0.0)
+        m.roomCeilingGz.push(0.0)
+        m.roomFloorNy.push(1.0)
+        m.roomSloped.push(false)
+        return
+      end if
+      points = room.outline
+      e = room.slopeEdge
+      a = points[e]
+      b = points[(e + 1) mod n]
+      ax = a.x
+      az = a.z ?? 0 ' nullish-ok: level build
+      ux = b.x - ax
+      uz = (b.z ?? 0) - az ' nullish-ok: level build
+      length = sqr(ux * ux + uz * uz)
+      ux = ux / length
+      uz = uz / length
+      ' square to the low edge, pointing into the room
+      cx = 0.0
+      cz = 0.0
+      for each p in points
+        cx += p.x
+        cz += p.z ?? 0 ' nullish-ok: level build
+      end for
+      dx = -uz
+      dz = ux
+      if (cx / n - ax) * dx + (cz / n - az) * dz < 0
+        dx = uz
+        dz = -ux
+      end if
+      slopeRun = 0.0
+      for each p in points
+        slopeRun = BGE.Math.Max(slopeRun, (p.x - ax) * dx + ((p.z ?? 0) - az) * dz) ' nullish-ok: level build
+      end for
+      gFloor = 0.0
+      if invalid <> room.floorTo
+        gFloor = (room.floorTo - room.floor) / slopeRun
+      end if
+      gCeiling = 0.0
+      if invalid <> room.ceilingTo
+        gCeiling = (room.ceilingTo - room.ceiling) / slopeRun
+      end if
+      edgeOffset = ax * dx + az * dz
+      m.roomFloorH0.push(room.floor - gFloor * edgeOffset)
+      m.roomFloorGx.push(gFloor * dx)
+      m.roomFloorGz.push(gFloor * dz)
+      m.roomCeilingH0.push(room.ceiling - gCeiling * edgeOffset)
+      m.roomCeilingGx.push(gCeiling * dx)
+      m.roomCeilingGz.push(gCeiling * dz)
+      m.roomFloorNy.push(1 / sqr(1 + gFloor * gFloor))
+      sloped = gFloor <> 0 or gCeiling <> 0
+      m.roomSloped.push(sloped)
+      if sloped
+        m.hasSlopes = true
+      end if
+      ' the extremes are at outline points (the low edge's, and the farthest one)
+      low = room.floor
+      high = room.ceiling
+      for each p in points
+        offset = (p.x * dx + (p.z ?? 0) * dz) - edgeOffset ' nullish-ok: level build
+        low = BGE.Math.Min(low, room.floor + gFloor * offset)
+        high = BGE.Math.Max(high, room.ceiling + gCeiling * offset)
+      end for
+      m.roomFloor.push(low)
+      m.roomCeiling.push(high)
+    end sub
+
     private sub build()
       rooms = m.rooms
       roomCount = rooms.count()
@@ -1080,8 +1198,17 @@ namespace BGE
         end if
         outlines.push(points)
         edgeOptions.push(options)
-        m.roomFloor.push(room.floor)
-        m.roomCeiling.push(room.ceiling)
+        m.pushPlanes(room, n)
+        if invalid <> room.slopeEdge
+          ' the low edge's index in the clockwise outline
+          if area < 0
+            m.roomSlopeEdge.push((2 * n - 2 - room.slopeEdge) mod n)
+          else
+            m.roomSlopeEdge.push(room.slopeEdge)
+          end if
+        else
+          m.roomSlopeEdge.push(-1)
+        end if
         m.roomSky.push(room.sky ?? false) ' nullish-ok: level build
         m.roomWallLow.push(room.ceiling)
         m.roomWallHigh.push(room.ceiling)
