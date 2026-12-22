@@ -1,0 +1,366 @@
+' BrighterScript Game Engine example project.
+' Copyright (c) 2020-2026 Mark Pearce. Licensed under examples/LICENSE (not MIT):
+' learn from it and reuse snippets freely, but don't publish this example, or a
+' reskin of it, to the Roku Channel Store or any other game store.
+
+import "pkg:/source/engine/GameScene.bs"
+import "pkg:/source/engine/cutscenes/Cutscene.bs"
+import "pkg:/source/engine/drawables/DrawableSkybox.bs"
+import "pkg:/source/engine/drawables/ParticleBurstPool.bs"
+import "pkg:/source/engine/drawables/ParticlePresets.bs"
+import "pkg:/source/engine/renderer/cameras/Camera3d.bs"
+import "pkg:/source/math/math.bs"
+import "pkg:/source/utils/tweens.bs"
+import "../Entities/EndingBlast.bs"
+import "../Entities/EndingModels.bs"
+import "../ShipMusic.bs"
+
+' EndingScene's args: the run's final stats, passed on to the epilogue (BriefingArgs).
+interface EndingArgs extends roAssociativeArray
+  optional seconds as float
+  optional kills as integer
+  optional deaths as integer
+end interface
+
+' The campaign's ending (#1092), between the win on Central Processing's pad and the epilogue:
+' the jettisoned section hangs against the stars, your starfighter lifts off the pad and flies
+' past the camera, then the processing core blows, the wings go dark and drift apart, and it
+' fades to the epilogue (BriefingScene). A BGE.Cutscene plays it all; OK or Back skips it.
+class EndingScene extends BGE.GameScene
+
+  ' world units per metre: small, so the whole section (about 185 m off at the end) is inside
+  ' the camera's draw distance cap (1000 on an Express, 900 on the simulator)
+  private metre = 4.0
+  private stats = {} as EndingArgs
+  private wings = [] as EndingPiece[]
+  ' the cutscene's over, but the epilogue couldn't start yet (a skip during the fade in)
+  private epiloguePending = false
+
+  sub new(game as BGE.Game)
+    super(game)
+    m.name = "EndingScene"
+    m.qualityOptions = {fixedDrawDistance: true}
+  end sub
+
+  override sub onLoad(loader as BGE.AssetLoader, args as roAssociativeArray)
+    m.loadSceneBitmap(loader, "boom", "pkg:/sprites/boom3.webp")
+  end sub
+
+  override sub onCreate(sceneArgs as roAssociativeArray)
+    m.stats = sceneArgs as EndingArgs
+    m.wings = []
+    playShipMusic(m.game, SHIP_MUSIC_AMBIENT)
+    u = m.metre
+    m.game.setBackgroundColor(&h000000FF)
+    skyBmp = m.game.getBitmap("sky")
+    skyRegion = CreateObject("roRegion", skyBmp, 0, 0, skyBmp.GetWidth(), skyBmp.GetHeight())
+    m.addDrawable("sky", new BGE.DrawableSkybox(m, skyRegion, {verticalDegreesCovered: 150.0}))
+    camera = m.game.canvas.renderer.camera as BGE.Camera3d
+    camera.maxDrawDistance = 220 * u
+
+    ' the levels' textures, loaded once for every model
+    textures = {}
+    core = new EndingPiece(m.game, buildEndingCoreModel(textures), u)
+    m.game.addEntity(core)
+    wingLights = buildEndingWingLights()
+    for each side in [-1.0, 1.0]
+      wing = new EndingPiece(m.game, buildEndingWingModel(side, textures), u, wingLights)
+      m.game.addEntity(wing)
+      wing.position.x = side * 32 * u
+      m.wings.push(wing)
+    end for
+    ' on the pad, nose out to space (-z); built nose to +z
+    ship = new EndingPiece(m.game, m.game.get3dModel("starfighter"), u)
+    m.game.addEntity(ship)
+    ship.position.y = -7 * u
+    ship.position.z = -26 * u
+    ship.rotation.y = BGE.Math.PI
+
+    bursts = new BGE.ParticleBurstPool(m.game)
+    m.game.addEntity(bursts)
+
+    cut = new BGE.Cutscene(m.game, {onEnd: onEndingDone, context: m} as BGE.CutsceneOptions)
+    m.addShipFlight(cut, ship, bursts)
+    m.addExplosion(cut, core, bursts, textures)
+    ' outside, off the pad's corner, close enough to see the ship go by; then it swoops back to
+    ' take in the whole section as it blows
+    cut.moveCamera(camera, [
+      {time: 0, position: m.at(14, -3, -50), lookAt: m.at(0, -6, -26)},
+      {time: 2.4, position: m.at(15, -2.5, -51), lookAt: m.at(0, -4, -27), easing: BGE.Tweens.Easing.SinusoidalEaseInOut},
+      {time: 4.6, position: m.at(16, -2, -53), lookAt: m.at(4, -2, -34), easing: BGE.Tweens.Easing.SinusoidalEaseInOut},
+      {time: 6.6, position: m.at(44, 10, -104), lookAt: m.at(0, 0, 0), easing: BGE.Tweens.Easing.SinusoidalEaseInOut},
+      {time: 12.4, position: m.at(50, 12, -116), lookAt: m.at(0, -2, 0)}
+    ] as BGE.CutsceneCameraKey[])
+    cut.fade(11, 1, 1.2, &h000000)
+    cut.play()
+  end sub
+
+  ' A point `x, y, z` metres from the core's middle, in world units.
+  private function at(x as float, y as float, z as float) as BGE.Math.Vector
+    return BGE.Math.VectorOps.create(x * m.metre, y * m.metre, z * m.metre)
+  end function
+
+  ' The starfighter lifts off the pad, its thrusters kicking up dust, then turns a little and
+  ' flies off past the camera's left and is gone.
+  private sub addShipFlight(cut as BGE.Cutscene, ship as EndingPiece, bursts as BGE.ParticleBurstPool)
+    cut.moveEntity(ship, [
+      {time: 0.4, value: m.at(0, -7, -26)},
+      {time: 2.4, value: m.at(0, -2.5, -26), easing: BGE.Tweens.Easing.QuadraticEaseInOut},
+      {time: 3.4, value: m.at(4, -1, -38), easing: BGE.Tweens.Easing.QuadraticEaseIn},
+      {time: 4.2, value: m.at(12, 1, -55)},
+      {time: 4.6, value: m.at(20, 4, -80)}
+    ] as BGE.CutsceneVectorKey[])
+    ' heads for (0.38, 0, -0.92), banking into the turn
+    cut.rotateEntity(ship, [
+      {time: 2.4, value: BGE.Math.VectorOps.create(0, BGE.Math.PI, 0)},
+      {time: 3.4, value: BGE.Math.VectorOps.create(-0.12, BGE.Math.PI + 0.39, -0.35), easing: BGE.Tweens.Easing.SinusoidalEaseInOut}
+    ] as BGE.CutsceneVectorKey[])
+    cut.destroy(4.7, ship)
+    down = BGE.Math.VectorOps.create(0, -1, 0)
+    thrust = endingThrustStyle(m.metre)
+    pad = m.at(0, -7.4, -26)
+    for each time in [0.3, 0.8, 1.3]
+      cut.burst(time, bursts, pad, down, thrust)
+    end for
+  end sub
+
+  ' The core rumbles and blasts break out across it, then it blows: a white flash, a fireball
+  ' and sparks, the core gone and its chunks flung out, the wings' windows dark and the wings
+  ' drifting apart, tumbling.
+  private sub addExplosion(cut as BGE.Cutscene, core as EndingPiece, bursts as BGE.ParticleBurstPool, textures as roAssociativeArray)
+    boom = 7.0
+    out = BGE.Math.VectorOps.create(0, 0, -1)
+    up = BGE.Math.VectorOps.create(0, 1, 0)
+    cut.playSound(5.9, "rammerCharge")
+    cut.burst(6.2, bursts, m.at(0, 3, -12.5), out, endingSparkStyle(m.metre))
+    cut.burst(6.6, bursts, m.at(10, 3, -12.5), out, endingSparkStyle(m.metre))
+    ' the chain reaction: blasts out of the core's front and sides, bigger as it goes
+    chain = [[5.95, -6, 3, -13, 16], [6.25, 9, -1, -13, 18], [6.45, 13, 6, -4, 20], [6.6, -3, 10, -13, 20], [6.75, -13, -2, -6, 22], [6.85, 5, -6, -13, 24]]
+    for each c in chain
+      blast = new EndingBlast(m.game, m.at(c[1], c[2], c[3]), c[4] * m.metre, 1.1)
+      cut.spawn(c[0], blast)
+    end for
+    cut.playSound(6.45, "rammerBlast")
+    ' its own channel, so archonDie doesn't cut it off
+    cut.playSound(boom, "bigBoom", 100, 1)
+    cut.playSound(boom, "archonDie")
+    cut.fade(boom, 0.9, 0.08, &hFFFFFF)
+    cut.fade(boom + 0.12, 0, 1.0)
+    cut.destroy(boom, core)
+    ' the fireball: one huge blast, more round it, and a ring of later ones as it spreads
+    blast = new EndingBlast(m.game, m.at(0, 1, 0), 110 * m.metre, 2.4)
+    cut.spawn(boom, blast)
+    fireball = [[0.05, -12, 6, -6, 50], [0.1, 12, -4, -8, 55], [0.2, 4, 12, 4, 45], [0.3, -8, -10, 2, 45], [0.45, 16, 8, 8, 40], [0.55, -18, 2, 6, 40], [0.7, 2, -2, -16, 42]]
+    for each f in fireball
+      blast = new EndingBlast(m.game, m.at(f[1], f[2], f[3]), f[4] * m.metre, 1.6)
+      cut.spawn(boom + f[0], blast)
+    end for
+    cut.burst(boom, bursts, m.at(0, 2, 0), out, endingFireStyle(m.metre))
+    cut.burst(boom + 0.05, bursts, m.at(0, 0, 0), out, endingDebrisSparkStyle(m.metre))
+    cut.burst(boom + 0.1, bursts, m.at(0, 0, 0), up, endingDebrisSparkStyle(m.metre))
+    cut.burst(boom + 0.4, bursts, m.at(0, 4, 0), up, endingSmokeStyle(m.metre))
+    cut.playSound(boom + 0.9, "rammerBlast")
+    cut.callAt(boom, darkenEndingWings)
+    ' the wings drift apart, turning over slowly; a second blast at each truss
+    for each wing in m.wings
+      side = 1.0
+      if wing.position.x < 0
+        side = -1.0
+      end if
+      x = wing.position.x / m.metre
+      cut.moveEntity(wing, [
+        {time: boom, value: m.at(x, 0, 0)},
+        {time: 12.4, value: m.at(x + side * 22, -4 * side, 6), easing: BGE.Tweens.Easing.QuadraticEaseOut}
+      ] as BGE.CutsceneVectorKey[])
+      cut.rotateEntity(wing, [
+        {time: boom, value: BGE.Math.VectorOps.create(0, 0, 0)},
+        {time: 12.4, value: BGE.Math.VectorOps.create(0.15 * side, 0.25 * side, -0.6 * side), easing: BGE.Tweens.Easing.QuadraticEaseOut}
+      ] as BGE.CutsceneVectorKey[])
+      truss = m.at(x - side * 18, 0, 0)
+      blast = new EndingBlast(m.game, truss, 30 * m.metre, 1.4)
+      cut.spawn(boom + 0.9, blast)
+      cut.burst(boom + 0.9, bursts, truss, BGE.Math.VectorOps.create(side, 0, 0), endingFireStyle(m.metre))
+    end for
+    ' chunks of the core, flung out every way (seeded, so each run's the same)
+    chunkModel = buildEndingChunkModel(textures)
+    directions = [[-1, 0.6, -0.8], [1, 0.9, -0.5], [-0.6, -0.8, -1], [0.7, -0.5, -0.9], [0.1, 1, -0.6], [-1, -0.2, 0.3], [1, 0.1, 0.4], [0.3, -1, -0.2]]
+    for i = 0 to directions.count() - 1
+      d = directions[i]
+      size = 2.0 + (i mod 3)
+      chunk = new EndingPiece(m.game, chunkModel, m.metre * size)
+      cut.spawn(boom, chunk)
+      reach = 30 + 8 * (i mod 4)
+      cut.moveEntity(chunk, [
+        {time: boom, value: m.at(d[0] * 4, d[1] * 4, d[2] * 4)},
+        {time: 12.4, value: m.at(d[0] * reach, d[1] * reach, d[2] * reach), easing: BGE.Tweens.Easing.QuadraticEaseOut}
+      ] as BGE.CutsceneVectorKey[])
+      cut.rotateEntity(chunk, [
+        {time: boom, value: BGE.Math.VectorOps.create(0, 0, 0)},
+        {time: 12.4, value: BGE.Math.VectorOps.create(2 + i, 3 - i * 0.7, 1.5 * (i mod 3))}
+      ] as BGE.CutsceneVectorKey[])
+    end for
+  end sub
+
+  ' The wings' windows go out.
+  sub darkenWings()
+    for each wing in m.wings
+      wing.darken()
+    end for
+  end sub
+
+  ' On to the epilogue, with the run's stats; the screen's already black.
+  sub showEpilogue()
+    args = {epilogue: true, seconds: 0.0, kills: 0, deaths: 0}
+    for each key in m.stats.Keys()
+      args[key] = m.stats[key]
+    end for
+    ' refused while the fade in from the last scene runs; onUpdate() tries again
+    m.epiloguePending = not m.game.changeSceneWithFade("BriefingScene", args, 0.4)
+  end sub
+
+  override sub onUpdate(dt as float)
+    if m.epiloguePending
+      m.showEpilogue()
+    end if
+  end sub
+
+  override sub onChangeScene(newScene as BGE.GameScene)
+    super.onChangeScene(newScene)
+    ' let go of the wings (and their textures) for the rest of the session
+    m.wings = []
+    m.epiloguePending = false
+  end sub
+
+end class
+
+sub darkenEndingWings(context as dynamic, cutscene as object)
+  scene = context as EndingScene
+  scene.darkenWings()
+end sub
+
+sub onEndingDone(context as dynamic, skipped as boolean)
+  scene = context as EndingScene
+  scene.showEpilogue()
+end sub
+
+' The starfighter's thrust on the pad: pale blue dust blown out under it.
+'
+' @param {float} unitsPerMetre
+' @return {BGE.ParticleBurstStyle}
+function endingThrustStyle(unitsPerMetre as float) as BGE.ParticleBurstStyle
+  return BGE.ParticlePresets.inUnits({
+    shape: BGE.ParticleShape.Rectangle,
+    count: 18,
+    startColor: &hC8E0FF,
+    endColor: &h405070,
+    startSize: 0.6,
+    endSize: 1.6,
+    sizeInWorldUnits: true,
+    lifetime: 0.9,
+    lifetimeSpread: 0.2,
+    spreadRadians: 1.4,
+    speed: 7,
+    speedSpread: 3,
+    lift: 0,
+    liftSpread: 0.5,
+    acceleration: BGE.Math.VectorOps.create(0, 0, 0)
+  }, {unitsPerMetre: unitsPerMetre})
+end function
+
+' Sparks spitting from the core's band as it goes critical.
+'
+' @param {float} unitsPerMetre
+' @return {BGE.ParticleBurstStyle}
+function endingSparkStyle(unitsPerMetre as float) as BGE.ParticleBurstStyle
+  return BGE.ParticlePresets.inUnits({
+    shape: BGE.ParticleShape.Line,
+    count: 16,
+    startColor: &hFFE0A0,
+    endColor: &hC03010,
+    startSize: 0.5,
+    endSize: 0.2,
+    sizeInWorldUnits: true,
+    lifetime: 0.7,
+    lifetimeSpread: 0.2,
+    spreadRadians: 1.2,
+    speed: 14,
+    speedSpread: 5,
+    lift: 2,
+    liftSpread: 2,
+    acceleration: BGE.Math.VectorOps.create(0, 0, 0)
+  }, {unitsPerMetre: unitsPerMetre})
+end function
+
+' The core's fireball: big orange blocks swelling and fading to red.
+'
+' @param {float} unitsPerMetre
+' @return {BGE.ParticleBurstStyle}
+function endingFireStyle(unitsPerMetre as float) as BGE.ParticleBurstStyle
+  return BGE.ParticlePresets.inUnits({
+    shape: BGE.ParticleShape.Rectangle,
+    count: 40,
+    startColor: &hFFF0B0,
+    endColor: &hA02008,
+    startSize: 3,
+    endSize: 7,
+    sizeInWorldUnits: true,
+    lifetime: 1.8,
+    lifetimeSpread: 0.6,
+    spreadRadians: 3.1,
+    speed: 12,
+    speedSpread: 6,
+    lift: 0,
+    liftSpread: 4,
+    acceleration: BGE.Math.VectorOps.create(0, 0, 0)
+  }, {unitsPerMetre: unitsPerMetre})
+end function
+
+' White-hot streaks thrown far out by the blast.
+'
+' @param {float} unitsPerMetre
+' @return {BGE.ParticleBurstStyle}
+function endingDebrisSparkStyle(unitsPerMetre as float) as BGE.ParticleBurstStyle
+  return BGE.ParticlePresets.inUnits({
+    shape: BGE.ParticleShape.Line,
+    count: 36,
+    startColor: &hFFFFFF,
+    endColor: &hFF8020,
+    startSize: 1.2,
+    endSize: 0.4,
+    sizeInWorldUnits: true,
+    lifetime: 1.6,
+    lifetimeSpread: 0.5,
+    spreadRadians: 3.1,
+    speed: 40,
+    speedSpread: 15,
+    lift: 0,
+    liftSpread: 10,
+    acceleration: BGE.Math.VectorOps.create(0, 0, 0)
+  }, {unitsPerMetre: unitsPerMetre})
+end function
+
+' The dark smoke left where the core was, spreading slowly.
+'
+' @param {float} unitsPerMetre
+' @return {BGE.ParticleBurstStyle}
+function endingSmokeStyle(unitsPerMetre as float) as BGE.ParticleBurstStyle
+  return BGE.ParticlePresets.inUnits({
+    shape: BGE.ParticleShape.Rectangle,
+    count: 24,
+    startColor: &h603828,
+    endColor: &h181820,
+    startAlpha: 220,
+    endAlpha: 0,
+    startSize: 5,
+    endSize: 11,
+    sizeInWorldUnits: true,
+    lifetime: 4,
+    lifetimeSpread: 1,
+    spreadRadians: 3.1,
+    speed: 4,
+    speedSpread: 2,
+    lift: 0,
+    liftSpread: 1,
+    acceleration: BGE.Math.VectorOps.create(0, 0, 0)
+  }, {unitsPerMetre: unitsPerMetre})
+end function
