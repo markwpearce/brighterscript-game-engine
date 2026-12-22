@@ -98,7 +98,7 @@ plays and follows it again when it ends.
 | Method | At `time`, it... |
 |---|---|
 | `callAt(time, callback)` | calls `callback(context, cutscene)` |
-| `playSound(time, name, volume)` | plays a sound you loaded with `Game.loadSound()` |
+| `playSound(time, name, volume, channel)` | plays a sound you loaded with `Game.loadSound()` (on channel 0 unless you pass one: a sound cuts off the one playing on its channel) |
 | `playMusic(time, path, loop, restart)` | plays music with `Game.musicPlay()` |
 | `stopMusic(time)` | stops the music |
 | `spawn(time, entity)` | adds an entity you built beforehand |
