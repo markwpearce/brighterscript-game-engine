@@ -137,6 +137,10 @@ namespace BGE
     ' An opening's height range (an opening between two sky rooms has no top: 1e30)
     segmentOpenBottom = [] as float[]
     segmentOpenTop = [] as float[]
+    ' The same at the segment's b end: they differ from the above where a sloped floor or
+    ' ceiling meets the edge
+    segmentOpenBottomB = [] as float[]
+    segmentOpenTopB = [] as float[]
     ' Openings stacked on one stretch of edge (a stairwell wall opening to two floors) share a
     ' group number; -1 for an opening alone there
     segmentStack = [] as integer[]
@@ -169,6 +173,9 @@ namespace BGE
     roomSloped = [] as boolean[]
     roomSlopeEdge = [] as integer[]
     hasSlopes as boolean = false
+    ' Edges built as a wall because their opening closes partway along (a ramp's side rising
+    ' past a neighbour's ceiling), as "room <name or index> edge <index as given>"
+    walledOffEdges = [] as string[]
     roomSky = [] as boolean[]
     ' Per room, its lowest and highest wall top: its ceiling, unless a sky room's edge sets
     ' wallTop (RoomEdge.wallTop)
@@ -211,6 +218,8 @@ namespace BGE
     private edgeAz = [] as float[]
     private edgeNx = [] as float[]
     private edgeNz = [] as float[]
+    ' Per room, whether its outline was given anticlockwise (build() reverses it)
+    private roomReversed = [] as boolean[]
     ' Per room, the height below which findRoom() can take it as the hint: its ceiling, or for a
     ' sky room (no lid) the lowest floor of a room over it in plan, less joinTolerance, but at
     ' least its wall height (#920)
@@ -1198,6 +1207,7 @@ namespace BGE
         end if
         outlines.push(points)
         edgeOptions.push(options)
+        m.roomReversed.push(area < 0)
         m.pushPlanes(room, n)
         if invalid <> room.slopeEdge
           ' the low edge's index in the clockwise outline
@@ -1341,17 +1351,17 @@ namespace BGE
       uz = dz / length
       nx = m.edgeNx[e]
       nz = m.edgeNz[e]
-      floor = m.roomFloor[r]
-      ceiling = m.roomCeiling[r]
       sky = m.roomSky[r]
+      rSloped = m.roomSloped[r]
       tolerance = m.joinTolerance
       mine = options[localEdge]
       mineSolid = false
       mineBottom = -1.0e30
       mineTop = 1.0e30
       mineGlass = ""
-      ' the wall's height along this edge; joining still goes by the ceiling (#919)
-      wallTop = ceiling
+      ' the wall's height along this edge, when a sky room's edge sets it; joining still goes
+      ' by the ceiling (#919)
+      wallTop = 1.0e30
       if invalid <> mine
         mineSolid = mine.solid ?? false
         mineBottom = mine.openingBottom ?? -1.0e30
@@ -1373,9 +1383,11 @@ namespace BGE
       joinU0 = [] as float[]
       joinU1 = [] as float[]
       joinRoom = [] as integer[]
-      joinBottom = [] as float[]
-      joinTop = [] as float[]
+      ' the edges' openingBottom/openingTop between the two rooms (the same all along)
+      joinLimitBottom = [] as float[]
+      joinLimitTop = [] as float[]
       joinGlass = [] as string[]
+      walledOff = false
       seen = {}
       for shift = -1 to 1
         list = buckets[m.lineKeyAt(e, shift)]
@@ -1397,43 +1409,45 @@ namespace BGE
                 u0 = BGE.Math.Max(0, BGE.Math.Min(uc, ud))
                 u1 = BGE.Math.Min(length, BGE.Math.Max(uc, ud))
                 if u1 - u0 > tolerance
-                  qCeiling = m.roomCeiling[q]
-                  bottom = BGE.Math.Max(floor, m.roomFloor[q])
-                  ' rooms join where their floor-to-ceiling ranges overlap (before an edge narrows
-                  ' the opening), but the sky has no lintel: a sky room's ceiling (its wall
-                  ' height) doesn't cap the opening (#909)
-                  overlaps = BGE.Math.Min(ceiling, qCeiling) > bottom
-                  top = 1.0e30
-                  if not sky
-                    top = ceiling
-                  end if
-                  if not m.roomSky[q] and qCeiling < top
-                    top = qCeiling
-                  end if
                   theirs = allOptions[q][fLocal]
                   solid = mineSolid
                   glass = mineGlass
-                  bottom = BGE.Math.Max(bottom, mineBottom)
-                  top = BGE.Math.Min(top, mineTop)
+                  limitBottom = mineBottom
+                  limitTop = mineTop
                   if invalid <> theirs
                     if theirs.solid ?? false ' nullish-ok: level build
                       solid = true
                     end if
-                    bottom = BGE.Math.Max(bottom, theirs.openingBottom ?? -1.0e30) ' nullish-ok: level build
-                    top = BGE.Math.Min(top, theirs.openingTop ?? 1.0e30) ' nullish-ok: level build
+                    limitBottom = BGE.Math.Max(limitBottom, theirs.openingBottom ?? -1.0e30) ' nullish-ok: level build
+                    limitTop = BGE.Math.Min(limitTop, theirs.openingTop ?? 1.0e30) ' nullish-ok: level build
                     if glass = ""
                       glass = theirs.glassTexture ?? "" ' nullish-ok: level build
                     end if
                   end if
-                  if not solid and overlaps and top > bottom
-                    joinU0.push(u0)
-                    joinU1.push(u1)
-                    joinRoom.push(q)
-                    joinBottom.push(bottom)
-                    joinTop.push(top)
-                    joinGlass.push(glass)
-                    cutU.push(u0)
-                    cutU.push(u1)
+                  if not solid
+                    x0 = a.x + ux * u0
+                    z0 = a.z + uz * u0
+                    x1 = a.x + ux * u1
+                    z1 = a.z + uz * u1
+                    open0 = m.joinOpenAt(r, q, x0, z0, limitBottom, limitTop)
+                    open1 = m.joinOpenAt(r, q, x1, z1, limitBottom, limitTop)
+                    if open0 and open1
+                      joinU0.push(u0)
+                      joinU1.push(u1)
+                      joinRoom.push(q)
+                      joinLimitBottom.push(limitBottom)
+                      joinLimitTop.push(limitTop)
+                      joinGlass.push(glass)
+                      cutU.push(u0)
+                      cutU.push(u1)
+                      if rSloped or m.roomSloped[q]
+                        ' the opening's bottom and top bend where the heights that set them
+                        ' cross: cut there, so each stretch's are straight
+                        m.addCrossings(cutU, r, q, u0, u1, x0, z0, x1, z1, limitBottom, limitTop)
+                      end if
+                    else if open0 or open1
+                      walledOff = true
+                    end if
                   end if
                 end if
               end if
@@ -1441,6 +1455,9 @@ namespace BGE
           end for
         end if
       end for
+      if walledOff
+        m.addWalledOffEdge(r, localEdge, options.count())
+      end if
 
       ' cut the edge where any join starts or ends; each stretch is walls round its openings
       for i = 1 to cutU.count() - 1
@@ -1491,29 +1508,55 @@ namespace BGE
       prev = 0.0
       for i = 1 to cuts.count() - 1
         cut = cuts[i]
-        ' openings covering this stretch, lowest first
+        pa = BGE.Math.VectorOps.create(a.x + ux * prev, 0, a.z + uz * prev)
+        pb = BGE.Math.VectorOps.create(a.x + ux * cut, 0, a.z + uz * cut)
+        ' this stretch's floor and wall top at each end
+        floorA = m.floorAt(r, pa.x, pa.z)
+        floorB = m.floorAt(r, pb.x, pb.z)
+        if wallTop < 1.0e29
+          wallTopA = wallTop
+          wallTopB = wallTop
+        else if sky
+          wallTopA = m.roomCeiling[r]
+          wallTopB = wallTopA
+        else
+          wallTopA = m.ceilingAt(r, pa.x, pa.z)
+          wallTopB = m.ceilingAt(r, pb.x, pb.z)
+        end if
+        ' openings covering this stretch, lowest (at its middle) first
         mid = (prev + cut) * 0.5
         openRoom = [] as integer[]
         openBottom = [] as float[]
         openTop = [] as float[]
+        openBottomB = [] as float[]
+        openTopB = [] as float[]
         openGlass = [] as string[]
         for j = 0 to joinRoom.count() - 1
           if joinU0[j] <= mid and joinU1[j] >= mid
+            q = joinRoom[j]
             p = openRoom.count()
-            openRoom.push(joinRoom[j])
-            openBottom.push(joinBottom[j])
-            openTop.push(joinTop[j])
+            openRoom.push(q)
+            openBottom.push(m.joinBottomAt(r, q, pa.x, pa.z, joinLimitBottom[j]))
+            openTop.push(m.joinTopAt(r, q, pa.x, pa.z, joinLimitTop[j]))
+            openBottomB.push(m.joinBottomAt(r, q, pb.x, pb.z, joinLimitBottom[j]))
+            openTopB.push(m.joinTopAt(r, q, pb.x, pb.z, joinLimitTop[j]))
             openGlass.push(joinGlass[j])
-            while p > 0 and openBottom[p - 1] > openBottom[p]
+            while p > 0 and openBottom[p - 1] + openBottomB[p - 1] > openBottom[p] + openBottomB[p]
               tmpRoom = openRoom[p]
               openRoom[p] = openRoom[p - 1]
               openRoom[p - 1] = tmpRoom
-              tmpBottom = openBottom[p]
+              tmpHeight = openBottom[p]
               openBottom[p] = openBottom[p - 1]
-              openBottom[p - 1] = tmpBottom
-              tmpTop = openTop[p]
+              openBottom[p - 1] = tmpHeight
+              tmpHeight = openTop[p]
               openTop[p] = openTop[p - 1]
-              openTop[p - 1] = tmpTop
+              openTop[p - 1] = tmpHeight
+              tmpHeight = openBottomB[p]
+              openBottomB[p] = openBottomB[p - 1]
+              openBottomB[p - 1] = tmpHeight
+              tmpHeight = openTopB[p]
+              openTopB[p] = openTopB[p - 1]
+              openTopB[p - 1] = tmpHeight
               tmpGlass = openGlass[p]
               openGlass[p] = openGlass[p - 1]
               openGlass[p - 1] = tmpGlass
@@ -1524,42 +1567,52 @@ namespace BGE
         ' an uncapped opening into a sky room may reach past the next one up (a bridge over
         ' a yard): it stops where that starts
         for j = 0 to openRoom.count() - 2
-          if openTop[j] > openBottom[j + 1] and (sky or m.roomSky[openRoom[j]])
-            openTop[j] = openBottom[j + 1]
+          if sky or m.roomSky[openRoom[j]]
+            if openTop[j] > openBottom[j + 1]
+              openTop[j] = openBottom[j + 1]
+            end if
+            if openTopB[j] > openBottomB[j + 1]
+              openTopB[j] = openBottomB[j + 1]
+            end if
           end if
         end for
         if fitted
           segOptions.edgeOffset = prev
           segOptions.edgeLength = length
         end if
-        pa = BGE.Math.VectorOps.create(a.x + ux * prev, 0, a.z + uz * prev)
-        pb = BGE.Math.VectorOps.create(a.x + ux * cut, 0, a.z + uz * cut)
         stack = -1
         if openRoom.count() > 1
           stack = m.stackCount
           m.stackCount++
         end if
-        ' walls between the openings, floor to the wall's top
-        wallFrom = floor
+        ' walls between the openings, floor to the wall's top; a piece with height at either
+        ' end is a wall (none at the other where heights cross, as stacked openings can)
+        wallFrom = floorA
+        wallFromB = floorB
         hasWall = false
         for j = 0 to openRoom.count() - 1
-          if openBottom[j] > wallFrom
-            m.addSegment(r, pa, pb, wallFrom, openBottom[j], texture, segOptions)
+          if openBottom[j] > wallFrom or openBottomB[j] > wallFromB
+            m.addSegment(r, pa, pb, wallFrom, BGE.Math.Max(wallFrom, openBottom[j]), wallFromB, BGE.Math.Max(wallFromB, openBottomB[j]), texture, segOptions)
             hasWall = true
           end if
           if openTop[j] > wallFrom
             wallFrom = openTop[j]
           end if
+          if openTopB[j] > wallFromB
+            wallFromB = openTopB[j]
+          end if
         end for
-        if wallTop > wallFrom
-          m.addSegment(r, pa, pb, wallFrom, wallTop, texture, segOptions)
+        if wallTopA > wallFrom or wallTopB > wallFromB
+          m.addSegment(r, pa, pb, wallFrom, BGE.Math.Max(wallFrom, wallTopA), wallFromB, BGE.Math.Max(wallFromB, wallTopB), texture, segOptions)
           hasWall = true
         end if
         for j = 0 to openRoom.count() - 1
-          k = m.addSegment(r, pa, pb, floor, floor, texture, segOptions)
+          k = m.addSegment(r, pa, pb, floorA, floorA, floorA, floorA, texture, segOptions)
           m.segmentPortal[k] = openRoom[j]
           m.segmentOpenBottom[k] = openBottom[j]
           m.segmentOpenTop[k] = openTop[j]
+          m.segmentOpenBottomB[k] = openBottomB[j]
+          m.segmentOpenTopB[k] = openTopB[j]
           m.segmentStack[k] = stack
           m.segmentBesideWall[k] = hasWall
           if openGlass[j] <> ""
@@ -1570,6 +1623,89 @@ namespace BGE
       end for
     end sub
 
+    ' The opening between rooms r and q at (x, z) on their shared edge: from the higher floor,
+    ' raised to the edges' openingBottom (limitBottom)...
+    private function joinBottomAt(r as integer, q as integer, x as float, z as float, limitBottom as float) as float
+      return BGE.Math.Max(BGE.Math.Max(m.floorAt(r, x, z), m.floorAt(q, x, z)), limitBottom)
+    end function
+
+    ' ...to the lower ceiling, lowered to openingTop (limitTop). The sky has no lintel: a sky
+    ' room's ceiling (its wall height) doesn't cap the opening (#909); between two, 1e30.
+    private function joinTopAt(r as integer, q as integer, x as float, z as float, limitTop as float) as float
+      top = 1.0e30
+      if not m.roomSky[r]
+        top = m.ceilingAt(r, x, z)
+      end if
+      if not m.roomSky[q]
+        qCeiling = m.ceilingAt(q, x, z)
+        if qCeiling < top
+          top = qCeiling
+        end if
+      end if
+      return BGE.Math.Min(top, limitTop)
+    end function
+
+    ' Whether rooms r and q join at (x, z): their floor-to-ceiling ranges overlap there (before
+    ' an edge narrows the opening, so going by a sky room's ceiling too), and the opening has
+    ' height.
+    private function joinOpenAt(r as integer, q as integer, x as float, z as float, limitBottom as float, limitTop as float) as boolean
+      floor = BGE.Math.Max(m.floorAt(r, x, z), m.floorAt(q, x, z))
+      if BGE.Math.Min(m.edgeCeilingAt(r, x, z), m.edgeCeilingAt(q, x, z)) <= floor
+        return false
+      end if
+      return m.joinTopAt(r, q, x, z, limitTop) > m.joinBottomAt(r, q, x, z, limitBottom)
+    end function
+
+    ' A room's ceiling at (x, z) for joining: a sky room's is its wall height all over.
+    private function edgeCeilingAt(r as integer, x as float, z as float) as float
+      if m.roomSky[r]
+        return m.roomCeiling[r]
+      end if
+      return m.ceilingAt(r, x, z)
+    end function
+
+    ' Pushes onto cuts each point between u0 (at x0, z0) and u1 (x1, z1) where two of the
+    ' heights setting the opening between rooms r and q cross: the two floors, the two
+    ' ceilings, or either against the edges' limits.
+    private sub addCrossings(cuts as float[], r as integer, q as integer, u0 as float, u1 as float, x0 as float, z0 as float, x1 as float, z1 as float, limitBottom as float, limitTop as float)
+      floorR0 = m.floorAt(r, x0, z0)
+      floorR1 = m.floorAt(r, x1, z1)
+      floorQ0 = m.floorAt(q, x0, z0)
+      floorQ1 = m.floorAt(q, x1, z1)
+      ceilingR0 = m.edgeCeilingAt(r, x0, z0)
+      ceilingR1 = m.edgeCeilingAt(r, x1, z1)
+      ceilingQ0 = m.edgeCeilingAt(q, x0, z0)
+      ceilingQ1 = m.edgeCeilingAt(q, x1, z1)
+      m.addCrossing(cuts, u0, u1, floorR0 - floorQ0, floorR1 - floorQ1)
+      m.addCrossing(cuts, u0, u1, ceilingR0 - ceilingQ0, ceilingR1 - ceilingQ1)
+      m.addCrossing(cuts, u0, u1, floorR0 - limitBottom, floorR1 - limitBottom)
+      m.addCrossing(cuts, u0, u1, floorQ0 - limitBottom, floorQ1 - limitBottom)
+      m.addCrossing(cuts, u0, u1, ceilingR0 - limitTop, ceilingR1 - limitTop)
+      m.addCrossing(cuts, u0, u1, ceilingQ0 - limitTop, ceilingQ1 - limitTop)
+    end sub
+
+    ' Pushes where a difference running d0 (at u0) to d1 (at u1) changes sign, if it does.
+    private sub addCrossing(cuts as float[], u0 as float, u1 as float, d0 as float, d1 as float)
+      if (d0 > 0 and d1 < 0) or (d0 < 0 and d1 > 0)
+        cuts.push(u0 + (u1 - u0) * d0 / (d0 - d1))
+      end if
+    end sub
+
+    ' Records (and warns once about) room r's edge localEdge, of n, as walled off.
+    private sub addWalledOffEdge(r as integer, localEdge as integer, n as integer)
+      given = localEdge
+      if m.roomReversed[r]
+        given = (2 * n - 2 - localEdge) mod n
+      end if
+      label = m.getRoomName(r)
+      if label = ""
+        label = r.toStr()
+      end if
+      entry = "room " + label + " edge " + given.toStr()
+      m.walledOffEdges.push(entry)
+      BGE.Debug.logMessage("[BGE.RoomLevel] " + entry + ": its opening closes partway along, so it's built as a wall", BGE.Debug.LogLevel.warning)
+    end sub
+
     ' Glazes opening k (room r's, from pa to pb): a glass segment facing into r over the
     ' opening's height range (an uncapped one between sky rooms up to the taller's walls).
     private sub addGlass(r as integer, k as integer, pa as BGE.Math.Vector, pb as BGE.Math.Vector, texture as string, options as BGE.WallSegmentOptions)
@@ -1577,11 +1713,16 @@ namespace BGE
       m.hasGlass = true
       bottom = m.segmentOpenBottom[k]
       top = m.segmentOpenTop[k]
+      bottomB = m.segmentOpenBottomB[k]
+      topB = m.segmentOpenTopB[k]
       if top > 1.0e29
         top = BGE.Math.Max(m.roomCeiling[r], m.roomCeiling[m.segmentPortal[k]])
       end if
-      if top > bottom
-        g = m.addSegment(r, pa, pb, bottom, top, texture, options)
+      if topB > 1.0e29
+        topB = BGE.Math.Max(m.roomCeiling[r], m.roomCeiling[m.segmentPortal[k]])
+      end if
+      if top > bottom or topB > bottomB
+        g = m.addSegment(r, pa, pb, bottom, BGE.Math.Max(bottom, top), bottomB, BGE.Math.Max(bottomB, topB), texture, options)
         m.segmentGlass[g] = true
       end if
     end sub
@@ -1601,13 +1742,19 @@ namespace BGE
       return fitted
     end function
 
-    private function addSegment(r as integer, pa as BGE.Math.Vector, pb as BGE.Math.Vector, bottom as float, top as float, texture as string, options as BGE.WallSegmentOptions) as integer
+    ' Adds a segment of room r from pa to pb, bottom..top at pa and bottomB..topB at pb.
+    private function addSegment(r as integer, pa as BGE.Math.Vector, pb as BGE.Math.Vector, bottom as float, top as float, bottomB as float, topB as float, texture as string, options as BGE.WallSegmentOptions) as integer
       k = m.segments.count()
+      ' options is shared across an edge's segments: set every time
+      options.bottomB = bottomB
+      options.topB = topB
       m.segments.push(BGE.createWallSegment(pa, pb, bottom, top, texture, options))
       m.segmentRoom.push(r)
       m.segmentPortal.push(-1)
       m.segmentOpenBottom.push(0.0)
       m.segmentOpenTop.push(0.0)
+      m.segmentOpenBottomB.push(0.0)
+      m.segmentOpenTopB.push(0.0)
       m.segmentStack.push(-1)
       m.segmentBesideWall.push(false)
       m.segmentGlazed.push(false)
