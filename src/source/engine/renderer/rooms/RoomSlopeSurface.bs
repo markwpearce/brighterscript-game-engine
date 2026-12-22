@@ -1,0 +1,506 @@
+import "../../../math/math.bs"
+import "../cameras/Camera3d.bs"
+import "../RendererHelpers.bs"
+import "RoomLevel.bs"
+import "RoomsView.bs"
+
+namespace BGE
+
+  ' Spike (specs/2026-12-21-sloped-floors-spike-design.md): one ramp's drawing state, made on
+  ' first draw.
+  interface RoomSlopeState extends roAssociativeArray
+    ' the low corner (3D), the plane's across and up axes and normal (unit)
+    ox as float
+    oy as float
+    oz as float
+    cx as float
+    cz as float
+    sx as float
+    sy as float
+    sz as float
+    nx as float
+    ny as float
+    nz as float
+    ' the ramp in plane coordinates: c from cMin to cMax, s from 0 to sMax
+    cMin as float
+    cMax as float
+    sMax as float
+    ' bitmap pixels per world unit
+    k as float
+    ' the ramp's floor tiled over (c, s): x along c, y down s
+    plane as roBitmap
+    ' the plane bitmap turned to line up with one-depth lines, its region, where that is now
+    turned as roBitmap
+    region as roRegion
+    rx as integer
+    ry as integer
+    rw as integer
+    rh as integer
+    side as integer
+    ' the turn the turned bitmap was built for (1e30: none), and its origin in (a, b)
+    builtPhi as float
+    aMin as float
+    bMax as float
+    ' the corners in (a, b) for builtPhi
+    ca as float[]
+    cb as float[]
+  end interface
+
+  ' Spike (specs/2026-12-21-sloped-floors-spike-design.md): draws a ramp's floor as tilted
+  ' spans. On a plane, lines of one camera depth are parallel on screen at one angle a frame,
+  ' and the texture maps affinely along each, so each span is one scaled texel row of the ramp
+  ' turned to line up with them (rebuilt only when the turn changes). The ramp's whole outline
+  ' is drawn, inside the box of the visit's recorded floor slices: whatever covers it there is
+  ' nearer, and draws later.
+  class RoomSlopeSurface
+
+    ' span draws, turned-bitmap draws and rebuilds since beginFrame()
+    spanDraws as integer = 0
+    textureDraws as integer = 0
+    textureBuilds as integer = 0
+    ' whether the last drawRoom() drew through a region over the canvas (false: the device gave
+    ' none, so it drew unclipped)
+    clipped as boolean = false
+    ' tests: every span drawn adds x, y, degrees, scaleX, scaleY and its region's x, y, w, h
+    ' (canvas coordinates)
+    recordSpans as boolean = false
+    spans = [] as float[]
+
+    ' room index (as a string) to its BGE.RoomSlopeState
+    private states = {} as roAssociativeArray
+
+    sub beginFrame()
+      m.spanDraws = 0
+      m.textureDraws = 0
+      m.textureBuilds = 0
+      m.spans.Clear()
+    end sub
+
+    ' Lets go of every ramp's bitmaps (another level, say).
+    sub clear()
+      m.states = {}
+    end sub
+
+    ' Draws ramp room r's floor for visit v of the view's walk. Returns the draws made.
+    '
+    ' @param {object} draw2d the canvas (an roBitmap or roScreen)
+    ' @param {BGE.RoomsView} view walked this frame
+    ' @param {integer} v the visit
+    ' @param {integer} r its room, a ramp
+    ' @param {BGE.Camera3d} camera
+    ' @param {dynamic} tile the floor texture's roRegion (invalid: nothing drawn)
+    ' @param {float} tileSize world units one copy covers
+    ' @param {integer} rgba the floor's shade
+    ' @param {float} fadeStart depth the fade starts at
+    ' @param {integer} rowStep screen pixels between spans
+    ' @param {boolean} finish Finish() a rebuilt bitmap (drawing off-screen)
+    ' @return {integer}
+    function drawRoom(draw2d as object, view as BGE.RoomsView, v as integer, r as integer, camera as BGE.Camera3d, tile as dynamic, tileSize as float, rgba as integer, fadeStart as float, rowStep as integer, finish as boolean) as integer
+      level = view.level
+      ramp = level.roomSlope[r]
+      if invalid = ramp or invalid = tile
+        return 0
+      end if
+      ' the box of this visit's floor slices: none recorded, no floor shows
+      runFirst = view.visitFloorRunFirst[v]
+      runEnd = view.visitFloorRunEnd[v]
+      if runEnd <= runFirst
+        return 0
+      end if
+      sliceEnd = view.floorCount
+      if runEnd < view.floorRunCount
+        sliceEnd = view.floorRunFirst[runEnd]
+      end if
+      rays = view.floorRay
+      tops = view.floorTop
+      bottoms = view.floorBottom
+      minRay = 1000000
+      maxRay = -1
+      boxT = 1.0e30
+      boxB = -1.0e30
+      for j = view.floorRunFirst[runFirst] to sliceEnd - 1
+        i = rays[j]
+        if i < minRay
+          minRay = i
+        end if
+        if i > maxRay
+          maxRay = i
+        end if
+        if tops[j] < boxT
+          boxT = tops[j]
+        end if
+        if bottoms[j] > boxB
+          boxB = bottoms[j]
+        end if
+      end for
+      if maxRay < 0 or boxB <= boxT
+        return 0
+      end if
+      hw = camera.frameSize.x * 0.5
+      hh = camera.getPrincipalY()
+      focal = camera.getFocalLength()
+      boxL = hw + focal * (view.firstTan + minRay * view.tanStep)
+      boxR = hw + focal * (view.firstTan + (maxRay + 1) * view.tanStep)
+
+      st = m.stateFor(r, ramp, level.roomFloor[r], tile, tileSize)
+      if invalid = st
+        return 0
+      end if
+      if invalid = camera.worldToCamera
+        camera.computeWorldToCameraMatrix()
+      end if
+      mat = camera.worldToCamera
+      m0 = mat[0]
+      m1 = mat[1]
+      m2 = mat[2]
+      m3 = mat[3]
+      fx = m0[2]
+      fy = m1[2]
+      fz = m2[2]
+      nx = st.nx
+      ny = st.ny
+      nz = st.nz
+      ' w: on the plane, along one depth
+      wx = ny * fz - nz * fy
+      wy = nz * fx - nx * fz
+      wz = nx * fy - ny * fx
+      kd = sqr(wx * wx + wy * wy + wz * wz)
+      if kd < 0.0001
+        ' looking along the normal: the whole plane is one depth
+        return 0
+      end if
+      wx /= kd
+      wy /= kd
+      wz /= kd
+      ' v: on the plane, square to w, depth growing along it by kd
+      vx = ny * wz - nz * wy
+      vy = nz * wx - nx * wz
+      vz = nx * wy - ny * wx
+      wcx = wx * m0[0] + wy * m1[0] + wz * m2[0]
+      wcy = wx * m0[1] + wy * m1[1] + wz * m2[1]
+      vcx = vx * m0[0] + vy * m1[0] + vz * m2[0]
+      vcy = vx * m0[1] + vy * m1[1] + vz * m2[1]
+      wl = sqr(wcx * wcx + wcy * wcy)
+      if wl < 0.0001
+        return 0
+      end if
+      ox = st.ox
+      oy = st.oy
+      oz = st.oz
+      cx0 = ox * m0[0] + oy * m1[0] + oz * m2[0] + m3[0]
+      cy0 = ox * m0[1] + oy * m1[1] + oz * m2[1] + m3[1]
+      dQ = -(ox * fx + oy * fy + oz * fz + m3[2])
+      ' across the spans: nrm = (uy, ux)
+      ux = wcx / wl
+      uy = wcy / wl
+      deg = BGE.Math.Atan2(wcy, wcx) * 57.29578
+      cq = hw * uy + hh * ux
+      alpha = focal * (cx0 * uy - cy0 * ux)
+      beta = focal * (vcx * uy - vcy * ux)
+      if beta * dQ - alpha * kd >= 0
+        ' seen from below
+        return 0
+      end if
+
+      ' the turn from (c, s) to (a, b); rebuilt only when it changes
+      wc = wx * st.cx + wz * st.cz
+      ws = wx * st.sx + wy * st.sy + wz * st.sz
+      phi = BGE.Math.Atan2(ws, wc)
+      if Abs(phi - st.builtPhi) > 0.003
+        m.buildTurned(st, phi, finish)
+      end if
+      ca = st.ca
+      cb = st.cb
+      k = st.k
+      aMin = st.aMin
+      bMax = st.bMax
+
+      ' the ramp between the near plane and the draw distance
+      far = camera.getCurrentDrawDistance()
+      bLo = (1.0 - dQ) / kd
+      bHi = (far - dQ) / kd
+      bMinC = cb[0]
+      bMaxC = cb[0]
+      for e = 1 to 3
+        if cb[e] < bMinC
+          bMinC = cb[e]
+        end if
+        if cb[e] > bMaxC
+          bMaxC = cb[e]
+        end if
+      end for
+      if bMinC > bLo
+        bLo = bMinC
+      end if
+      if bMaxC < bHi
+        bHi = bMaxC
+      end if
+      if bHi <= bLo
+        return 0
+      end if
+      ' q falls as b grows: the far end is the smaller q
+      qStart = cq + (alpha + beta * bHi) / (dQ + kd * bHi)
+      qEnd = cq + (alpha + beta * bLo) / (dQ + kd * bLo)
+      ' and within the box (its corners across the spans)
+      qBoxMin = 1.0e30
+      qBoxMax = -1.0e30
+      for each corner in [[boxL, boxT], [boxR, boxT], [boxL, boxB], [boxR, boxB]]
+        qc = corner[0] * uy + corner[1] * ux
+        if qc < qBoxMin
+          qBoxMin = qc
+        end if
+        if qc > qBoxMax
+          qBoxMax = qc
+        end if
+      end for
+      if qBoxMin > qStart
+        qStart = qBoxMin
+      end if
+      if qBoxMax < qEnd
+        qEnd = qBoxMax
+      end if
+      if qEnd <= qStart
+        return 0
+      end if
+
+      ' clip to the box through a region over the canvas, where the device gives one
+      frameW = camera.frameSize.x
+      frameH = camera.frameSize.y
+      bx = BGE.Math.Max(0, Int(boxL) - 2)
+      by = BGE.Math.Max(0, Int(boxT) - 2)
+      bw = BGE.Math.Min(frameW, Int(boxR) + 3) - bx
+      bh = BGE.Math.Min(frameH, Int(boxB) + 3) - by
+      if bw < 1 or bh < 1
+        return 0
+      end if
+      target = draw2d
+      offX = 0
+      offY = 0
+      clip = CreateObject("roRegion", draw2d, bx, by, bw, bh)
+      m.clipped = invalid <> clip
+      if m.clipped
+        target = clip
+        offX = bx
+        offY = by
+      end if
+
+      fades = fadeStart < far
+      fadeSpan = far - fadeStart
+      region = st.region
+      rx = st.rx
+      ry = st.ry
+      rw = st.rw
+      rh = st.rh
+      side = st.side
+      draws = 0
+      record = m.recordSpans
+      q0 = qStart
+      while q0 < qEnd
+        q1 = q0 + rowStep
+        if q1 > qEnd
+          q1 = qEnd
+        end if
+        qm = (q0 + q1) * 0.5
+        qq = qm - cq
+        bc = (alpha - qq * dQ) / (qq * kd - beta)
+        qq = q0 - cq
+        bFar = (alpha - qq * dQ) / (qq * kd - beta)
+        qq = q1 - cq
+        bNear = (alpha - qq * dQ) / (qq * kd - beta)
+        d = dQ + kd * bc
+        ' the ramp across this span: its edges crossing b = bc
+        aLo = 1.0e30
+        aHi = -1.0e30
+        for e = 0 to 3
+          n = (e + 1) mod 4
+          b0 = cb[e]
+          b1 = cb[n]
+          if (b0 - bc) * (b1 - bc) <= 0 and b0 <> b1
+            a = ca[e] + (bc - b0) * (ca[n] - ca[e]) / (b1 - b0)
+            if a < aLo
+              aLo = a
+            end if
+            if a > aHi
+              aHi = a
+            end if
+          end if
+        end for
+        if aHi > aLo and d > 0
+          sxr = Int(k * (aLo - aMin) + 1)
+          swr = -Int(-(k * (aHi - aMin) + 1)) - sxr
+          syr = Int(k * (bMax - bFar) + 1)
+          shr = -Int(-(k * (bMax - bNear) + 1)) - syr
+          if shr < 1
+            shr = 1
+          end if
+          if sxr < 0
+            swr += sxr
+            sxr = 0
+          end if
+          if syr < 0
+            syr = 0
+          end if
+          if sxr + swr > side
+            swr = side - sxr
+          end if
+          if syr + shr > side
+            shr = side - syr
+          end if
+          if swr >= 1 and shr >= 1
+            region.Offset(sxr - rx, syr - ry, swr - rw, shr - rh)
+            rx = sxr
+            ry = syr
+            rw = swr
+            rh = shr
+            px = focal * wl / d
+            scaleX = (swr * px / k + 1) / swr
+            ' the span's start: column sxr's a, on the far edge (q0)
+            aStart = (sxr - 1) / k + aMin
+            ccx = cx0 + aStart * wcx + bc * vcx
+            ccy = cy0 + aStart * wcy + bc * vcy
+            shift = q0 - qm
+            sx = hw + focal * ccx / d + uy * shift
+            sy = hh - focal * ccy / d + ux * shift
+            scaleY = (q1 - q0 + 1) / shr
+            color = rgba
+            if fades and d > fadeStart
+              color = BGE.RendererHelpers.applyAlphaFade(rgba, (far - d) / fadeSpan)
+            end if
+            target.DrawTransformedObject(sx - offX, sy - offY, deg, scaleX, scaleY, region, color)
+            draws++
+            if record
+              m.spans.Append([sx, sy, deg, scaleX, scaleY, sxr, syr, swr, shr])
+            end if
+          end if
+        end if
+        q0 = q1
+      end while
+      st.rx = rx
+      st.ry = ry
+      st.rw = rw
+      st.rh = rh
+      m.spanDraws += draws
+      return draws
+    end function
+
+    ' Ramp r's state: its plane basis and plane bitmap, made the first time it's drawn.
+    private function stateFor(r as integer, ramp as BGE.RoomSlope, floor as float, tile as roRegion, tileSize as float) as dynamic
+      key = r.toStr()
+      st = m.states[key]
+      if invalid <> st
+        return st
+      end if
+      slope = ramp.slope
+      cx = -ramp.dirZ
+      cz = ramp.dirX
+      l = sqr(1 + slope * slope)
+      sx = ramp.dirX / l
+      sy = slope / l
+      sz = ramp.dirZ / l
+      ' n = across x up (up is +y)
+      nx = -cz * sy
+      ny = cz * sx - cx * sz
+      nz = cx * sy
+      cMin = BGE.Math.Min(0, ramp.acrossEnd)
+      cMax = BGE.Math.Max(0, ramp.acrossEnd)
+      sMax = ramp.run * l
+      ' the tile's own resolution, at most ~510 px across the turned bitmap's diagonal
+      tileW = tile.GetWidth()
+      tileH = tile.GetHeight()
+      if tileW < 1 or tileH < 1 or tileSize <= 0
+        return invalid
+      end if
+      k = tileW / tileSize
+      diag = sqr((cMax - cMin) * (cMax - cMin) + sMax * sMax)
+      if k * diag > 510
+        k = 510 / diag
+      end if
+      pw = Int(k * (cMax - cMin)) + 1
+      ph = Int(k * sMax) + 1
+      plane = CreateObject("roBitmap", {width: pw, height: ph, AlphaEnable: false})
+      if invalid = plane
+        return invalid
+      end if
+      ' tiles lined up with the low corner (c = 0, s = 0: the plane bitmap's bottom)
+      tilePx = k * tileSize
+      scaleX = tilePx / tileW
+      scaleY = tilePx / tileH
+      x0 = k * -cMin
+      x0 -= (Int(x0 / tilePx) + 1) * tilePx
+      y = ph - tilePx
+      while y > -tilePx
+        x = x0
+        while x < pw
+          plane.DrawScaledObject(x, y, scaleX, scaleY, tile)
+          x += tilePx
+        end while
+        y -= tilePx
+      end while
+      plane.Finish()
+      side = Int(k * diag) + 3
+      turned = CreateObject("roBitmap", {width: side, height: side, AlphaEnable: true})
+      if invalid = turned
+        return invalid
+      end if
+      st = {
+        ox: ramp.x0, oy: floor, oz: ramp.z0,
+        cx: cx, cz: cz, sx: sx, sy: sy, sz: sz,
+        nx: nx, ny: ny, nz: nz,
+        cMin: cMin, cMax: cMax, sMax: sMax,
+        k: k,
+        plane: plane,
+        turned: turned,
+        region: CreateObject("roRegion", turned, 0, 0, 1, 1),
+        rx: 0, ry: 0, rw: 1, rh: 1,
+        side: side,
+        builtPhi: 1.0e30,
+        aMin: 0.0, bMax: 0.0,
+        ca: [0.0, 0.0, 0.0, 0.0] as float[],
+        cb: [0.0, 0.0, 0.0, 0.0] as float[]
+      } as BGE.RoomSlopeState
+      m.states[key] = st
+      return st
+    end function
+
+    ' Draws the plane bitmap into the turned one, turned by -phi so its rows are b (far at the
+    ' top) and its columns a, and keeps the corners' (a, b).
+    private sub buildTurned(st as BGE.RoomSlopeState, phi as float, finish as boolean)
+      cosP = Cos(phi)
+      sinP = Sin(phi)
+      ' corners (c, s): (cMin, 0), (cMax, 0), (cMax, sMax), (cMin, sMax)
+      cs = [st.cMin, st.cMax, st.cMax, st.cMin]
+      ss = [0.0, 0.0, st.sMax, st.sMax]
+      aMin = 1.0e30
+      bMax = -1.0e30
+      for e = 0 to 3
+        a = cs[e] * cosP + ss[e] * sinP
+        b = -cs[e] * sinP + ss[e] * cosP
+        st.ca[e] = a
+        st.cb[e] = b
+        if a < aMin
+          aMin = a
+        end if
+        if b > bMax
+          bMax = b
+        end if
+      end for
+      k = st.k
+      ' the plane bitmap's top left is (c, s) = (cMin, sMax)
+      tlA = st.cMin * cosP + st.sMax * sinP
+      tlB = -st.cMin * sinP + st.sMax * cosP
+      turned = st.turned
+      turned.Clear(&h00000000)
+      turned.DrawTransformedObject(k * (tlA - aMin) + 1, k * (bMax - tlB) + 1, -phi * 57.29578, 1, 1, st.plane)
+      if finish
+        turned.Finish()
+      end if
+      st.aMin = aMin
+      st.bMax = bMax
+      st.builtPhi = phi
+      m.textureDraws++
+      m.textureBuilds++
+    end sub
+
+  end class
+
+end namespace
