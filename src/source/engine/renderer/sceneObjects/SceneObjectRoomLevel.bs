@@ -8,6 +8,7 @@ import "../rooms/RoomLevel.bs"
 import "../rooms/RoomSurfaces.bs"
 import "../rooms/RoomSurfaceTexture.bs"
 import "../rooms/RoomsView.bs"
+import "../rooms/RoomSlopeSurface.bs"
 import "../Renderer.bs"
 import "PlaneBitmapSizing.bs"
 import "SceneObject.bs"
@@ -24,6 +25,8 @@ namespace BGE
     ' The room walk (also `view`)
     roomsView as BGE.RoomsView
     surfaces as BGE.RoomSurfaces
+    ' Draws sloped floors and ceilings
+    slopes as BGE.RoomSlopeSurface
 
     ' Rooms visited, and floor/ceiling span draws, in the last draw
     roomsVisitedLastFrame as integer = 0
@@ -37,6 +40,10 @@ namespace BGE
 
     ' Per room: its floor and ceiling textures (resolved on first use) and lit colours
     private roomTextures = [] as dynamic[]
+    ' Per room, its floor and ceiling textures' regions (invalid: none) and tile sizes, for
+    ' sloped surfaces
+    private roomTile = [] as dynamic[]
+    private roomTileSize = [] as float[]
     private texturesResolved = [] as boolean[]
     private roomRgba = [] as integer[]
     private roomShadeValid = [] as boolean[]
@@ -58,6 +65,10 @@ namespace BGE
     private shadePointRoom as BGE.Math.Vector
     private upNormal as BGE.Math.Vector
     private downNormal as BGE.Math.Vector
+    ' a sloped surface's normal, set per room while shading
+    private slopeNormal as BGE.Math.Vector
+    ' with pools: the lights other than point lights (what lights a floor besides its pools)
+    private poolUniformLights = [] as BGE.Lighting.PreparedLight[]
 
     sub new(name as string, drawableObj as DrawableRoomLevel)
       super(name, drawableObj)
@@ -65,9 +76,11 @@ namespace BGE
       m.roomsView = new BGE.RoomsView(drawableObj.level)
       m.view = m.roomsView
       m.surfaces = new BGE.RoomSurfaces()
+      m.slopes = new BGE.RoomSlopeSurface()
       m.shadePointRoom = BGE.Math.VectorOps.create(0, 0, 0)
       m.upNormal = BGE.Math.VectorOps.create(0, 1, 0)
       m.downNormal = BGE.Math.VectorOps.create(0, -1, 0)
+      m.slopeNormal = BGE.Math.VectorOps.create(0, 1, 0)
       m.resetRoomCaches()
     end sub
 
@@ -83,6 +96,7 @@ namespace BGE
     protected override sub resetGeometry()
       m.roomsView.setLevel(m.drawable.level)
       m.surfaces.clearTextures()
+      m.slopes.clear()
       m.resetRoomCaches()
     end sub
 
@@ -118,6 +132,9 @@ namespace BGE
       surfaces = m.surfaces
       surfaces.depthMipLevels = rendererObj.qualitySettings.roomSurfaceDepthMips
       surfaces.beginFrame(view, camera, rendererObj.qualitySettings.roomSurfaceRowStep, rendererObj.qualitySettings.roomSurfaceBandRatio)
+      m.slopes.beginFrame()
+      rowStep = rendererObj.qualitySettings.roomSurfaceRowStep
+      bandRatio = rendererObj.qualitySettings.roomSurfaceBandRatio
       m.prepareRoomShades(rendererObj)
       far = camera.getCurrentDrawDistance()
       fraction = camera.drawDistanceFadeFraction
@@ -160,7 +177,10 @@ namespace BGE
         end if
         runFirst = view.visitFloorRunFirst[v]
         runEnd = view.visitFloorRunEnd[v]
-        if runEnd > runFirst
+        if runEnd > runFirst and (level.roomFloorGx[r] <> 0 or level.roomFloorGz[r] <> 0)
+          ' a sloped floor as tilted spans (no pools on it)
+          surfaceDraws += m.slopes.drawRoom(draw2d, view, v, r, camera, false, m.roomTile[r * 2], m.roomTileSize[r * 2], roomRgba[r * 2], fadeStart, rowStep, finish, bandRatio)
+        else if runEnd > runFirst
           tex = m.roomTextures[r * 2]
           rgba = roomRgba[r * 2]
           if m.poolMode
@@ -181,9 +201,13 @@ namespace BGE
         runFirst = view.visitCeilingRunFirst[v]
         runEnd = view.visitCeilingRunEnd[v]
         if runEnd > runFirst and not level.roomSky[r]
-          tex = m.roomTextures[r * 2 + 1]
-          if invalid <> tex and surfaces.prepareTexture(tex, maxPixels, finish)
-            surfaceDraws += surfaces.drawRuns(draw2d, view, true, runFirst, runEnd, level.roomCeiling[r], tex, roomRgba[r * 2 + 1], fadeStart)
+          if level.roomCeilingGx[r] <> 0 or level.roomCeilingGz[r] <> 0
+            surfaceDraws += m.slopes.drawRoom(draw2d, view, v, r, camera, true, m.roomTile[r * 2 + 1], m.roomTileSize[r * 2 + 1], roomRgba[r * 2 + 1], fadeStart, rowStep, finish, bandRatio)
+          else
+            tex = m.roomTextures[r * 2 + 1]
+            if invalid <> tex and surfaces.prepareTexture(tex, maxPixels, finish)
+              surfaceDraws += surfaces.drawRuns(draw2d, view, true, runFirst, runEnd, level.roomCeiling[r], tex, roomRgba[r * 2 + 1], fadeStart)
+            end if
           end if
         end if
         if profile
@@ -211,10 +235,10 @@ namespace BGE
           end if
         end if
       end for
-      textureDraws = surfaces.textureDraws
+      textureDraws = surfaces.textureDraws + m.slopes.textureDraws
       m.roomsVisitedLastFrame = view.visitCount
       m.surfaceDrawsLastFrame = surfaceDraws
-      m.textureBuildsLastFrame = surfaces.textureBuilds
+      m.textureBuildsLastFrame = surfaces.textureBuilds + m.slopes.textureBuilds
       m.surfacesUsLastFrame = surfacesUs
       m.objectsUsLastFrame = objectsUs
       rendererObj.incrementDrawCalls(strips + surfaceDraws + textureDraws)
@@ -224,6 +248,8 @@ namespace BGE
     private sub resetRoomCaches()
       count = m.drawable.level.rooms.count()
       m.roomTextures = []
+      m.roomTile = []
+      m.roomTileSize = []
       m.texturesResolved = []
       m.roomRgba = []
       m.roomShadeValid = []
@@ -240,6 +266,10 @@ namespace BGE
         m.litResolved.push(false)
         m.roomTextures.push(invalid)
         m.roomTextures.push(invalid)
+        m.roomTile.push(invalid)
+        m.roomTile.push(invalid)
+        m.roomTileSize.push(64.0)
+        m.roomTileSize.push(64.0)
         m.texturesResolved.push(false)
         m.roomRgba.push(&hFFFFFFFF)
         m.roomRgba.push(&hFFFFFFFF)
@@ -256,10 +286,14 @@ namespace BGE
       name = room.floorTexture ?? ""
       if name <> ""
         m.roomTextures[r * 2] = m.surfaces.getTexture(name, textures[name], room.floorTileSize ?? d.defaultSurfaceTileSize) ' nullish-ok: once per room
+        m.roomTile[r * 2] = textures[name]
+        m.roomTileSize[r * 2] = room.floorTileSize ?? d.defaultSurfaceTileSize ' nullish-ok: once per room
       end if
       name = room.ceilingTexture ?? ""
       if name <> ""
         m.roomTextures[r * 2 + 1] = m.surfaces.getTexture(name, textures[name], room.ceilingTileSize ?? d.defaultSurfaceTileSize) ' nullish-ok: once per room
+        m.roomTile[r * 2 + 1] = textures[name]
+        m.roomTileSize[r * 2 + 1] = room.ceilingTileSize ?? d.defaultSurfaceTileSize ' nullish-ok: once per room
       end if
       m.texturesResolved[r] = true
     end sub
@@ -322,6 +356,7 @@ namespace BGE
           uniform.push(light)
         end if
       end for
+      m.poolUniformLights = uniform
       tint = BGE.Lighting.shadeColor(base, uniform, m.shadePointRoom, m.upNormal, d.ambientBrightness, d.lightWrap)
       tint = (tint and &hFFFFFF00) or &hFF
       if changed or tint <> m.litTint
@@ -356,10 +391,40 @@ namespace BGE
             point = m.shadePointRoom
             point.x = level.roomCentreX[r]
             point.z = level.roomCentreZ[r]
-            point.y = level.roomFloor[r]
-            m.roomRgba[r * 2] = m.shadeSurface(rendererObj, base, point, m.upNormal, hasLights)
-            point.y = level.roomCeiling[r]
-            m.roomRgba[r * 2 + 1] = m.shadeSurface(rendererObj, base, point, m.downNormal, hasLights)
+            gx = level.roomFloorGx[r]
+            gz = level.roomFloorGz[r]
+            if gx <> 0 or gz <> 0
+              ' a sloped floor at its plane's height there, facing its normal; with pools, lit
+              ' as level floors are besides them (ambient and directional)
+              point.y = level.roomFloorH0[r] + gx * point.x + gz * point.z
+              normal = m.slopeNormal
+              ny = level.roomFloorNy[r]
+              normal.x = -gx * ny
+              normal.y = ny
+              normal.z = -gz * ny
+              if m.poolMode
+                m.roomRgba[r * 2] = BGE.Lighting.shadeColor(base, m.poolUniformLights, point, normal, d.ambientBrightness, d.lightWrap)
+              else
+                m.roomRgba[r * 2] = m.shadeSurface(rendererObj, base, point, normal, hasLights)
+              end if
+            else
+              point.y = level.roomFloor[r]
+              m.roomRgba[r * 2] = m.shadeSurface(rendererObj, base, point, m.upNormal, hasLights)
+            end if
+            gx = level.roomCeilingGx[r]
+            gz = level.roomCeilingGz[r]
+            if gx <> 0 or gz <> 0
+              point.y = level.roomCeilingH0[r] + gx * point.x + gz * point.z
+              normal = m.slopeNormal
+              ny = level.roomCeilingNy[r]
+              normal.x = gx * ny
+              normal.y = -ny
+              normal.z = gz * ny
+              m.roomRgba[r * 2 + 1] = m.shadeSurface(rendererObj, base, point, normal, hasLights)
+            else
+              point.y = level.roomCeiling[r]
+              m.roomRgba[r * 2 + 1] = m.shadeSurface(rendererObj, base, point, m.downNormal, hasLights)
+            end if
           else
             m.roomRgba[r * 2] = base
             m.roomRgba[r * 2 + 1] = base
