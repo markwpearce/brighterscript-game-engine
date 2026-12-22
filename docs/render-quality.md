@@ -347,19 +347,21 @@ With the camera pitched, a wall strip's depth changes along it, so its texture, 
 evenly from foot to top, bends away from where perspective puts it: most on near walls, where
 horizontal detail sags (#952). A strip straying more than `wallMaxAffineErrorPixels` is drawn
 in up to `wallMaxSubStrips` pieces, each ending on a whole texel row placed exactly; n pieces
-stray about 1 / n² as far as one, and each costs a draw. Near walls nearly always need it once
-the camera pitches, so on a Roku Express (firstPerson's corridor, Medium) 2 pieces took
-35° down from 10.9 to 8.8 fps and 15° down from 17.9 to 12.7. A level camera never splits.
-A `wallMaxAffineErrorPixels` of 0 never splits either: thirdPerson sets it on every level, as
-its chase camera always looks down a little (crypt level 1 on a Roku Ultra: 19.7 to 40 fps).
+stray about 1 / n² as far as one, and each costs a draw. Only a strip whose ends' depths differ
+by `wallMinSplitDepthRatio` or more splits at all: the nearest walls, where the bend shows.
+Without that, a camera pitched even a little strays most near strips past a few pixels: on a
+Roku Ultra, thirdPerson's crypt with its chase camera still went from 37.8 fps unsplit to 21.9
+at Ultra; with the gate it's 37.4 at 1.3 (33.3 at 1.2), and firstPerson looking 35° down at
+a near wall still splits it. A level camera never splits, and neither does a
+`wallMaxAffineErrorPixels` of 0.
 
-| Level  | `wallMaxAffineErrorPixels` | `wallMaxSubStrips` |
-| ------ | -------------------------- | ------------------ |
-| Basic  | 16                         | 2                  |
-| Low    | 12                         | 2                  |
-| Medium | 8                          | 2                  |
-| High   | 3                          | 4                  |
-| Ultra  | 1.5                        | 8                  |
+| Level  | `wallMaxAffineErrorPixels` | `wallMaxSubStrips` | `wallMinSplitDepthRatio` |
+| ------ | -------------------------- | ------------------ | ------------------------ |
+| Basic  | 16                         | 2                  | 1.5                      |
+| Low    | 12                         | 2                  | 1.45                     |
+| Medium | 8                          | 2                  | 1.4                      |
+| High   | 3                          | 4                  | 1.35                     |
+| Ultra  | 1.5                        | 8                  | 1.3                      |
 
 A [voxel terrain](/voxel-terrain) marches `voxelColumns` screen columns, each taking
 `voxelBandSteps` depth steps before its step doubles. Its cost is about columns x steps
