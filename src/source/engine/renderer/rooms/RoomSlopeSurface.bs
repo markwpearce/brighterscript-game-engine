@@ -27,6 +27,8 @@ namespace BGE
     sMax as float
     ' bitmap pixels per world unit
     k as float
+    ' texture beyond the ramp's edges (plane units), so a span's square end never reads past it
+    pad as float
     ' the ramp's floor tiled over (c, s): x along c, y down s
     plane as roBitmap
     ' the plane bitmap turned to line up with one-depth lines, its region, where that is now
@@ -68,6 +70,9 @@ namespace BGE
 
     ' room index (as a string) to its BGE.RoomSlopeState
     private states = {} as roAssociativeArray
+    ' edgeCrossings()' result
+    private crossLo as float = 0
+    private crossHi as float = 0
 
     sub beginFrame()
       m.spanDraws = 0
@@ -332,6 +337,13 @@ namespace BGE
       q0 = qStart
       qq = q0 - cq
       bFar = (alpha - qq * dQ) / (qq * kd - beta)
+      m.edgeCrossings(ca, cb, bFar)
+      ' along the spans on screen, over focal wl: where the plane's origin and +b fall
+      pW = (cx0 * ux + cy0 * uy) / wl
+      vW = (vcx * ux + vcy * uy) / wl
+      edgePad = 4 / (focal * wl)
+      farLo = m.crossLo
+      farHi = m.crossHi
       while q0 < qEnd
         q1 = q0 + rowStep
         if q1 > qEnd
@@ -343,12 +355,14 @@ namespace BGE
         qq = q1 - cq
         bNear = (alpha - qq * dQ) / (qq * kd - beta)
         d = dQ + kd * bc
-        ' the ramp across this span: its edges crossing b = bc
+        ' the ramp across this span: its edges crossing the near row, joined with the far row's (the
+        ' previous span's near ones) so a slanted edge leaves no sliver; walls cover the overdraw
+        bEdge = bNear
         aLo = 1.0e30
         aHi = -1.0e30
         ' (edges 0-1, 1-2, 2-3, 3-0)
-        if (b0 - bc) * (b1 - bc) <= 0 and b0 <> b1
-          a = a0 + (bc - b0) * (a1 - a0) / (b1 - b0)
+        if (b0 - bEdge) * (b1 - bEdge) <= 0 and b0 <> b1
+          a = a0 + (bEdge - b0) * (a1 - a0) / (b1 - b0)
           if a < aLo
             aLo = a
           end if
@@ -356,8 +370,8 @@ namespace BGE
             aHi = a
           end if
         end if
-        if (b1 - bc) * (b2 - bc) <= 0 and b1 <> b2
-          a = a1 + (bc - b1) * (a2 - a1) / (b2 - b1)
+        if (b1 - bEdge) * (b2 - bEdge) <= 0 and b1 <> b2
+          a = a1 + (bEdge - b1) * (a2 - a1) / (b2 - b1)
           if a < aLo
             aLo = a
           end if
@@ -365,8 +379,8 @@ namespace BGE
             aHi = a
           end if
         end if
-        if (b2 - bc) * (b3 - bc) <= 0 and b2 <> b3
-          a = a2 + (bc - b2) * (a3 - a2) / (b3 - b2)
+        if (b2 - bEdge) * (b3 - bEdge) <= 0 and b2 <> b3
+          a = a2 + (bEdge - b2) * (a3 - a2) / (b3 - b2)
           if a < aLo
             aLo = a
           end if
@@ -374,8 +388,8 @@ namespace BGE
             aHi = a
           end if
         end if
-        if (b3 - bc) * (b0 - bc) <= 0 and b3 <> b0
-          a = a3 + (bc - b3) * (a0 - a3) / (b0 - b3)
+        if (b3 - bEdge) * (b0 - bEdge) <= 0 and b3 <> b0
+          a = a3 + (bEdge - b3) * (a0 - a3) / (b0 - b3)
           if a < aLo
             aLo = a
           end if
@@ -383,6 +397,41 @@ namespace BGE
             aHi = a
           end if
         end if
+        ' the span is drawn at the middle row's scale, but perspective moves the edges across its
+        ' rows: cover both rows' crossings, as the a that lands on the same screen spot in the
+        ' middle row (pW + a + b vW is the crossing's offset along the span, times d / focal wl)
+        nearLo = aLo
+        nearHi = aHi
+        mid = pW + bc * vW
+        rr = d / (dQ + kd * bFar)
+        aLo = (pW + farLo + bFar * vW) * rr - mid
+        aHi = (pW + farHi + bFar * vW) * rr - mid
+        rr = d / (dQ + kd * bNear)
+        a = (pW + nearLo + bNear * vW) * rr - mid
+        if a < aLo
+          aLo = a
+        end if
+        a = (pW + nearHi + bNear * vW) * rr - mid
+        if a > aHi
+          aHi = a
+        end if
+        if nearLo > nearHi or farLo > farHi
+          ' a row off the ramp: only the other's crossings count
+          if nearLo > nearHi
+            aLo = (pW + farLo + bFar * vW) * (d / (dQ + kd * bFar)) - mid
+            aHi = (pW + farHi + bFar * vW) * (d / (dQ + kd * bFar)) - mid
+          else
+            aLo = (pW + nearLo + bNear * vW) * rr - mid
+            aHi = (pW + nearHi + bNear * vW) * rr - mid
+          end if
+        end if
+        ' and 4 px more each way: the span runs a row past the near one, texels round, and a wall
+        ' strip's foot is level across its width (walls cover the overdraw)
+        a = d * edgePad
+        aLo -= a
+        aHi += a
+        farLo = nearLo
+        farHi = nearHi
         if aHi > aLo and d > 0
           sxr = Int(k * (aLo - aMin) + 1)
           swr = -Int(-(k * (aHi - aMin) + 1)) - sxr
@@ -474,19 +523,20 @@ namespace BGE
       if k * diag > 510
         k = 510 / diag
       end if
-      pw = Int(k * (cMax - cMin)) + 1
-      ph = Int(k * sMax) + 1
+      pad = 16 / k
+      pw = Int(k * (cMax - cMin + 2 * pad)) + 1
+      ph = Int(k * (sMax + 2 * pad)) + 1
       plane = CreateObject("roBitmap", {width: pw, height: ph, AlphaEnable: false})
       if invalid = plane
         return invalid
       end if
-      ' tiles lined up with the low corner (c = 0, s = 0: the plane bitmap's bottom)
+      ' tiles lined up with the low corner (c = 0, s = 0: 16 px above the plane bitmap's bottom)
       tilePx = k * tileSize
       scaleX = tilePx / tileW
       scaleY = tilePx / tileH
-      x0 = k * -cMin
+      x0 = k * (pad - cMin)
       x0 -= (Int(x0 / tilePx) + 1) * tilePx
-      y = k * sMax - tilePx
+      y = k * (sMax + pad) + tilePx * Int(16 / tilePx)
       while y > -tilePx
         x = x0
         while x < pw
@@ -496,7 +546,7 @@ namespace BGE
         y -= tilePx
       end while
       plane.Finish()
-      side = Int(k * diag) + 3
+      side = Int(k * diag) + 3 + 46
       turned = CreateObject("roBitmap", {width: side, height: side, AlphaEnable: true})
       if invalid = turned
         return invalid
@@ -507,6 +557,7 @@ namespace BGE
         nx: nx, ny: ny, nz: nz,
         cMin: cMin, cMax: cMax, sMax: sMax,
         k: k,
+        pad: pad,
         plane: plane,
         turned: turned,
         region: CreateObject("roRegion", turned, 0, 0, 1, 1),
@@ -521,6 +572,25 @@ namespace BGE
       return st
     end function
 
+    ' Sets crossLo/crossHi to the least and greatest a where the corners' edges cross b (1e30 and
+    ' -1e30 when none do).
+    private sub edgeCrossings(ca as float[], cb as float[], b as float)
+      m.crossLo = 1.0e30
+      m.crossHi = -1.0e30
+      for e = 0 to 3
+        f = (e + 1) mod 4
+        if (cb[e] - b) * (cb[f] - b) <= 0 and cb[e] <> cb[f]
+          a = ca[e] + (b - cb[e]) * (ca[f] - ca[e]) / (cb[f] - cb[e])
+          if a < m.crossLo
+            m.crossLo = a
+          end if
+          if a > m.crossHi
+            m.crossHi = a
+          end if
+        end if
+      end for
+    end sub
+
     ' Draws the plane bitmap into the turned one, turned by -phi so its rows are b (far at the
     ' top) and its columns a, and keeps the corners' (a, b).
     private sub buildTurned(st as BGE.RoomSlopeState, phi as float, finish as boolean)
@@ -529,13 +599,17 @@ namespace BGE
       ' corners (c, s): (cMin, 0), (cMax, 0), (cMax, sMax), (cMin, sMax)
       cs = [st.cMin, st.cMax, st.cMax, st.cMin]
       ss = [0.0, 0.0, st.sMax, st.sMax]
+      pad = st.pad
+      ' and with the pad (the bitmap's extent)
+      pcs = [st.cMin - pad, st.cMax + pad, st.cMax + pad, st.cMin - pad]
+      pss = [-pad, -pad, st.sMax + pad, st.sMax + pad]
       aMin = 1.0e30
       bMax = -1.0e30
       for e = 0 to 3
-        a = cs[e] * cosP + ss[e] * sinP
-        b = -cs[e] * sinP + ss[e] * cosP
-        st.ca[e] = a
-        st.cb[e] = b
+        st.ca[e] = cs[e] * cosP + ss[e] * sinP
+        st.cb[e] = -cs[e] * sinP + ss[e] * cosP
+        a = pcs[e] * cosP + pss[e] * sinP
+        b = -pcs[e] * sinP + pss[e] * cosP
         if a < aMin
           aMin = a
         end if
@@ -544,9 +618,9 @@ namespace BGE
         end if
       end for
       k = st.k
-      ' the plane bitmap's top left is (c, s) = (cMin, sMax)
-      tlA = st.cMin * cosP + st.sMax * sinP
-      tlB = -st.cMin * sinP + st.sMax * cosP
+      ' the plane bitmap's top left is (c, s) = (cMin - pad, sMax + pad)
+      tlA = pcs[3] * cosP + pss[3] * sinP
+      tlB = -pcs[3] * sinP + pss[3] * cosP
       turned = st.turned
       turned.Clear(&h00000000)
       turned.DrawTransformedObject(k * (tlA - aMin) + 1, k * (bMax - tlB) + 1, -phi * 57.29578, 1, 1, st.plane)
