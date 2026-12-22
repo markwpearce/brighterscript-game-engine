@@ -1,6 +1,7 @@
 import "../../../math/vector.bs"
 import "RoomMovement.bs"
 import "RoomLevel.bs"
+import "../walls/WallSegment.bs"
 
 namespace BGE
 
@@ -285,12 +286,15 @@ namespace BGE
       else if level.ceilingAt(centre, x, z) - m.radius * m.gradientLength(level.roomCeilingGx[centre], level.roomCeilingGz[centre]) < stand + m.height
         return -1
       end if
-      ' standing on a sloped floor, the feet follow it to the walls
+      ' standing on a sloped floor, the feet follow it to the walls; over it, they're level
       feet = y
       gx = level.roomFloorGx[centre]
       gz = level.roomFloorGz[centre]
-      if gx <> 0 or gz <> 0
+      if (gx <> 0 or gz <> 0) and y - floor <= m.stepUp
         feet = floor
+      else
+        gx = 0.0
+        gz = 0.0
       end if
       near = m.nearRooms
       near[0] = centre
@@ -674,10 +678,10 @@ namespace BGE
       end if
       nx = m.moveX
       nz = m.moveZ
-      ' the feet carried along the plane they're on
-      feet = m.y + m.footGx * (nx - m.x) + m.footGz * (nz - m.z)
+      slopedRoom = level.roomSloped[centre]
       if level.roomSky[centre]
-        stand = feet
+        ' the feet carried along the plane they're on
+        stand = m.y + m.footGx * (nx - m.x) + m.footGz * (nz - m.z)
         floor = level.floorAt(centre, nx, nz)
         if floor > stand
           stand = floor
@@ -685,10 +689,10 @@ namespace BGE
         if m.isUnderRoom(level, nx, nz, stand, centre)
           return false
         end if
-      else if level.roomSloped[centre]
+      else if slopedRoom
         ' a sloped floor or ceiling can close in on the head inside a room: refuse a move that
         ' leaves less head room than it needs and than it had
-        stand = feet
+        stand = m.y + m.footGx * (nx - m.x) + m.footGz * (nz - m.z)
         floor = level.floorAt(centre, nx, nz)
         if floor > stand
           stand = floor
@@ -701,9 +705,11 @@ namespace BGE
           end if
         end if
       end if
-      if level.hasSlopes and m.grounded
-        ' a step is a jump between floor planes where it crossed rooms: within stepUp (or
-        ' with no gravity) the feet take the new floor; a bigger drop leaves them over it
+      if m.grounded and (slopedRoom or m.footGx <> 0 or m.footGz <> 0)
+        ' on or onto a slope the feet settle each step: a step is a jump between floor planes
+        ' where it crossed rooms. Within stepUp (or with no gravity) the feet take the new
+        ' floor; a bigger drop leaves them over it. Level to level, fall() settles them.
+        feet = m.y + m.footGx * (nx - m.x) + m.footGz * (nz - m.z)
         if rise <> 0 or centre <> m.room
           if rise >= -m.stepUp or m.gravity <= 0
             feet = level.floorAt(centre, nx, nz)
@@ -777,6 +783,8 @@ namespace BGE
       near = m.nearRooms
       r = m.radius
       stepUp = m.stepUp
+      low = feet + stepUp
+      high = feet + m.height
       limit = r * r
       if not push
         slack = r - level.joinTolerance
@@ -787,10 +795,10 @@ namespace BGE
       end if
       openBottom = level.segmentOpenBottom
       openTop = level.segmentOpenTop
-      openBottomB = level.segmentOpenBottomB
-      openTopB = level.segmentOpenTopB
       floors = level.roomFloor
       sloped = level.hasSlopes
+      openBottomB = level.segmentOpenBottomB
+      openTopB = level.segmentOpenTopB
       blocked = m.blockedRooms
       blockedCount = blocked.count()
       head = m.height
@@ -800,34 +808,32 @@ namespace BGE
         first = firsts[room]
         for s = first to first + counts[room] - 1
           target = portals[s]
-          seg = segments[s]
-          ' on a sloped level the closest point comes first: heights vary along a segment
-          t = -1.0
-          qx = 0.0
-          qz = 0.0
-          cx = 0.0
-          cz = 0.0
-          footY = feet
-          if sloped and seg.length > 0
+          if sloped
+            ' heights vary along a sloped level's segments, and the feet with their floor:
+            ' all are read at the point closest to the body
+            seg = segments[s]
+            t = 0.0
             qx = seg.bx - seg.ax
             qz = seg.bz - seg.az
-            t = ((m.moveX - seg.ax) * qx + (m.moveZ - seg.az) * qz) / (qx * qx + qz * qz)
-            if t < 0
-              t = 0
-            else if t > 1
-              t = 1
+            footY = feet
+            cx = seg.ax
+            cz = seg.az
+            if seg.length > 0
+              t = ((m.moveX - seg.ax) * qx + (m.moveZ - seg.az) * qz) / (qx * qx + qz * qz)
+              if t < 0
+                t = 0
+              else if t > 1
+                t = 1
+              end if
+              cx += qx * t
+              cz += qz * t
+              footY = feet + gx * (cx - ox) + gz * (cz - oz)
             end if
-            cx = seg.ax + qx * t
-            cz = seg.az + qz * t
-            footY = feet + gx * (cx - ox) + gz * (cz - oz)
-          end if
-          low = footY + stepUp
-          high = footY + head
-          solid = target < 0
-          if solid
-            bottom = seg.bottom
-            top = seg.top
-            if t > 0
+            low = footY + stepUp
+            high = footY + head
+            if target < 0
+              bottom = seg.bottom
+              top = seg.top
               bottomB = seg.bottomB
               if invalid <> bottomB
                 bottom += (bottomB - bottom) * t
@@ -836,61 +842,78 @@ namespace BGE
               if invalid <> topB
                 top += (topB - top) * t
               end if
-            end if
-            solid = top > low and bottom < high
-          else
-            gapBottom = openBottom[s]
-            gapTop = openTop[s]
-            if t > 0
+              solid = top > low and bottom < high
+            else
+              gapBottom = openBottom[s]
+              gapTop = openTop[s]
               gapBottom += (openBottomB[s] - gapBottom) * t
               gapTop += (openTopB[s] - gapTop) * t
-            end if
-            ' an opening it can't go through (as reach() judges) is a wall too, so it ends flush
-            shut = false
-            if target < blockedCount
-              shut = blocked[target]
-            end if
-            if not shut
-              standY = footY
-              floor = floors[target]
-              if t >= 0
+              shut = false
+              if target < blockedCount
+                shut = blocked[target]
+              end if
+              if not shut
+                standY = footY
                 floor = level.floorAt(target, cx, cz)
+                if floor > standY
+                  standY = floor
+                end if
+                shut = gapBottom > low or gapTop < standY + head
               end if
-              if floor > standY
-                standY = floor
-              end if
-              shut = gapBottom > low or gapTop < standY + head
+              solid = shut and gapTop > low and gapBottom < high
             end if
-            if shut
-              ' an opening is zero height: it's a wall over its open range only, so an upper
-              ' floor's opening stacked on the same stretch doesn't wall off the one below
-              solid = gapTop > low and gapBottom < high
-            end if
-          end if
-          if solid and seg.length > 0
-            if t < 0
-              qx = seg.bx - seg.ax
-              qz = seg.bz - seg.az
-              t = ((m.moveX - seg.ax) * qx + (m.moveZ - seg.az) * qz) / (qx * qx + qz * qz)
-              if t < 0
-                t = 0
-              else if t > 1
-                t = 1
+            if solid and seg.length > 0
+              dx = m.moveX - cx
+              dz = m.moveZ - cz
+              d2 = dx * dx + dz * dz
+              if d2 < limit
+                hit = true
+                if push
+                  m.pushAway(seg, dx, dz, d2)
+                end if
               end if
             end if
-            dx = m.moveX - (seg.ax + qx * t)
-            dz = m.moveZ - (seg.az + qz * t)
-            d2 = dx * dx + dz * dz
-            if d2 < limit
-              hit = true
-              if push
-                dist = Sqr(d2)
-                if dist > 0.01
-                  m.moveX += dx / dist * (r - dist)
-                  m.moveZ += dz / dist * (r - dist)
-                else
-                  m.moveX += seg.normalX * r
-                  m.moveZ += seg.normalZ * r
+          else
+            solid = target < 0
+            if not solid
+              ' an opening it can't go through (as reach() judges) is a wall too, so it ends flush
+              if target < blockedCount
+                solid = blocked[target]
+              end if
+              if not solid
+                standY = feet
+                if floors[target] > standY
+                  standY = floors[target]
+                end if
+                solid = openBottom[s] > low or openTop[s] < standY + head
+              end if
+            end if
+            if solid
+              seg = segments[s]
+              if target >= 0
+                ' an opening is zero height: it's a wall over its open range only, so an upper
+                ' floor's opening stacked on the same stretch doesn't wall off the one below
+                solid = openTop[s] > low and openBottom[s] < high
+              else
+                solid = seg.top > low and seg.bottom < high
+              end if
+              if solid and seg.length > 0
+                qx = seg.bx - seg.ax
+                qz = seg.bz - seg.az
+                t = ((m.moveX - seg.ax) * qx + (m.moveZ - seg.az) * qz) / (qx * qx + qz * qz)
+                if t < 0
+                  t = 0
+                else if t > 1
+                  t = 1
+                end if
+                dx = m.moveX - (seg.ax + qx * t)
+                dz = m.moveZ - (seg.az + qz * t)
+                d2 = dx * dx + dz * dz
+                if d2 < limit
+                  hit = true
+                  if push
+                    m.pushAway(seg, dx, dz, d2)
+                  end if
                 end if
               end if
             end if
@@ -899,6 +922,20 @@ namespace BGE
       end for
       return hit
     end function
+
+    ' Pushes moveX, moveZ a radius clear of segment `seg`, (dx, dz) from its closest point
+    ' (d2 = the distance squared).
+    private sub pushAway(seg as BGE.WallSegment, dx as float, dz as float, d2 as float)
+      r = m.radius
+      dist = Sqr(d2)
+      if dist > 0.01
+        m.moveX += dx / dist * (r - dist)
+        m.moveZ += dz / dist * (r - dist)
+      else
+        m.moveX += seg.normalX * r
+        m.moveZ += seg.normalZ * r
+      end if
+    end sub
 
     ' The room the line from (ox, oz) in room `from` to (px, pz) ends in, going through
     ' openings the walker fits (at most three), or -1 if a wall, a sill too high, a lintel too
@@ -979,6 +1016,8 @@ namespace BGE
                       cz = oz + rz * t
                       gapBottom += (openBottomB[s] - gapBottom) * u
                       gapTop += (openTopB[s] - gapTop) * u
+                      ' the feet carried from where the body is, on every hop: approximate
+                      ' when a line crosses a room narrower than the radius
                       footY = feet + gx * (cx - m.x) + gz * (cz - m.z)
                       floor = level.floorAt(target, cx, cz)
                     end if
@@ -1045,12 +1084,14 @@ namespace BGE
           end if
         end if
       end if
-      if m.grounded
-        m.footGx = level.roomFloorGx[m.room]
-        m.footGz = level.roomFloorGz[m.room]
-      else
-        m.footGx = 0.0
-        m.footGz = 0.0
+      if level.hasSlopes
+        if m.grounded
+          m.footGx = level.roomFloorGx[m.room]
+          m.footGz = level.roomFloorGz[m.room]
+        else
+          m.footGx = 0.0
+          m.footGz = 0.0
+        end if
       end if
       if fell or not wasGrounded
         m.lastResult.landed = m.grounded

@@ -68,10 +68,13 @@ docs point to `floorAt`/`ceilingAt`. `getRoomCentre()` takes the floor at the ce
 
 ## 2. Movement and collision (`RoomBody`)
 
-**A step is a jump between floor planes, measured at the new point**: the floor plane the
-body stood on, carried on to the new position, against the floor it's over now. On level
-floors that's today's floor difference; across a smooth join (a ramp's end meeting a level
-floor at its height) it's zero.
+**A step is a jump between floor planes, measured where the body crosses into the new
+room**: the new room's floor at the crossing against the feet there, with the feet following
+their own floor's slope between crossings. On level floors that's today's floor difference;
+across a smooth join (a ramp's end meeting a level floor at its height) it's zero.
+(Measuring at the new point instead, with the old plane carried on, gives a false step of
+the slope times the distance past the crossing: up to 6 units a sub-step from a level hall
+onto a 45-degree ramp.)
 
 Walkers:
 
