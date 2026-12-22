@@ -347,21 +347,33 @@ With the camera pitched, a wall strip's depth changes along it, so its texture, 
 evenly from foot to top, bends away from where perspective puts it: most on near walls, where
 horizontal detail sags (#952). A strip straying more than `wallMaxAffineErrorPixels` is drawn
 in up to `wallMaxSubStrips` pieces, each ending on a whole texel row placed exactly; n pieces
-stray about 1 / n² as far as one, and each costs a draw. Only a strip whose ends' depths differ
-by more than `wallMinSplitDepthRatio` splits at all: the nearest walls, where the bend shows.
-Without that, a camera pitched even a little strays most near strips past a few pixels: on a
-Roku Ultra, thirdPerson's crypt with its chase camera still went from 37.8 fps unsplit to 21.9
-at Ultra; with the gate it's 37.4 at 1.3 (33.3 at 1.2), and firstPerson looking 35° down at
-a near wall still splits it. A level camera never splits, and neither does a
-`wallMaxAffineErrorPixels` of 0.
+stray about 1 / n² as far as one, and each costs a draw. A strip only splits if its ends'
+depths differ by more than `wallMinSplitDepthRatio` (the nearest walls, where the bend shows)
+or it strays more than `wallAlwaysSplitErrorPixels` (a tall near strip under a slight pitch,
+whose ends' depths are close). Splitting on the error alone, a camera pitched even a little
+strays most near strips past a few pixels. thirdPerson's crypt, chase camera still:
 
-| Level  | `wallMaxAffineErrorPixels` | `wallMaxSubStrips` | `wallMinSplitDepthRatio` |
-| ------ | -------------------------- | ------------------ | ------------------------ |
-| Basic  | 16                         | 2                  | 1.5                      |
-| Low    | 12                         | 2                  | 1.45                     |
-| Medium | 8                          | 2                  | 1.4                      |
-| High   | 3                          | 4                  | 1.35                     |
-| Ultra  | 1.5                        | 8                  | 1.3                      |
+| Device, level        | Never split | Error alone | Ratio alone | Ratio and stray |
+| -------------------- | ----------- | ----------- | ----------- | --------------- |
+| Roku Express, Basic  | 33.3 fps    | 29.3        | 33.2        | 33.4            |
+| Roku Express, Low    | 30.8        | 23.2        | 30.8        | 29.4            |
+| Roku Express, Medium | 30.4        | 22.6        | 30.3        | 29.1            |
+| Roku Ultra, Ultra    | 36.6        | 21.9        | 36.7        | not measured    |
+
+A stray cap of 32 px or less lost most of the gain on the Express (8 px at Ultra on a Roku
+Ultra: 24.3 fps). With the ratio alone, a near wall 10° down bent about 55 px at Medium; the
+cap splits it. firstPerson looking 35° down at a near wall splits on the ratio. thirdPerson
+turns the cap off: its chase camera strays near strips 32-64 px with their ends' depths close,
+rough stone hides it, and at Auto on the Express the cap took the crypt from 29.7 to 26 fps. A level camera
+never splits, and neither does a `wallMaxAffineErrorPixels` of 0.
+
+| Level  | `wallMaxAffineErrorPixels` | `wallMaxSubStrips` | `wallMinSplitDepthRatio` | `wallAlwaysSplitErrorPixels` |
+| ------ | -------------------------- | ------------------ | ------------------------ | ---------------------------- |
+| Basic  | 16                         | 2                  | 1.5                      | 64                           |
+| Low    | 12                         | 2                  | 1.45                     | 48                           |
+| Medium | 8                          | 2                  | 1.4                      | 48                           |
+| High   | 3                          | 4                  | 1.35                     | 48                           |
+| Ultra  | 1.5                        | 8                  | 1.3                      | 48                           |
 
 A [voxel terrain](/voxel-terrain) marches `voxelColumns` screen columns, each taking
 `voxelBandSteps` depth steps before its step doubles. Its cost is about columns x steps

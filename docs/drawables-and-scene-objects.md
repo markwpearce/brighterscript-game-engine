@@ -1373,7 +1373,7 @@ taller walls behind it show. Strips draw far to near, leaning with the camera's 
 feet stay planted on a `DrawablePlane` floor. With a still camera the walk is reused. Strips past
 `wallLodDistanceFraction` of the draw distance cover two rays each, and with the camera pitched
 a near strip is drawn in pieces (`wallMaxAffineErrorPixels`, `wallMaxSubStrips`,
-`wallMinSplitDepthRatio`) so its texture doesn't bend (see [Render quality](/render-quality)).
+`wallMinSplitDepthRatio`, `wallAlwaysSplitErrorPixels`) so its texture doesn't bend (see [Render quality](/render-quality)).
 
 To draw your own floors and ceilings between the walls, set `view.recordSurfaces = true` on the
 walls' scene object (`BGE.SceneObjectWalls`) and call its `prepareView(renderer)` after
