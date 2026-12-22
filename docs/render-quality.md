@@ -348,7 +348,7 @@ evenly from foot to top, bends away from where perspective puts it: most on near
 horizontal detail sags (#952). A strip straying more than `wallMaxAffineErrorPixels` is drawn
 in up to `wallMaxSubStrips` pieces, each ending on a whole texel row placed exactly; n pieces
 stray about 1 / n² as far as one, and each costs a draw. Only a strip whose ends' depths differ
-by `wallMinSplitDepthRatio` or more splits at all: the nearest walls, where the bend shows.
+by more than `wallMinSplitDepthRatio` splits at all: the nearest walls, where the bend shows.
 Without that, a camera pitched even a little strays most near strips past a few pixels: on a
 Roku Ultra, thirdPerson's crypt with its chase camera still went from 37.8 fps unsplit to 21.9
 at Ultra; with the gate it's 37.4 at 1.3 (33.3 at 1.2), and firstPerson looking 35° down at
