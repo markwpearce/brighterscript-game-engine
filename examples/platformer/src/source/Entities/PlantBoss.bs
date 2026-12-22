@@ -2,13 +2,15 @@ import "pkg:/source/engine/colliders/RectangleCollider.bs"
 import "pkg:/source/utils/Health.bs"
 import "pkg:/source/utils/StateClock.bs"
 import "Fireball.bs"
+import "pkg:/source/engine/ui/Meter.bs"
 
 ' Level 7's boss - a giant Venus fly trap rooted in the floor. position is the root
 ' point on the floor's top edge. Every sheet frame faces right, so facing left
 ' mirrors the sprite and the collider offsets around that root.
 '
-' Pops up and down: it rises, fires volleys while up, and sinks behind the floor
-' after a stomp or after upTime without one. Three stomps kill it.
+' Pops up and down: it rises, spits a volley the moment it's up, keeps firing while
+' up, and sinks behind the floor after upTime or after its second stomp of a stage.
+' Three stages of two stomps each: six kill it.
 class PlantBoss extends BGE.GameEntity
 
   ' Measured on the pixelated sheet (146x186 cells), relative to the root, facing right.
@@ -25,8 +27,13 @@ class PlantBoss extends BGE.GameEntity
   ' standing right above it flips every frame.
   facingDeadZone = 16.0
 
-  ' Three stomps
-  health as BGE.Health = new BGE.Health(3)
+  ' Two stomps a stage, three stages
+  health as BGE.Health = new BGE.Health(6)
+  stompsPerStage = 2
+  ' After a stomp that doesn't end the stage, a beat in which another doesn't count, so
+  ' one bounce can't land twice
+  flinchTimer = new BGE.CountdownTimer()
+  flinchTime = 0.4
   ' rising | up | hurt | sinking | hidden | dying | dead
   clock as BGE.StateClock = new BGE.StateClock("hidden")
   volleyTimer = new BGE.CountdownTimer()
@@ -49,6 +56,7 @@ class PlantBoss extends BGE.GameEntity
   playerAimHeight = 27.0
 
   sprite as BGE.Sprite
+  healthBar as BGE.UI.Meter
   head as BGE.RectangleCollider
   stem as BGE.RectangleCollider
   facingRight = true
@@ -72,6 +80,22 @@ class PlantBoss extends BGE.GameEntity
     m.head = m.addRectangleCollider("head", m.headWidth, m.headHeight, m.headOffsetX, m.headBottom + m.headHeight)
     m.stem = m.addRectangleCollider("stem", m.stemWidth, m.stemHeight, m.stemOffsetX, m.stemHeight)
 
+    ' Along the bottom, clear of the boss; the scene owns it, so it goes with the level
+    width = m.game.uiCanvas.getWidth()
+    height = m.game.uiCanvas.getHeight()
+    m.healthBar = new BGE.UI.Meter(m.game)
+    m.healthBar.customPosition = true
+    m.healthBar.width = width * 0.4
+    m.healthBar.height = 12
+    m.healthBar.customX = (width - m.healthBar.width) / 2.0
+    m.healthBar.customY = height * 0.86
+    m.healthBar.label = "Snapjaw"
+    m.healthBar.labelFontName = "hint"
+    m.healthBar.labelAlign = "center"
+    m.healthBar.fillColor = &h6ACD3AFF
+    m.healthBar.lagEnabled = true
+    m.game.getScene().addUi(m.healthBar)
+
     ' Starts underground, so the fight opens with it rising after a beat.
     m.enterHidden()
   end sub
@@ -86,6 +110,12 @@ class PlantBoss extends BGE.GameEntity
         m.enterUp()
       end if
     else if m.clock.state = "up"
+      m.flinchTimer.tick(dt)
+      if m.flinchTimer.isActive()
+        m.shake()
+      else
+        m.sprite.offset.x = 0
+      end if
       m.updateVolleys(dt)
       if m.clock.isTimeUp()
         m.enterSink("sinking", m.sinkTime)
@@ -113,20 +143,47 @@ class PlantBoss extends BGE.GameEntity
 
   ' Called by Player on a head stomp. Returns true if it counted (only while fully up).
   function stomp() as boolean
-    if m.clock.state <> "up"
+    if m.clock.state <> "up" or m.flinchTimer.isActive()
       return false
     end if
     killed = m.health.damage(1)
+    m.healthBar.setValue(m.health.current, m.health.max)
     m.game.playSound("stomp")
-    m.game.postGameEvent("enemyStomped", {})
+    m.game.postGameEvent("enemyStomped", {x: m.position.x, y: m.getHeadTop()})
     if killed
       m.game.playSound("monsterDie")
       m.game.destroyAllEntities("Fireball")
+      m.game.postGameEvent("cameraShake", {strength: 10.0})
       m.enterSink("dying", m.dyingSinkTime)
-    else
+    else if m.getHitsTaken() mod m.stompsPerStage = 0
+      ' the stage is over: down it goes, to come back up angrier
+      m.game.postGameEvent("cameraShake", {strength: 7.0})
       m.enterSink("hurt", m.hurtSinkTime)
+    else
+      m.game.postGameEvent("cameraShake", {strength: 4.0})
+      m.flinchTimer.start(m.flinchTime)
+      m.sprite.flash(&hFF4040, m.flinchTime, m.flashInterval)
     end if
     return true
+  end function
+
+  ' Just stomped, still up: touching it now is the bounce off its head, not a bite.
+  function isFlinching() as boolean
+    return m.flinchTimer.isActive()
+  end function
+
+  ' 1-3: which pair of stomps it's on, so it fights harder as it's worn down
+  function getStage() as integer
+    stage = m.getHitsTaken() \ m.stompsPerStage + 1
+    if stage > 3
+      stage = 3
+    end if
+    return stage
+  end function
+
+  ' 0-6
+  function getHitsTaken() as integer
+    return cint(m.health.max - m.health.current)
   end function
 
   override sub onGameEvent(eventName as string, data as roAssociativeArray)
@@ -135,7 +192,9 @@ class PlantBoss extends BGE.GameEntity
       return
     end if
     m.health.refill()
+    m.healthBar.resetValue(m.health.current, m.health.max)
     m.game.destroyAllEntities("Fireball")
+    m.flinchTimer.stop()
     if m.clock.state = "hidden" or m.clock.state = "rising"
       m.enterHidden()
     else if m.clock.state = "up"
@@ -172,6 +231,9 @@ class PlantBoss extends BGE.GameEntity
     m.setSinkDepth(0)
     m.setCollidersEnabled(true)
     m.telegraphing = false
+    m.flinchTimer.stop()
+    ' spits as soon as it's up, rather than waiting a volley interval
+    m.fireVolley()
     m.volleyTimer.start(m.getVolleyInterval())
   end sub
 
@@ -202,20 +264,22 @@ class PlantBoss extends BGE.GameEntity
     m.sprite.offset.x = BGE.Math.randomFloat(-m.shakeAmount, m.shakeAmount)
   end sub
 
-  private function getPhase() as integer
-    return cint(m.health.max + 1 - m.health.current)
-  end function
-
   private function getVolleyInterval() as float
-    if m.getPhase() >= 3
+    stage = m.getStage()
+    if stage >= 3
       return 1.6
+    else if stage = 2
+      return 2.0
     end if
     return 2.5
   end function
 
   private function getFireballSpeed() as float
-    if m.getPhase() >= 3
+    stage = m.getStage()
+    if stage >= 3
       return 300.0
+    else if stage = 2
+      return 250.0
     end if
     return 220.0
   end function
@@ -262,9 +326,14 @@ class PlantBoss extends BGE.GameEntity
     from = m.getMouthPosition()
     aim = BGE.Math.VectorOps.create(playerEntity.position.x - from.x, playerEntity.position.y + m.playerAimHeight - from.y)
     m.spawnFireball(from, aim, 0.0)
-    if m.getPhase() >= 2
+    stage = m.getStage()
+    if stage >= 2
       m.spawnFireball(from, aim, m.fanSpreadRadians)
       m.spawnFireball(from, aim, -m.fanSpreadRadians)
+    end if
+    if stage >= 3
+      m.spawnFireball(from, aim, 2 * m.fanSpreadRadians)
+      m.spawnFireball(from, aim, -2 * m.fanSpreadRadians)
     end if
     m.game.playSound("fire")
   end sub
