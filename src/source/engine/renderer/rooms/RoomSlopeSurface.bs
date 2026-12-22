@@ -67,20 +67,24 @@ namespace BGE
     spanDraws as integer = 0
     textureDraws as integer = 0
     textureBuilds as integer = 0
-    ' whether the last drawRoom() drew through a region over the canvas (false: the device gave
-    ' none, so it drew unclipped)
+    ' whether the last drawRoom() drew through a region over the canvas (false: clipsToBox is
+    ' off, or the device gave none, so it drew unclipped)
     clipped as boolean = false
     ' Whether spans draw through a region over the canvas, cut to the box of the visit's
-    ' slices. Specs turn it off to look at turned spans: headless brs-engine lands a turned draw
-    ' into a region off by the region's origin turned through the angle
-    clipsToBox as boolean = true
+    ' slices. Off: painter's order makes it unneeded (whatever hides the rest draws later), the
+    ' spike measured the same cost without it, and headless brs-engine lands a turned draw into
+    ' a region off by the region's origin turned through the angle, so specs can't check it
+    clipsToBox as boolean = false
     ' tests: every span drawn adds x, y, degrees, scaleX, scaleY and its region's x, y, w, h
     ' (canvas coordinates)
     recordSpans as boolean = false
     spans = [] as float[]
 
-    ' room * 2 (+ 1 for its ceiling), as a string, to its BGE.RoomSlopeState
-    private states = {} as roAssociativeArray
+    ' by room * 2 (+ 1 for its ceiling): its BGE.RoomSlopeState, or invalid
+    private states = [] as dynamic[]
+    ' buildTurned()'s scratch: the plane bitmap's corners in (c, s)
+    private pcs = [0.0, 0.0, 0.0, 0.0] as float[]
+    private pss = [0.0, 0.0, 0.0, 0.0] as float[]
 
     sub beginFrame()
       m.spanDraws = 0
@@ -95,7 +99,7 @@ namespace BGE
       if ceiling
         key++
       end if
-      st = m.states[key.toStr()]
+      st = m.states[key]
       if invalid = st
         return 0
       end if
@@ -104,7 +108,7 @@ namespace BGE
 
     ' Lets go of every surface's bitmaps (another level, say).
     sub clear()
-      m.states = {}
+      m.states = []
     end sub
 
     ' Draws sloped room r's floor (or ceiling) for visit v of the view's walk. Returns the
@@ -190,7 +194,7 @@ namespace BGE
       if ceiling
         key++
       end if
-      st = m.states[key.toStr()]
+      st = m.states[key]
       if invalid = st
         st = m.stateFor(key, level, r, ceiling, tile, tileSize)
         if invalid = st
@@ -287,8 +291,7 @@ namespace BGE
       if bMinC > bLo
         bLo = bMinC
       end if
-      ' a row past the far point where walls meet there (they cover it): headless strips can
-      ' fall a pixel short of their ends
+      ' whether walls meet at the far point (the spans then start a little past it, below)
       farWalls = false
       if bMaxC < bHi
         bHi = bMaxC
@@ -329,8 +332,17 @@ namespace BGE
       if qBoxMin > qStart
         qStart = qBoxMin
       end if
+      ' a ray's strip has a level foot across its width, so past a wall a span reaches a strip
+      ' further (at least 4 px): across the spans at walls meeting at the far point, and along
+      ' them past wall edges (the walls, drawn after, cover it)
+      edgePadPx = focal * view.tanStep
+      if edgePadPx < 4
+        edgePadPx = 4.0
+      end if
+      lead = 0.0
       if farWalls and qStart < qFar + 1
         qStart = qFar - 1
+        lead = edgePadPx - 1
       end if
       if qBoxMax < qEnd
         qEnd = qBoxMax
@@ -404,13 +416,7 @@ namespace BGE
       ' along the spans on screen, over focal wl: where the plane's origin and +b fall
       pW = (cx0 * ux + cy0 * uy) / wl
       vW = (vcx * ux + vcy * uy) / wl
-      ' a ray's strip has a level foot across its width, so past a wall a span reaches a strip
-      ' further, and at least 4 px
-      edgePad = focal * view.tanStep
-      if edgePad < 4
-        edgePad = 4.0
-      end if
-      edgePad = edgePad / (focal * wl)
+      edgePad = edgePadPx / (focal * wl)
       openPad = 1 / (focal * wl)
       grows = bandRatio > 1
       while q0 < qEnd
@@ -582,16 +588,18 @@ namespace BGE
             end if
             ccx = cx0 + aStart * wcx + bc * vcx
             ccy = cy0 + aStart * wcy + bc * vcy
-            shift = q0 - qm
+            ' (the first reaches lead rows further, its far rows stretched over them)
+            shift = q0 - qm - lead
             sx = hw + focal * ccx / d + uy * shift
             sy = hh - focal * ccy / d + ux * shift
             ' a row past the near one, two before the last (the next span draws over it; headless
             ' brs-engine rounds a turned draw's size down, opening seams at one)
             if q1 < qEnd
-              scaleY = (q1 - q0 + 2) / shr
+              scaleY = (q1 - q0 + 2 + lead) / shr
             else
-              scaleY = (q1 - q0 + 1) / shr
+              scaleY = (q1 - q0 + 1 + lead) / shr
             end if
+            lead = 0
             color = rgba
             if fades and d > fadeStart
               color = BGE.RendererHelpers.applyAlphaFade(rgba, (far - d) / fadeSpan)
@@ -763,7 +771,10 @@ namespace BGE
         ca: ca,
         cb: cb
       } as BGE.RoomSlopeState
-      m.states[key.toStr()] = st
+      while m.states.count() <= key
+        m.states.push(invalid)
+      end while
+      m.states[key] = st
       return st
     end function
 
@@ -780,8 +791,16 @@ namespace BGE
       end for
       ' the plane bitmap's extent: (cMin - pad, cMax + pad) by (-pad, sMax + pad)
       pad = st.pad
-      pcs = [st.cMin - pad, st.cMax + pad, st.cMax + pad, st.cMin - pad]
-      pss = [-pad, -pad, st.sMax + pad, st.sMax + pad]
+      pcs = m.pcs
+      pss = m.pss
+      pcs[0] = st.cMin - pad
+      pcs[1] = st.cMax + pad
+      pcs[2] = st.cMax + pad
+      pcs[3] = st.cMin - pad
+      pss[0] = -pad
+      pss[1] = -pad
+      pss[2] = st.sMax + pad
+      pss[3] = st.sMax + pad
       aMin = 1.0e30
       bMax = -1.0e30
       for e = 0 to 3
