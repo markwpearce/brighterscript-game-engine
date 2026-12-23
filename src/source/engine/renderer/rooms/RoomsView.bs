@@ -39,6 +39,13 @@ namespace BGE
     maxVisits as integer = 256
     maxDepth as integer = 48
 
+    ' How long the walk stays on the general path after the last visit to a sloped room, in
+    ' seconds, so a doorway's view coming and going doesn't flicker the cost
+    generalHoldSeconds as float = 0.5
+    ' Whether the next walk takes the general path because a sloped room was visited lately
+    ' (read-only)
+    usingGeneralPath as boolean = false
+
     ' This walk's room visits, in the order walked (nearest first along every ray)
     visitCount as integer = 0
     visitRoom = [] as integer[]
@@ -67,6 +74,14 @@ namespace BGE
     private glassNearest = [] as float[]
     ' Whether each room is being visited further up the walk
     private roomOnPath = [] as boolean[]
+    ' The segments of sloped rooms, whose floor and ceiling seen flags update() sets
+    private slopedSegments = [] as integer[]
+    ' When a walk last visited a sloped room (walkClockSeconds()), and the clock
+    private slopeSeenAt as float = -1.0e30
+    ' Per room, whether walking it needs the general path: its floor or ceiling slopes, or any
+    ' of its walls has a sloped foot or top (a riser beside a ramp)
+    private roomNeedsGeneral = [] as boolean[]
+    private walkClock as roTimespan = invalid
     private trimFirst as integer = 0
     private trimLast as integer = 0
     ' Per segment, its ends, normal, length and the normal's offset (ax * normalX + az *
@@ -102,6 +117,11 @@ namespace BGE
 
     override sub setSegments(segments as BGE.WallSegment[], bsp as BGE.WallsBsp)
       super.setSegments(segments, bsp)
+      ' sloped segments take the general path only while in view (see update()), not whenever
+      ' they're set as WallsView has it
+      m.holdsGeneralPath = false
+      m.usingGeneralPath = false
+      m.slopeSeenAt = -1.0e30
       ' every room records its own floor, so nothing stands on a common one
       m.floorY = -1.0e30
       level = m.level
@@ -138,18 +158,47 @@ namespace BGE
         r = rooms[k]
         if level.roomSky[r]
           top = segments[k].top
+          topB = segments[k].topB
+          if invalid <> topB
+            if topB > top
+              top = topB
+            end if
+          end if
           if level.segmentPortal[k] >= 0
-            top = level.segmentOpenTop[k]
+            top = BGE.Math.Max(level.segmentOpenTop[k], level.segmentOpenTopB[k])
           end if
           if top > skyTop[r]
             skyTop[r] = top
           end if
         end if
       end for
+      m.slopedSegments.Clear()
+      m.roomNeedsGeneral.Clear()
+      for r = 0 to level.rooms.count() - 1
+        m.roomNeedsGeneral.push(level.roomSloped[r])
+      end for
       for k = 0 to segments.count() - 1
         r = rooms[k]
-        floors[k] = level.roomFloor[r]
+        seg = segments[k]
+        ' the floor and ceiling in front of each segment at its a end, and how much higher at b
+        ' (0 in a level room); a sky room's unseen ceiling is level at skyTop
+        floors[k] = level.floorAt(r, seg.ax, seg.az)
+        m.segSurfaceFloorRise[k] = level.floorAt(r, seg.bx, seg.bz) - floors[k]
         ceilings[k] = skyTop[r]
+        m.segSurfaceCeilingRise[k] = 0.0
+        if not level.roomSky[r]
+          ceilings[k] = level.ceilingAt(r, seg.ax, seg.az)
+          m.segSurfaceCeilingRise[k] = level.ceilingAt(r, seg.bx, seg.bz) - ceilings[k]
+        end if
+        if m.segFootRise[k] <> 0 or m.segTopRise[k] <> 0
+          m.roomNeedsGeneral[r] = true
+        end if
+        onSlope = level.roomSloped[r]
+        m.segOnSlope[k] = onSlope
+        if onSlope
+          m.slopedSegments.push(k)
+          m.segSloped[k] = true
+        end if
       end for
       m.roomTop = skyTop
       m.hasGlass = level.hasGlass
@@ -167,6 +216,51 @@ namespace BGE
     ' @param {float} [farDistance=0]
     ' @return {boolean}
     override function update(camera as BGE.Camera3d, stripWidth as integer, farDistance = 0.0 as float) as boolean
+      level = m.level
+      eye = camera.position
+      room = level.findRoom(eye.x, eye.y, eye.z, m.cameraRoom)
+      m.cameraInRoom = room >= 0
+      if room >= 0
+        m.cameraRoom = room
+      else
+        room = m.cameraRoom
+      end if
+      inLevel = room >= 0 and room < level.rooms.count()
+      ' the path is picked in beginWalk(), before this walk's visits are known: it goes by the
+      ' camera's room and the walks before. A room counts if its floor or ceiling slopes or any
+      ' of its walls does (roomNeedsGeneral): the level and pitched paths take a sloped part
+      ' as level at its start, so a sloped floor's far end would go unrecorded and a riser's
+      ' top could hide the ramp behind it. A walk that took one of them and then visited such a
+      ' room (one coming into view through an opening) is walked again on the general path;
+      ' generalHoldSeconds keeps it there a while after the last such visit, so a doorway's
+      ' view coming and going doesn't walk twice each time.
+      now = 0.0
+      if level.hasSlopes
+        now = m.walkClockSeconds()
+        if inLevel
+          if m.roomNeedsGeneral[room]
+            m.slopeSeenAt = now
+            m.usingGeneralPath = true
+          end if
+        end if
+      end if
+      m.holdsGeneralPath = m.usingGeneralPath
+      walked = m.walkOnce(camera, stripWidth, farDistance, room, inLevel)
+      if level.hasSlopes
+        if m.visitedNeedsGeneral()
+          m.slopeSeenAt = now
+          if walked and (m.walkUpright or m.walkPitched)
+            m.holdsGeneralPath = true
+            walked = m.walkOnce(camera, stripWidth, farDistance, room, inLevel)
+          end if
+        end if
+        m.usingGeneralPath = now - m.slopeSeenAt <= m.generalHoldSeconds
+      end if
+      return walked
+    end function
+
+    ' One walk for update(): beginWalk() and the rooms from the camera's.
+    private function walkOnce(camera as BGE.Camera3d, stripWidth as integer, farDistance as float, room as integer, inLevel as boolean) as boolean
       m.visitCount = 0
       ' last walk's unsorted rays
       flags = m.rayUnsorted
@@ -175,25 +269,62 @@ namespace BGE
       end for
       m.unsortedRays.Clear()
       m.anyRayUnsorted = false
-      if not m.beginWalk(camera, stripWidth, farDistance)
-        return false
+      walked = m.beginWalk(camera, stripWidth, farDistance)
+      if walked and inLevel
+        m.walkRooms(room)
       end if
-      room = m.level.findRoom(m.originX, m.originY, m.originZ, m.cameraRoom)
-      m.cameraInRoom = room >= 0
-      if room >= 0
-        m.cameraRoom = room
-      else
-        room = m.cameraRoom
+      return walked
+    end function
+
+    ' Whether this walk visited a room needing the general path (see update()).
+    private function visitedNeedsGeneral() as boolean
+      visitRoom = m.visitRoom
+      needs = m.roomNeedsGeneral
+      for v = 0 to m.visitCount - 1
+        if needs[visitRoom[v]]
+          return true
+        end if
+      end for
+      return false
+    end function
+
+    ' Seconds on a clock of the view's own, for the general path's hold.
+    '
+    ' @return {float}
+    protected function walkClockSeconds() as float
+      if invalid = m.walkClock
+        m.walkClock = CreateObject("roTimespan")
       end if
-      if room < 0 or room >= m.level.rooms.count()
-        return true
-      end if
+      return m.walkClock.TotalMilliseconds() / 1000.0
+    end function
+
+    ' update() after beginWalk(): walks from the camera's room.
+    private sub walkRooms(room as integer)
+      level = m.level
+      flags = m.rayUnsorted
       while flags.count() < m.rayCount
         flags.push(false)
       end while
+      ' a sloped room's floor is seen (and recorded) wherever the eye is above its plane, its
+      ' ceiling wherever the eye is below it (a sky room's: level at its unseen top)
+      ox = m.originX
+      oy = m.originY
+      oz = m.originZ
+      rooms = level.segmentRoom
+      floorSeen = m.segFloorSeen
+      ceilingSeen = m.segCeilingSeen
+      ceilings = m.segSurfaceCeiling
+      for each k in m.slopedSegments
+        r = rooms[k]
+        floorSeen[k] = oy > level.floorAt(r, ox, oz)
+        if level.roomSky[r]
+          ceilingSeen[k] = oy < ceilings[k]
+        else
+          ceilingSeen[k] = oy < level.ceilingAt(r, ox, oz)
+        end if
+      end for
       m.visit(room, 0, m.rayCount - 1, 0)
-      return true
-    end function
+    end sub
 
     ' Notes that rays a..b may have pieces out of depth order (openings visited side by side or
     ' stacked add theirs in visit order); they're sorted when first asked about.
@@ -375,8 +506,9 @@ namespace BGE
       dists = [] as float[]
       for j = j0 to j1 - 1 step 3
         k = portals[j]
-        bottom = level.segmentOpenBottom[k]
-        top = level.segmentOpenTop[k]
+        ' a sloped opening's lower bottom and higher top
+        bottom = BGE.Math.Min(level.segmentOpenBottom[k], level.segmentOpenBottomB[k])
+        top = BGE.Math.Max(level.segmentOpenTop[k], level.segmentOpenTopB[k])
         dist = 0.0
         if oy < bottom
           dist = bottom - oy
@@ -404,6 +536,9 @@ namespace BGE
         dS = m.segBs[k] - aS
         dyB = level.segmentOpenBottom[k] - oy
         dyT = level.segmentOpenTop[k] - oy
+        ' how the gap's ends change to the b end (0 on a level opening): read at each ray's s
+        riseB = level.segmentOpenBottomB[k] - level.segmentOpenBottom[k]
+        riseT = level.segmentOpenTopB[k] - level.segmentOpenTop[k]
         for i = a to b
           t = firstTan + i * tanStep
           d = dS - t * dF
@@ -420,8 +555,8 @@ namespace BGE
           if fwd < near
             fwd = near
           end if
-          lo = dyB / fwd
-          hi = dyT / fwd
+          lo = (dyB + riseB * s) / fwd
+          hi = (dyT + riseT * s) / fwd
           w = saved[i - a]
           if lo > w
             w = lo
@@ -539,6 +674,8 @@ namespace BGE
       dF = m.segBf[k] - af
       dS = m.segBs[k] - aS
       dyT = m.level.segmentOpenTop[k] - m.originY
+      ' how the top changes to the b end (0 on a level opening): read at each ray's s
+      riseT = m.level.segmentOpenTopB[k] - m.level.segmentOpenTop[k]
       for i = a to b
         t = firstTan + i * tanStep
         d = dS - t * dF
@@ -555,7 +692,7 @@ namespace BGE
         if fwd < near
           fwd = near
         end if
-        hi = dyT / fwd
+        hi = (dyT + riseT * s) / fwd
         if hi < high[i]
           high[i] = hi
         end if
@@ -617,6 +754,9 @@ namespace BGE
       closeDepth = m.rayCloseDepth
       floorHeights = m.segSurfaceFloor
       ceilingHeights = m.segSurfaceCeiling
+      floorRises = m.segSurfaceFloorRise
+      ceilingRises = m.segSurfaceCeilingRise
+      onSlope = m.segOnSlope
       canvasHeight = m.frameHeight + 0.0
       hh = m.halfHeight
       focal = m.focal
@@ -658,6 +798,17 @@ namespace BGE
         b = far[j + 2]
         floorS = floorHeights[seg]
         ceilS = ceilingHeights[seg]
+        floorSeen = floorS < oy
+        ceilingSeen = ceilS > oy
+        if onSlope[seg]
+          ' a sloped room's floor and ceiling at the segment's middle: where the far rays meet
+          ' the draw distance would be a plane lookup per ray, and moves the far edge's row by
+          ' at most the room's rise over the draw distance, under a pixel that far out
+          floorS += 0.5 * floorRises[seg]
+          ceilS += 0.5 * ceilingRises[seg]
+          floorSeen = m.segFloorSeen[seg]
+          ceilingSeen = m.segCeilingSeen[seg]
+        end if
         dyF = floorS - oy
         dyC = ceilS - oy
         eF = dyF / drawDistance
@@ -709,7 +860,7 @@ namespace BGE
               fr = floorRise[i] * riseScale
               cr = ceilingRise[i] * riseScale
             end if
-            if dyF < 0 and eF > rLow
+            if floorSeen and eF > rLow
               rowBottom = rowLow + cr
               if rowBottom > canvasHeight
                 rowBottom = canvasHeight
@@ -741,7 +892,7 @@ namespace BGE
               end if
               low[i] = rLow
             end if
-            if rLow < rHigh and dyC > 0 and eC < rHigh
+            if rLow < rHigh and ceilingSeen and eC < rHigh
               rowTop = rowHigh - fr
               if rowTop < 0
                 rowTop = 0.0

@@ -1667,6 +1667,10 @@ from `outline[i]` to `outline[i + 1]`) you can force a wall (`{solid: true}`) or
 opening to a window (`{openingBottom: 60, openingTop: 140}`, on both sides), glazed with
 `glassTexture` (see [Room Levels](/room-levels#glass)).
 
+**Sloped rooms.** A room may add `slopeEdge`, `floorTo` and `ceilingTo` for a sloped floor and
+ceiling (see [Room Levels](/room-levels#slopes)); `getRoomFloor()`/`getRoomCeiling()` then give its
+lowest floor and highest ceiling, and `getFloorAt()`/`getCeilingAt()` the height at a point.
+
 **Outdoor rooms.** A `sky: true` room draws no ceiling, so a skybox shows, and its `ceiling` is
 the height of the walls round it. That height still decides which rooms it joins (only one
 whose floor is below it; an edge narrowed to a window may still put the window above it), but
@@ -1711,7 +1715,9 @@ ordinary opening, with the building's outside wall drawn above it.
 with the highest floor at or below it; pass last frame's room as the hint, which is taken while
 the point is between its floor and ceiling, or for a sky room above its walls too, up to the
 lowest floor of any room overlapping it in plan), `getRoomFloor(room)`
-and `getRoomCeiling(room)`. Replace the rooms with `setRooms()` (it joins them again, so do it
+and `getRoomCeiling(room)` (the room's lowest floor and highest ceiling), and, for rooms with a
+sloped floor or ceiling, `getFloorAt(room, x, z)`, `getCeilingAt(room, x, z)` and
+`isRoomSloped(room)` (see [Room Levels](/room-levels#slopes)). Replace the rooms with `setRooms()` (it joins them again, so do it
 while loading).
 
 **How it draws.** Each frame the camera moves, `BGE.RoomsView` starts in the camera's room (the

@@ -152,6 +152,24 @@ namespace BGE
     ' its foot and top unless a subclass says otherwise
     protected segSurfaceFloor = [] as float[]
     protected segSurfaceCeiling = [] as float[]
+    ' Per segment: how much higher its foot (bottomB) and top (topB) are at its b end; how
+    ' much higher the floor and ceiling recorded in front of it are there; whether those are a
+    ' sloped room's (RoomsView); and if so whether the eye is above the floor's plane and below
+    ' the ceiling's this frame (a sloped floor is recorded then even above eye height, where a
+    ' level floor would be a ceiling, and a sloped ceiling likewise)
+    protected segFootRise = [] as float[]
+    protected segTopRise = [] as float[]
+    protected segSurfaceFloorRise = [] as float[]
+    protected segSurfaceCeilingRise = [] as float[]
+    protected segOnSlope = [] as boolean[]
+    protected segFloorSeen = [] as boolean[]
+    protected segCeilingSeen = [] as boolean[]
+    ' Whether any of those slope (a sloped foot or top, or on a sloped room's floor or ceiling):
+    ' walkParts() skips the per-part slope terms for the rest
+    protected segSloped = [] as boolean[]
+    ' Keeps a walk off the level and pitched paths whatever allowLevelPath says: set while the
+    ' segments include a sloped one (RoomsView: while a sloped room is in view)
+    protected holdsGeneralPath as boolean = false
     ' This walk's camera matrix, settings and paths (beginWalk()), and rays still open
     protected walkMatrix as object = invalid
     protected walkNear as float = 1.0
@@ -250,6 +268,12 @@ namespace BGE
           if seg.bottom < lowest
             lowest = seg.bottom
           end if
+          footB = seg.bottomB
+          if invalid <> footB
+            if footB < lowest
+              lowest = footB
+            end if
+          end if
         end for
       end if
       m.floorY = lowest
@@ -259,9 +283,41 @@ namespace BGE
       ceilings = m.segSurfaceCeiling
       floors.Clear()
       ceilings.Clear()
+      m.segFootRise.Clear()
+      m.segTopRise.Clear()
+      m.segSurfaceFloorRise.Clear()
+      m.segSurfaceCeilingRise.Clear()
+      m.segOnSlope.Clear()
+      m.segFloorSeen.Clear()
+      m.segCeilingSeen.Clear()
+      m.segSloped.Clear()
+      m.holdsGeneralPath = false
       for each seg in segments
         floors.push(seg.bottom)
         ceilings.push(seg.top)
+        footRise = 0.0
+        footB = seg.bottomB
+        if invalid <> footB
+          footRise = footB - seg.bottom
+        end if
+        topRise = 0.0
+        topB = seg.topB
+        if invalid <> topB
+          topRise = topB - seg.top
+        end if
+        m.segFootRise.push(footRise)
+        m.segTopRise.push(topRise)
+        m.segSurfaceFloorRise.push(footRise)
+        m.segSurfaceCeilingRise.push(topRise)
+        m.segOnSlope.push(false)
+        m.segFloorSeen.push(false)
+        m.segCeilingSeen.push(false)
+        m.segSloped.push(footRise <> 0 or topRise <> 0)
+        if footRise <> 0 or topRise <> 0
+          ' only the general path reads a sloped foot or top (held while these segments are
+          ' set, leaving allowLevelPath as the game set it)
+          m.holdsGeneralPath = true
+        end if
       end for
     end sub
 
@@ -453,12 +509,13 @@ namespace BGE
       ' by a fifth of a pixel at most, while a real pitch past it takes the pitched path or the
       ' general one)
       levelTol = 1.0e-4
-      upright = m.allowLevelPath and abs(a10) < levelTol and abs(a12) < levelTol and abs(a01) < levelTol and abs(a21) < levelTol and abs(rx * a00 + rz * a20 - 1) < levelTol and abs(lfx * a02 + lfz * a22 + 1) < levelTol
+      allowLevel = m.allowLevelPath and not m.holdsGeneralPath
+      upright = allowLevel and abs(a10) < levelTol and abs(a12) < levelTol and abs(a01) < levelTol and abs(a21) < levelTol and abs(rx * a00 + rz * a20 - 1) < levelTol and abs(lfx * a02 + lfz * a22 + 1) < levelTol
       ' a 5e-4 slip in roll moves a strip by half a pixel at most
       tol = 5.0e-4
       ' pitched but unrolled: every strip on a ray lies on one canvas line through the vanishing
       ' point of uprights, so its lean and spacing are worked out once per ray
-      pitched = not upright and m.allowLevelPath and abs(a10) < tol and abs(lfx * a00 + lfz * a20) < tol and abs(rx * a01 + rz * a21) < tol and abs(rx * a02 + rz * a22) < tol and abs(rx * a00 + rz * a20 - 1) < tol and abs(a12) > 1.0e-3
+      pitched = not upright and allowLevel and abs(a10) < tol and abs(lfx * a00 + lfz * a20) < tol and abs(rx * a01 + rz * a21) < tol and abs(rx * a02 + rz * a22) < tol and abs(rx * a00 + rz * a20 - 1) < tol and abs(a12) > 1.0e-3
       m.walkUpright = upright
       m.walkPitched = pitched
       if upright
@@ -565,6 +622,18 @@ namespace BGE
       segFullLasts = m.segFullLast
       segFloors = m.segSurfaceFloor
       segCeilings = m.segSurfaceCeiling
+      ' per part (general path): a sloped foot's, top's, recorded floor's and ceiling's rise over
+      ' the part; the foot's view x and y slopes, and its z slope less the top's; and whether the
+      ' floor in front is seen from above, the ceiling from below
+      footSlope = 0.0
+      topSlope = 0.0
+      floorSlope = 0.0
+      ceilingSlope = 0.0
+      floorSeen = false
+      ceilingSeen = false
+      dfx = 0.0
+      dfy = 0.0
+      footDz = 0.0
       a00 = m0[0]
       a01 = m0[1]
       a02 = m0[2]
@@ -699,6 +768,9 @@ namespace BGE
           dyC = ceilS - oy
         end if
         hasWall = top > bottom
+        ' (a sloped part's hasWall is settled further down, after these: they're read only on the
+        ' pitched path, which never draws a sloped part for good; a RoomsView walk that took it
+        ' with one in view is walked again on the general path)
         ' a slice reaches under the wall's foot (top) edge only where that edge is where the floor
         ' (ceiling) ends: not past a lintel's threshold or down from a sill into the next room
         wallFloorRise = noRise
@@ -734,6 +806,64 @@ namespace BGE
         dvx = ex * a00 + ez * a20
         dvy = ex * a01 + ez * a21
         dvz = ex * a02 + ez * a22
+        ' a sloped foot or top: its view coordinates are still linear in s, along dv plus the
+        ' rise (the slopes are folded into per-part terms, not new locals: the function is at
+        ' BrightScript's variable cap). Slope-free segments (segSloped) skip the lot.
+        dfx = dvx
+        dfy = dvy
+        footSlope = 0.0
+        topSlope = 0.0
+        footDz = 0.0
+        floorSlope = 0.0
+        ceilingSlope = 0.0
+        floorSeen = dyF < 0
+        ceilingSeen = dyC > 0
+        if m.segSloped[segIndex]
+          footSlope = m.segFootRise[segIndex] * du
+          topSlope = m.segTopRise[segIndex] * du
+          if footSlope <> 0
+            ' s is free here (reset per ray): the foot's height at the part's start
+            s = bottom + m.segFootRise[segIndex] * u0
+            f0x = bcx + s * a10
+            f0y = bcy + s * a11
+            f0z = bcz + s * a12
+            dfx = dvx + footSlope * a10
+            dfy = dvy + footSlope * a11
+            footDz = footSlope * a12
+            dyB = s - oy
+          end if
+          if topSlope <> 0
+            ' the top's height at the part's start
+            s = top + m.segTopRise[segIndex] * u0
+            t0x = bcx + s * a10
+            t0y = bcy + s * a11
+            t0z = bcz + s * a12
+            dyT = s - oy
+            if not upright and not pitched
+              ' dv becomes the top's (the level and pitched paths read it as the foot's too)
+              dvx += topSlope * a10
+              dvy += topSlope * a11
+              dvz += topSlope * a12
+              footDz -= topSlope * a12
+            end if
+          end if
+          if footSlope <> 0 or topSlope <> 0
+            ' heights cross only at a part's ends: one with height at either end is a wall
+            hasWall = dyT > dyB or dyT + topSlope > dyB + footSlope
+          end if
+          if recordSurfaces and m.segOnSlope[segIndex]
+            floorSeen = m.segFloorSeen[segIndex]
+            ceilingSeen = m.segCeilingSeen[segIndex]
+            floorSlope = m.segSurfaceFloorRise[segIndex] * du
+            if floorSlope <> 0
+              dyF = floorS + m.segSurfaceFloorRise[segIndex] * u0 - oy
+            end if
+            ceilingSlope = m.segSurfaceCeilingRise[segIndex] * du
+            if ceilingSlope <> 0
+              dyC = ceilS + m.segSurfaceCeilingRise[segIndex] * u0 - oy
+            end if
+          end if
+        end if
 
         ' rays last..first, carrying the ray after's projection (n*) for the strip width
         fx = 0.0
@@ -1485,10 +1615,6 @@ namespace BGE
         end if
         if not upright and not pitched
           qOk = false
-          qfx = 0.0
-          qfy = 0.0
-          qtx = 0.0
-          qty = 0.0
           for i = startRay to first step -1
             t = firstTan + i * tanStep
             d = dS - t * dF
@@ -1501,17 +1627,24 @@ namespace BGE
                 s = 1.0
               end if
             end if
-            czF = f0z + s * dvz
+            ' the ray after's projection is still in fx..ty (qOk: whether it was made)
+            jOk = qOk
+            jfx = fx
+            jfy = fy
+            jtx = tx
+            jty = ty
+            ' (dvz is the top's z slope; the foot's differs by footDz)
+            czF = f0z + s * (dvz + footDz)
             czT = t0z + s * dvz
             ok = true
             if czF <= limit and czT <= limit
               inv = focal / -czF
-              fx = hw + (f0x + s * dvx) * inv
-              fy = hh - (f0y + s * dvy) * inv
+              fx = hw + (f0x + s * dfx) * inv
+              fy = hh - (f0y + s * dfy) * inv
               inv = focal / -czT
               tx = hw + (t0x + s * dvx) * inv
               ty = hh - (t0y + s * dvy) * inv
-            else if m.clipSegment(f0x + s * dvx, f0y + s * dvy, czF, t0x + s * dvx, t0y + s * dvy, czT)
+            else if m.clipSegment(f0x + s * dfx, f0y + s * dfy, czF, t0x + s * dvx, t0y + s * dvy, czT)
               fx = m.clipFootX
               fy = m.clipFootY
               tx = m.clipTopX
@@ -1519,32 +1652,24 @@ namespace BGE
             else
               ok = false
             end if
-            jOk = qOk
-            jfx = qfx
-            jfy = qfy
-            jtx = qtx
-            jty = qty
             qOk = ok
-            qfx = fx
-            qfy = fy
-            qtx = tx
-            qty = ty
             fwd = af + s * dF
             if ok and i <> startRay and fwd >= near and fwd < drawDistance
               rLow = low[i]
               rHigh = high[i]
-              eB = dyB / fwd
-              eT = dyT / fwd
+              ' the slopes are 0 on a flat part; eB < 0 is the foot below the eye here
+              eB = (dyB + s * footSlope) / fwd
+              eT = (dyT + s * topSlope) / fwd
               if recordSurfaces and rLow < rHigh
-                eF = dyF / fwd
-                eC = dyC / fwd
+                eF = (dyF + s * floorSlope) / fwd
+                eC = (dyC + s * ceilingSlope) / fwd
                 ' the floor in front of a wall standing below the eye is at its foot, the ceiling in
                 ' front of one reaching above the eye at its top; either closes a ray it fills
                 if floorN >= surfaceCap or ceilingN >= surfaceCap
                   m.growSurfaces(surfaceCap + rayCount * 4)
                   surfaceCap = floorRay.count()
                 end if
-                if dyF < 0 and eF > rLow
+                if floorSeen and eF > rLow
                   eTop = eF
                   if eTop > rHigh
                     eTop = rHigh
@@ -1572,7 +1697,7 @@ namespace BGE
                     openRays--
                   end if
                 end if
-                if dyC > 0 and eC < rHigh and rLow < rHigh
+                if ceilingSeen and eC < rHigh and rLow < rHigh
                   eBottom = eC
                   if eBottom < rLow
                     eBottom = rLow
@@ -1636,12 +1761,12 @@ namespace BGE
                     ' across to the next ray's foot or top, whichever is further, plus a pixel
                     width = stripWidth + 0.0
                     if jOk
-                      reach = (jfx - fx) * cosA - (jfy - fy) * sinA
-                      topReach = (jtx - tx) * cosA - (jty - ty) * sinA
-                      if topReach > reach
-                        reach = topReach
+                      width = (jfx - fx) * cosA - (jfy - fy) * sinA
+                      reach = (jtx - tx) * cosA - (jty - ty) * sinA
+                      if reach > width
+                        width = reach
                       end if
-                      width = reach + 1
+                      width += 1
                       if width < 1
                         width = 1.0
                       end if
@@ -1725,7 +1850,7 @@ namespace BGE
                   closeDepth[i] = fwd
                   openRays--
                 end if
-              else if i >= fullFirst and i <= fullLast and standsOnFloor and dyB < 0 and eB >= rHigh and rLow < rHigh
+              else if i >= fullFirst and i <= fullLast and standsOnFloor and eB < 0 and eB >= rHigh and rLow < rHigh
                 ' the floor in front fills the window up to this wall's foot
                 low[i] = rHigh
                 closeDepth[i] = fwd

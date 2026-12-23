@@ -52,8 +52,8 @@ world units when it loads.
 | `editor` | Left alone by the engine: level tools keep their own state here. |
 
 A room has `outline` (`[[x, z], ...]`, convex, either winding), `floor`, `ceiling`, `sky`,
-`wallTexture`, `floorTexture`, `ceilingTexture`, tile sizes, `wallTextureFit` and `edges`
-(per-edge openings, windows and textures), as described in
+`wallTexture`, `floorTexture`, `ceilingTexture`, tile sizes, `wallTextureFit`, `edges`
+(per-edge openings, windows and textures) and the slope fields (see [Slopes](#slopes)), as described in
 [Drawables and scene objects](/drawables-and-scene-objects#room-levels-drawableroomlevel--sceneobjectroomlevel),
 plus:
 
@@ -107,6 +107,89 @@ four types; every other type is yours to read with `getObjects()`:
 | `light` | a static `BGE.PointLight` in `getLights()` (it pools on its room's floor) | `color` (`"RRGGBB"`), `range` (metres; 0 never fades), `intensity` |
 | `ambient` | a `BGE.AmbientLight` in `getLights()` | `color`, `intensity` (default 0.25) |
 | `exit` | a `BGE.RoomsExitArea` for its `room`, or the room at its position, in `getExitAreas()` | yours, e.g. the scene to go to |
+
+### Slopes
+
+A room can have a sloped floor, a sloped ceiling or both: a plane rising square to one of its
+edges. Three more room fields:
+
+| Field | What it is |
+| --- | --- |
+| `slopeEdge` | The low edge, an index into `outline` as written in the file. The floor is `floor` along that whole edge. |
+| `floorTo` | The floor's height at the outline point farthest from that edge (default `floor`: level). |
+| `ceilingTo` | The ceiling's height at that same point (default `ceiling`). Not for a `sky` room: there `ceiling` is the wall height, so it's an error. |
+
+`floorTo` and `ceilingTo` need a `slopeEdge`. All are metres. A room with a `floorTo` and no
+`ceilingTo` has a level ceiling; the ceiling alone can slope too.
+
+```json
+{ "name": "ramp", "outline": [[0, 0], [3, 0], [3, -6], [0, -6]],
+  "slopeEdge": 0, "floor": 0, "floorTo": 1.5, "ceiling": 3, "ceilingTo": 4.5 }
+```
+
+Edge 0 runs from `[0, 0]` to `[3, 0]`, so the floor starts at 0 there and rises to 1.5 at the
+far edge (`z = -6`), with the ceiling keeping 3 m over it. The checks refuse a ceiling that
+meets or passes the floor anywhere, and `bge-rooms check` warns about a floor or ceiling steeper
+than 45 degrees (it's still built and walkable).
+
+**Joins.** Openings and risers take their heights at both ends of the shared stretch, and an edge
+is also cut where the two rooms' heights cross. An opening runs from the higher floor to the lower
+ceiling at each end, so it can slope; where one floor stands above the other, the face between
+is a riser whose foot and top can slope. A ramp's end that meets a level floor at its height
+joins smoothly, with no step. If the opening is closed at both ends, the edge is a wall as
+usual.
+
+An edge whose opening is open at one end of its shared stretch and closed at the other (a ramp
+beside a level floor, rising past a lintel) is built as a wall along its whole length. The
+engine prints, and `bge-rooms check` warns, with the same words:
+
+```
+room "ramp" edge 1: its opening closes partway along, so it's built as a wall
+```
+
+(An unnamed room reads `room 3 edge 1`; the edge number is as the file gives it.) The engine
+doesn't split the edge where the opening closes. To get a doorway there, give the neighbouring
+room the same slope, or split the rooms so each edge's opening is open or closed all along.
+
+**Asking the level.** `level.floorAt(r, x, z)` and `level.ceilingAt(r, x, z)` give the heights at
+a point, and `isSloped(r)` says whether either plane slopes. `getFloor(r)` and `getCeiling(r)`
+are the room's lowest floor and highest ceiling, which for a level room are the heights as
+written. `findRoom()` compares the point to the floor at that point, and `getRoomCentre()` takes
+the floor at the centre.
+
+**Moving.** Any slope is walkable. A walker's floor is `floorAt()` under it, and a step is
+measured where the body crosses into a room (that room's floor there against the feet), so
+walking a ramp reports `stepHeight` 0 and a camera that eases steps doesn't lag, whatever the
+frame rate. A riser still has to be within `stepUp`. Head room is the lowest ceiling over the
+body's circle. A flyer keeps its radius from a slope measured square to the plane, so it skims a
+ramp. There's no sliding down steep slopes: how steep a ramp is is the level's choice.
+
+`raycast()`, `hasLineOfSight()` and projectiles hit the plane itself, and report its normal, so a
+decal or a bounce lies along the ramp. `BGE.RoomNav` judges an opening at both ends, and a
+walker's waypoints lie on the floor ([Pathfinding](/pathfinding#room-levels)).
+
+**Drawing and cost.** A sloped floor or ceiling draws as tilted spans, and a sloped wall's bricks
+stay one world size along it. A sloped floor is shaded by its normal (a ramp facing a light is
+brighter than one facing away) and gets ambient and directional light only, no floor light
+pools. While a sloped room is among the rooms being drawn, the renderer takes its slower general
+path, held half a second after the last one so a doorway doesn't flicker the cost. Levels without
+slopes, and views that don't see one, keep the fast path.
+
+What it costs (rendererTest `room-level ramp=slope bench=1`, a 22-degree ramp against the same
+room with a flat floor): on a Roku Ultra the ramp's floor costs about 1.7 times a flat floor's
+walking up it, where it fills most of the screen, and 1.1 to 1.3 times otherwise. The general
+path costs about 12% more walk than the fast path, and the frame still came out cheaper than the
+flat comparison's (which has risers to draw). On a Roku Express at Low, over the whole tour, the
+ramp's floor costs about 1.4 times a flat floor's and the walk 1.1 times, and the frame again came
+out cheaper. A level without slopes costs what it did before slopes (within 1%). The frame a
+sloped room first comes into view is walked twice, once (about 6 ms more on the Express). Each
+sloped floor or ceiling holds about 1.4 MB of texture memory from when it's first drawn until the
+level is unloaded (#1140).
+
+Not yet: slopes in plain (non-room) wall levels, the camera pitching to follow a slope (a game's
+choice), sliding on steep slopes, depth mips on sloped surfaces (far, long ramps can alias), and
+splitting an edge where its opening closes. The room editor keeps the three fields when it loads
+and saves a level, but can't edit them yet.
 
 ## Building levels
 
@@ -167,7 +250,7 @@ a `.mjs` file (or a `.js` file in a `"type": "module"` package). Sizes are metre
 z south (heading 0 faces north, -z).
 
 ```js
-module.exports = ({ room, area, stairs, poly, deco, sides, object, properties }) => {
+module.exports = ({ room, area, stairs, ramp, poly, deco, sides, object, properties }) => {
   room('corridor', [0, 0, 2, -8], {
     floor: 0, ceiling: 3, wall: 'pipes', floorTex: 'plate',
     deco: [deco('e', -6, -4, { tex: 'panel', h: 3 })],          // a stretch of wall
@@ -178,6 +261,7 @@ module.exports = ({ room, area, stairs, poly, deco, sides, object, properties })
     blocks: [{ name: 'crate', rect: [4, -5, 5, -6], top: 1, wall: 'panel' }]
   });
   stairs('steps', [0, -8, 2, -10], 'n', 0, 2, { rise: 0.25 });
+  ramp('slope', [0, -10, 2, -14], 'n', 0, 1.5, { headroom: 2.5 });
   poly('yard', [[6, 0], [12, 0], [12, -6], [9, -3], [6, -6]], { floor: 0, ceiling: 5, sky: true });
   object('spawn', { name: 'start', x: 1, y: 0, z: -1, heading: 0 });
   object('exit', { room: 'yard', properties: { scene: 'next' } });
@@ -195,13 +279,16 @@ module.exports = ({ room, area, stairs, poly, deco, sides, object, properties })
 | `room(name, rect, opts)` | One rectangular room. `opts`: `floor`, `ceiling`, `wall`, `floorTex`, `ceilingTex`, `sky`, `tile` (`[w, h]`), `deco`, `sides`, `properties` |
 | `area(name, rect, opts)` | A room with blocks in it, cut into as few rectangles as the blocks allow. A block with `top` is a room of its own (a crate's top is its floor), its `properties` merged over the area's; without, it's solid (a pillar) |
 | `stairs(name, rect, dir, floor0, steps, opts)` | A flight of rooms rising `rise` (default 0.5) each towards `dir` (`'n'`, `'s'`, `'e'`, `'w'`) |
-| `poly(name, points, opts)` | A room from `[x, z]` points (at least 3, enclosing some area). A concave outline, or one with `opts.holes`, is split into convex rooms: `name`, `name 2`, ... It takes no `deco` or `sides`: on a convex poly without holes, give `edges` (edge `index` i runs from point i to point i + 1, as written) |
+| `ramp(name, rect, dir, floor0, floorTo, opts)` | One room with a sloped floor, rising from `floor0` to `floorTo` towards `dir` (`'n'`, `'s'`, `'e'`, `'w'`, the side it rises toward). It works out `slopeEdge` for you. `opts` as `room`, plus `headroom` (default 3): the ceiling follows the floor, `headroom` over it (with `sky`, the walls stand `headroom` over the higher end) |
+| `poly(name, points, opts)` | A room from `[x, z]` points (at least 3, enclosing some area). A concave outline, or one with `opts.holes`, is split into convex rooms: `name`, `name 2`, ... It takes no `deco` or `sides`: on a convex poly without holes, give `edges` (edge `index` i runs from point i to point i + 1, as written) and slope fields (`slopeEdge` counts the same way) |
 | `deco(side, from, to, opts)` | A stretch of a side with its own texture (`tex`, `w`, `h`) and edge options (`openingBottom`, `openingTop`, `wallTop`, `solid`, `glassTexture`) |
 | `sides(map)` | Edge options for whole sides: `{n: {openingBottom, openingTop, wallTop, solid, glassTexture}, ...}` |
 | `object(type, fields)` | A level object: `name`, `x`, `y`, `z`, `heading`, `room`, `properties` |
 | `properties(fields)` | The level's own data |
 
 An object's `room` names one room: for a split polygon, that's its first piece only.
+
+`room` and `poly` also pass `slopeEdge`, `floorTo` and `ceilingTo` through. For `poly`, `slopeEdge` counts the points as you wrote them.
 
 Rooms get ids in the order they're made. `area`, `stairs` and split polygons record what they
 made in `editor.groups`, so an editor can treat them as one thing.
@@ -220,11 +307,17 @@ if you like) and polygons, on object layers:
 | Other map properties | The level's `properties` |
 | An object layer | A storey (`editor.storeys`); its `floor`, `ceiling`, textures and tile sizes are its rooms' defaults, its other properties go into each room's `properties` |
 | A group layer | Its offset and properties apply to the layers in it |
-| A rectangle or polygon | A room named by the object's name (`room <id>` without one); custom properties are room fields (`floor`, `ceiling`, `wallTexture`, `floorTexture`, `ceilingTexture`, `sky`, `wallTileWidth`, `wallTileHeight`, `wallTextureFit`) or go into its `properties` |
+| A rectangle or polygon | A room named by the object's name (`room <id>` without one); custom properties are room fields (`floor`, `ceiling`, `slopeEdge`, `floorTo`, `ceilingTo`, `wallTexture`, `floorTexture`, `ceilingTexture`, `sky`, `wallTileWidth`, `wallTileHeight`, `wallTextureFit`) or go into its `properties` |
 | A polyline along rooms' edges | Its `openingBottom`, `openingTop`, `wallTop`, `solid`, `wallTexture`, `glassTexture`, `wallTextureFit` and tile sizes set the options of the edges it lies along, in rooms on its layer. Each segment must lie along one room's edge: put a vertex where the line crosses from one room's wall to the next |
 | A point | An object: Class is `type`; `y` (metres, default the layer's floor), `heading` (radians, default the rotation) and `room` from custom properties, the rest its `properties` |
 
-A room's floor defaults to 0 and its ceiling to 3 m over its floor. Concave polygons are split,
+A room's floor defaults to 0 and its ceiling to 3 m over its floor. For a sloped room, `slopeEdge`
+counts the polygon's points in the order you clicked them, following its outline from the
+first. A rectangle's points run top left, top right, bottom right, bottom left. Edge `i` runs from
+point `i` to point `i + 1`, so `slopeEdge` 0 is the edge between the first two points you
+clicked. (The importer turns a polygon into the engine's winding, reversing the points if it has
+to, and remaps `slopeEdge` to match.) A sloped room must be convex with no holes: the importer
+stops with an error otherwise. Concave polygons without a slope are split,
 as `poly` splits them. Ellipses, text, tile and template objects are skipped with a warning (the map doesn't hold a template object's shape: detach it in Tiled). Texture paths
 are rewritten relative to the output file.
 
@@ -316,7 +409,8 @@ load the names already in `options.textures`: it uses your regions for them and 
 | --- | --- |
 | The room a point is in | `findRoom(x, y, z, hint)` |
 | A room by name or id | `findRoomNamed(name)`, `findRoomById(id)` (-1 if none) |
-| A room's floor, ceiling, middle | `getFloor(r)`, `getCeiling(r)`, `getRoomCentre(r)` |
+| A room's floor, ceiling, middle | `getFloor(r)`, `getCeiling(r)` (lowest floor, highest ceiling), `getRoomCentre(r)` |
+| The floor or ceiling at a point | `floorAt(r, x, z)`, `ceilingAt(r, x, z)`, `isSloped(r)`: see [Slopes](#slopes) |
 | A room's name, id, properties | `getRoomName(r)`, `getRoomId(r)`, `getRoomProperties(r)` |
 | The level's own data | `level.properties`, `level.unitsPerMetre`, `level.textures` |
 | Objects | `getObjects(type)`, `getSpawnPoints()`, `getLights()`, `getExitAreas()` |

@@ -1,4 +1,5 @@
 import "../../../math/vector.bs"
+import "../../../math/math.bs"
 
 namespace BGE
 
@@ -71,6 +72,15 @@ namespace BGE
     normalZ as float
     twoSided as boolean
     length as float
+    ' A sloped foot or top: the heights at b (absent: `bottom`/`top` all along), and the
+    ' texture copies there (absent: tileFrom/tileTo). WallsView's general path draws the
+    ' heights (the level and pitched paths aren't taken with a sloped wall in view), and
+    ' SceneObjectWalls takes each strip's texture rows from tileFrom..tileFromB and
+    ' tileTo..tileToB (BGE.slopedWallTexRows())
+    optional bottomB as float
+    optional topB as float
+    optional tileFromB as float
+    optional tileToB as float
   end interface
 
   interface WallSegmentOptions extends WallTextureFitOptions
@@ -86,6 +96,10 @@ namespace BGE
     ' carry the pattern across the cuts
     optional edgeOffset as float
     optional edgeLength as float
+    ' A sloped foot or top: the heights at the end point (defaults `bottom` and `top`). A
+    ' sloped wall's repeated texture lines up with the world (verticalAnchor world)
+    optional bottomB as float
+    optional topB as float
   end interface
 
   ' A wall from `startPoint` to `endPoint` on the floor (x and z), from height `bottom` to `top`.
@@ -113,6 +127,72 @@ namespace BGE
       normalX = dz / length
       normalZ = -dx / length
     end if
+    bottomB = options.bottomB ?? bottom ' nullish-ok: level build
+    topB = options.topB ?? top ' nullish-ok: level build
+    sloped = Abs(bottomB - bottom) > 0.001 or Abs(topB - top) > 0.001
+    if sloped
+      tiles = BGE.slopedWallTiles(bottom, top, bottomB, topB, options)
+    else
+      tiles = BGE.verticalTiles(bottom, top, options)
+    end if
+    tileWidth = options.tileWidth ?? 0.0
+    tileOffset = 0.0
+    horizontalFit = options.horizontalFit ?? BGE.WallTextureFit.repeat
+    if tileWidth > 0 and horizontalFit = BGE.WallTextureFit.stretch
+      copies = cint(length / tileWidth)
+      tileWidth = 0.0
+      if copies > 1
+        tileWidth = length / copies
+      end if
+    else if tileWidth > 0
+      anchor = options.horizontalAnchor ?? BGE.WallHorizontalAnchor.start
+      edgeOffset = options.edgeOffset ?? 0.0
+      along = 0.0
+      if anchor = BGE.WallHorizontalAnchor.world
+        if length > 0
+          along = (ax * dx + az * dz) / length
+        end if
+      else if anchor = BGE.WallHorizontalAnchor.finish
+        along = edgeOffset - (options.edgeLength ?? (edgeOffset + length)) ' nullish-ok: level build
+      else
+        along = edgeOffset
+      end if
+      tileOffset = along / tileWidth
+      tileOffset -= Int(tileOffset)
+    end if
+    seg = {
+      ax: ax,
+      az: az,
+      bx: bx,
+      bz: bz,
+      bottom: bottom,
+      top: top,
+      texture: texture,
+      tileWidth: tileWidth,
+      tileCount: cint(tiles[0]),
+      tileFrom: tiles[1],
+      tileTo: tiles[2],
+      tileOffset: tileOffset,
+      normalX: normalX,
+      normalZ: normalZ,
+      twoSided: options.twoSided ?? false, ' nullish-ok: level build
+      length: length
+    } as BGE.WallSegment
+    if sloped
+      seg.bottomB = bottomB
+      seg.topB = topB
+      seg.tileFromB = tiles[3]
+      seg.tileToB = tiles[4]
+    end if
+    return seg
+  end function
+
+  '****BEGIN - For Internal Use****
+  ' (BGE.createWallSegment() and SceneObjectWalls use these; not for game code)
+
+  ' A level wall's texture copies up it, from `bottom` to `top`: [tileCount, tileFrom, tileTo]
+  ' (see BGE.WallSegment). Used by BGE.createWallSegment().
+  function verticalTiles(bottom as float, top as float, options as BGE.WallSegmentOptions) as float[]
     tileCount = 1
     tileFrom = 0.0
     tileTo = 0.0
@@ -143,49 +223,57 @@ namespace BGE
         tileCount = 1
       end if
     end if
-    tileWidth = options.tileWidth ?? 0.0
-    tileOffset = 0.0
-    horizontalFit = options.horizontalFit ?? BGE.WallTextureFit.repeat
-    if tileWidth > 0 and horizontalFit = BGE.WallTextureFit.stretch
-      copies = cint(length / tileWidth)
-      tileWidth = 0.0
-      if copies > 1
-        tileWidth = length / copies
-      end if
-    else if tileWidth > 0
-      anchor = options.horizontalAnchor ?? BGE.WallHorizontalAnchor.start
-      edgeOffset = options.edgeOffset ?? 0.0
-      along = 0.0
-      if anchor = BGE.WallHorizontalAnchor.world
-        if length > 0
-          along = (ax * dx + az * dz) / length
-        end if
-      else if anchor = BGE.WallHorizontalAnchor.finish
-        along = edgeOffset - (options.edgeLength ?? (edgeOffset + length)) ' nullish-ok: level build
-      else
-        along = edgeOffset
-      end if
-      tileOffset = along / tileWidth
-      tileOffset -= Int(tileOffset)
-    end if
-    return {
-      ax: ax,
-      az: az,
-      bx: bx,
-      bz: bz,
-      bottom: bottom,
-      top: top,
-      texture: texture,
-      tileWidth: tileWidth,
-      tileCount: tileCount,
-      tileFrom: tileFrom,
-      tileTo: tileTo,
-      tileOffset: tileOffset,
-      normalX: normalX,
-      normalZ: normalZ,
-      twoSided: options.twoSided ?? false, ' nullish-ok: level build
-      length: length
-    }
+    return [tileCount, tileFrom, tileTo]
   end function
+
+  ' A sloped wall's strips' texture rows (SceneObjectWalls draws each strip from them): [foot at a,
+  ' rise to b, top at a, rise to b] as fractions up its column, which spans copies
+  ' min(tileFrom, tileFromB) to max(tileTo, tileToB). Invalid for a level wall or one whose
+  ' texture is stretched over it.
+  '
+  ' @param {BGE.WallSegment} segment
+  ' @return {dynamic} float[] or invalid
+  function slopedWallTexRows(segment as BGE.WallSegment) as dynamic
+    fromB = segment.tileFromB
+    toB = segment.tileToB
+    if invalid = fromB or invalid = toB or segment.tileTo <= 0
+      return invalid
+    end if
+    low = BGE.Math.Min(segment.tileFrom, fromB)
+    high = BGE.Math.Max(segment.tileTo, toB)
+    if high <= low
+      return invalid
+    end if
+    scale = 1 / (high - low)
+    return [(segment.tileFrom - low) * scale, (fromB - segment.tileFrom) * scale, (segment.tileTo - low) * scale, (toB - segment.tileTo) * scale]
+  end function
+
+  ' A sloped wall's texture copies up it: [tileCount, tileFrom, tileTo, tileFromB, tileToB].
+  ' Repeated copies line up with the world (a bottom or top anchor would follow a moving foot
+  ' or top), counted from one origin at both ends so they interpolate along the wall; stretched
+  ' ones span the wall at both ends. Used by BGE.createWallSegment().
+  function slopedWallTiles(bottom as float, top as float, bottomB as float, topB as float, options as BGE.WallSegmentOptions) as float[]
+    tileHeight = options.tileHeight ?? 0
+    verticalFit = options.verticalFit ?? BGE.WallTextureFit.stretch
+    height = BGE.Math.Max(top - bottom, topB - bottomB)
+    if tileHeight > 0 and height > 0 and verticalFit = BGE.WallTextureFit.repeat
+      base = Int(BGE.Math.Min(bottom, bottomB) / tileHeight)
+      tileFrom = bottom / tileHeight - base
+      tileTo = tileFrom + (top - bottom) / tileHeight
+      tileFromB = bottomB / tileHeight - base
+      tileToB = tileFromB + (topB - bottomB) / tileHeight
+      tileCount = -Int(0.0001 - BGE.Math.Max(tileTo, tileToB))
+      if tileCount < 1
+        tileCount = 1
+      end if
+      return [tileCount, tileFrom, tileTo, tileFromB, tileToB]
+    end if
+    tiles = BGE.verticalTiles(bottom, bottom + height, options)
+    tiles.push(tiles[1])
+    tiles.push(tiles[2])
+    return tiles
+  end function
+
+  '****END - For Internal Use****
 
 end namespace

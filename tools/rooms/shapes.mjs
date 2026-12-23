@@ -114,7 +114,10 @@ function cutEdge(p, q, stretches) {
 function carryEdges(piece, stretches) {
   const outline = [];
   const edges = [];
+  // where each of the piece's edges starts in the cut outline
+  const starts = [];
   piece.forEach((p, i) => {
+    starts.push(outline.length);
     for (const part of cutEdge(p, piece[(i + 1) % piece.length], stretches)) {
       if (Object.keys(part.options).length) {
         edges.push({ index: outline.length, ...part.options });
@@ -122,7 +125,7 @@ function carryEdges(piece, stretches) {
       outline.push(part.from);
     }
   });
-  return { outline, edges };
+  return { outline, edges, starts };
 }
 
 // Validates built level data, throwing every problem, and warns about textures never used.
@@ -185,8 +188,23 @@ export function buildFromShapes(level) {
     }
     if (holes.length === 0 && isConvex(outline)) {
       const carried = carryEdges(clockwise(outline), stretches);
+      const n = outline.length;
+      if (fields.slopeEdge !== undefined && !(Number.isInteger(fields.slopeEdge) && fields.slopeEdge >= 0 && fields.slopeEdge < n)) {
+        throw new Error(`${name}: slopeEdge must be an edge index (0 to ${n - 1})`);
+      }
+      // written widdershins, the outline is reversed and edge i runs backwards as edge n - 2 - i
+      if (fields.slopeEdge !== undefined && signedArea(outline) >= 0) {
+        fields.slopeEdge = (n - 2 - fields.slopeEdge + n) % n;
+      }
+      // a stretch cutting an earlier edge moves it along: name its first part (all are in line)
+      if (fields.slopeEdge !== undefined) {
+        fields.slopeEdge = carried.starts[fields.slopeEdge];
+      }
       addRoom(name, carried.outline, carried.edges, fields);
       continue;
+    }
+    if (fields.slopeEdge !== undefined) {
+      throw new Error(`${name}: slopeEdge works on a convex shape without holes only`);
     }
     let pieces;
     try {

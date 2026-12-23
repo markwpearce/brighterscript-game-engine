@@ -1,0 +1,284 @@
+import "RoomLevel.bs"
+import "RoomsView.bs"
+import "../cameras/Camera3d.bs"
+import "../../../math/vector.bs"
+
+namespace tests
+
+  ' A ramp 400 wide, rising 200 over 1000 towards -z (slope 0.2), ceiling 600. The eye is 100
+  ' up, 10 in, looking down -z, 90 degrees across a 1280 x 720 frame (focal 640, a level view:
+  ' slope e is row 360 - 640 e).
+  @suite("BGE.RoomsView - ramps")
+  class RoomsViewSlopesTests extends rooibos.BaseTestSuite
+
+    private camera as BGE.Camera3d
+
+    protected override sub beforeEach()
+      m.camera = new BGE.Camera3d()
+      m.camera.setFrameSize(1280, 720)
+      m.camera.fieldOfViewDegrees = 90
+      m.camera.maxDrawDistance = 2000
+      ' the simulator caps the draw distance at 900, short of the far wall (990 ahead)
+      m.camera.capsDrawDistanceForDevice = false
+      m.camera.drawDistanceTransitionSeconds = 0
+      m.camera.drawDistanceFadeFraction = 0
+      m.camera.position = BGE.Math.VectorOps.create(0, 100, -10)
+      m.camera.orientation = BGE.Math.VectorOps.create(0, 0, -1)
+      m.camera.computeWorldToCameraMatrix()
+    end sub
+
+    private function rampView() as BGE.RoomsView
+      room = {
+        outline: [
+          BGE.Math.VectorOps.create(-200, 0, 0)
+          BGE.Math.VectorOps.create(200, 0, 0)
+          BGE.Math.VectorOps.create(200, 0, -1000)
+          BGE.Math.VectorOps.create(-200, 0, -1000)
+        ],
+        floor: 0,
+        ceiling: 600,
+        floorTo: 200,
+        slopeEdge: 0,
+        wallTexture: "stone"
+      } as BGE.Room
+      level = new BGE.RoomLevel([room])
+      view = new BGE.RoomsView(level)
+      m.assertTrue(view.update(m.camera, 8))
+      return view
+    end function
+
+    ' The recorded floor slice's top row on ray i, or -1.
+    private function floorTopOn(view as BGE.RoomsView, i as integer) as float
+      for j = 0 to view.floorCount - 1
+        if view.floorRay[j] = i
+          return view.floorTop[j]
+        end if
+      end for
+      return -1.0
+    end function
+
+    ' The recorded ceiling slice's bottom row on ray i, or -1.
+    private function ceilingBottomOn(view as BGE.RoomsView, i as integer) as float
+      for j = 0 to view.ceilingCount - 1
+        if view.ceilingRay[j] = i
+          return view.ceilingBottom[j]
+        end if
+      end for
+      return -1.0
+    end function
+
+    ' A room 400 wide from z = z0 to z0 - 1000 (x -200 to 200 unless x0 says), floor 0,
+    ' ceiling 600.
+    private function box(x0 as float, z0 as float) as BGE.Room
+      return {
+        outline: [
+          BGE.Math.VectorOps.create(x0 - 200, 0, z0)
+          BGE.Math.VectorOps.create(x0 + 200, 0, z0)
+          BGE.Math.VectorOps.create(x0 + 200, 0, z0 - 1000)
+          BGE.Math.VectorOps.create(x0 - 200, 0, z0 - 1000)
+        ],
+        floor: 0,
+        ceiling: 600,
+        wallTexture: "stone"
+      } as BGE.Room
+    end function
+
+    private sub look(x as float, y as float, z as float, dirX as float, dirZ as float)
+      m.camera.position = BGE.Math.VectorOps.create(x, y, z)
+      m.camera.orientation = BGE.Math.VectorOps.create(dirX, 0, dirZ)
+      m.camera.computeWorldToCameraMatrix()
+    end sub
+
+    private sub assertNear(expected as float, actual as float, tolerance = 1.0 as float)
+      m.assertTrue(abs(expected - actual) <= tolerance, `expected ${expected} but got ${actual}`)
+    end sub
+
+    @describe("ramps")
+    @it("records the floor up to the foot of the high end, above the eye")
+    function _()
+      view = m.rampView()
+      mid = int(view.rayCount / 2)
+      ' the high end's foot is 200, 990 ahead: slope (200 - 100) / 990
+      m.assertNear(360 - 640 * 100 / 990, m.floorTopOn(view, mid))
+    end function
+
+    @it("records the floor up to the foot of a side wall where the ray meets it")
+    function _()
+      view = m.rampView()
+      i = int((0.5 - view.firstTan) / view.tanStep)
+      t = view.firstTan + i * view.tanStep
+      ' the east wall (x = 200) is 200 / t ahead, at z = -10 - fwd, its foot 0.2 * (10 + fwd)
+      fwd = 200 / t
+      foot = 0.2 * (10 + fwd)
+      m.assertNear(360 - 640 * (foot - 100) / fwd, m.floorTopOn(view, i))
+    end function
+
+    @describe("sloped tops")
+    @it("draws a riser's strips up to its sloped top")
+    function _()
+      ' a low room east of the ramp, its floor 100 below the ramp's low end: the riser under
+      ' the opening between them tops out at the ramp's floor, 0 at z = 0 to 200 at z = -1000
+      low = m.box(400, 0)
+      low.floor = -100
+      ramp = m.box(0, 0)
+      ramp.floorTo = 200
+      ramp.slopeEdge = 0
+      level = new BGE.RoomLevel([ramp, low])
+      m.look(400, 0, -500, -1, 0)
+      view = new BGE.RoomsView(level)
+      ' the low room's riser slopes, so it takes the general path at once
+      m.assertTrue(view.update(m.camera, 8))
+      m.assertFalse(view.usedLevelPath)
+      riser = -1
+      for k = 0 to level.segments.count() - 1
+        seg = level.segments[k]
+        if level.segmentRoom[k] = 1 and invalid <> seg.topB and seg.ax = 200 and seg.bx = 200
+          riser = k
+        end if
+      end for
+      m.assertTrue(riser >= 0, "no riser")
+      seg = level.segments[riser]
+      count = 0
+      for k = 0 to view.pieceCount - 1
+        if view.pieceSegment[k] = riser
+          top = seg.top + (seg.topB - seg.top) * view.pieceAlong[k]
+          ' 1 px is 1 / 640 of slope
+          m.assertNear(top / view.pieceDepth[k], view.pieceSlopeHigh[k], 1 / 640)
+          m.assertNear(360 - 640 * top / view.pieceDepth[k], view.pieceY[k] - view.pieceLength[k])
+          count++
+        end if
+      end for
+      m.assertTrue(count > 10, `only ${count} riser strips`)
+    end function
+
+    @describe("sloped ceilings")
+    @it("records a ceiling sloping down past the eye's height while the eye is below its plane")
+    function _()
+      ' the ceiling falls from 600 at z = 0 to 50 at the far wall, below the eye
+      room = m.box(0, 0)
+      room.ceilingTo = 50
+      room.slopeEdge = 0
+      view = new BGE.RoomsView(new BGE.RoomLevel([room]))
+      m.assertTrue(view.update(m.camera, 8))
+      mid = int(view.rayCount / 2)
+      ' the far wall's top is 50, 990 ahead: slope (50 - 100) / 990
+      m.assertNear(360 - 640 * -50 / 990, m.ceilingBottomOn(view, mid))
+    end function
+
+    @it("records a falling ceiling down to the top of the far wall")
+    function _()
+      room = m.box(0, 0)
+      ' 600 at z = 0 to 300 at the far wall, 990 ahead
+      room.ceilingTo = 300
+      room.slopeEdge = 0
+      view = new BGE.RoomsView(new BGE.RoomLevel([room]))
+      m.assertTrue(view.update(m.camera, 8))
+      mid = int(view.rayCount / 2)
+      m.assertNear(360 - 640 * 200 / 990, m.ceilingBottomOn(view, mid))
+    end function
+
+    @describe("the general path")
+    @it("keeps a level with no slopes on the level path")
+    function _()
+      view = new tests.FakeClockRoomsView(new BGE.RoomLevel([m.box(0, 0)]))
+      m.assertTrue(view.update(m.camera, 8))
+      m.assertTrue(view.usedLevelPath)
+      m.assertFalse(view.usingGeneralPath)
+    end function
+
+    @it("takes the general path while a sloped room is in view, and for generalHoldSeconds after")
+    function _()
+      ' a level hall (z 0 to -1000) and, north of it, a ramp rising away from it
+      ramp = m.box(0, 1000)
+      ramp.floorTo = 200
+      ramp.slopeEdge = 2
+      view = new tests.FakeClockRoomsView(new BGE.RoomLevel([m.box(0, 0), ramp]))
+      m.assertEqual(0.5, view.generalHoldSeconds)
+      ' in the hall looking away from the ramp
+      m.look(0, 100, -500, 0, -1)
+      m.assertTrue(view.update(m.camera, 8))
+      m.assertTrue(view.usedLevelPath)
+      m.assertFalse(view.usingGeneralPath)
+      ' turned to face it: the walk visits it, and the next walk takes the general path
+      view.clock = 1.0
+      m.look(0, 100, -500, 0, 1)
+      m.assertTrue(view.update(m.camera, 8))
+      m.assertTrue(view.usingGeneralPath)
+      view.clock = 1.1
+      m.assertTrue(view.update(m.camera, 8))
+      m.assertFalse(view.usedLevelPath)
+      m.assertTrue(view.usingGeneralPath)
+      ' turned away again: held for half a second after the last visit
+      view.clock = 1.2
+      m.look(0, 100, -500, 0, -1)
+      m.assertTrue(view.update(m.camera, 8))
+      m.assertFalse(view.usedLevelPath)
+      m.assertTrue(view.usingGeneralPath)
+      view.clock = 1.5
+      m.assertTrue(view.update(m.camera, 8))
+      m.assertFalse(view.usedLevelPath)
+      m.assertTrue(view.usingGeneralPath)
+      view.clock = 1.7
+      m.assertTrue(view.update(m.camera, 8))
+      m.assertFalse(view.usingGeneralPath)
+      view.clock = 1.8
+      m.assertTrue(view.update(m.camera, 8))
+      m.assertTrue(view.usedLevelPath)
+    end function
+
+    @it("walks again on the general path when a sloped room comes into view after the hold")
+    function _()
+      ramp = m.box(0, 1000)
+      ramp.floorTo = 200
+      ramp.slopeEdge = 2
+      level = new BGE.RoomLevel([m.box(0, 0), ramp])
+      view = new tests.FakeClockRoomsView(level)
+      ' the ramp seen, then turned from until the hold has run out
+      m.look(0, 100, -500, 0, 1)
+      m.assertTrue(view.update(m.camera, 8))
+      view.clock = 0.1
+      m.look(0, 100, -500, 0, -1)
+      m.assertTrue(view.update(m.camera, 8))
+      view.clock = 1.0
+      m.assertTrue(view.update(m.camera, 8))
+      m.assertFalse(view.usingGeneralPath)
+      ' back in view: this very walk is on the general path, and records what one forced onto
+      ' it does (the level path would take the ramp's floor as level at each wall's start)
+      view.clock = 2.0
+      m.look(0, 100, -500, 0, 1)
+      m.assertTrue(view.update(m.camera, 8))
+      m.assertFalse(view.usedLevelPath)
+      forced = new BGE.RoomsView(level)
+      forced.allowLevelPath = false
+      m.assertTrue(forced.update(m.camera, 8))
+      m.assertFalse(forced.usedLevelPath)
+      m.assertTrue(view.floorCount > 10)
+      m.assertEqual(forced.floorCount, view.floorCount)
+      for j = 0 to view.floorCount - 1
+        m.assertEqual(forced.floorRay[j], view.floorRay[j])
+        m.assertNear(forced.floorTop[j], view.floorTop[j], 0.01)
+        m.assertNear(forced.floorBottom[j], view.floorBottom[j], 0.01)
+      end for
+      m.assertEqual(forced.pieceCount, view.pieceCount)
+    end function
+
+    @it("takes the general path at once in a sloped room")
+    function _()
+      view = new tests.FakeClockRoomsView(m.rampView().level)
+      m.assertTrue(view.update(m.camera, 8))
+      m.assertFalse(view.usedLevelPath)
+      m.assertTrue(view.usingGeneralPath)
+    end function
+
+  end class
+
+  ' A RoomsView whose general path hold runs on `clock` (seconds).
+  class FakeClockRoomsView extends BGE.RoomsView
+    clock as float = 0.0
+
+    protected override function walkClockSeconds() as float
+      return m.clock
+    end function
+  end class
+
+end namespace
