@@ -39,6 +39,7 @@
 - `fireball.png` — [Fireball](https://opengameart.org/content/fireball-3) by
   Revon, licensed [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/).
   Unmodified.
+- `vine.png` — made for this repo, drawn by `../../tools/make-vine.py`.
 
 Sound credits are in `../sounds/CREDITS.md`; channel splash/icon credits in
 `../images/CREDITS.md`.
