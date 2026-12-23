@@ -28,6 +28,11 @@ const normRect = ([a, b, c, d]) => [Math.min(a, c), Math.min(b, d), Math.max(a, 
  *   rising `rise` (opts, default 0.5) each towards dir ('n', 's', 'e' or 'w'); the first step is
  *   floor0 + rise. opts.headroom (default 3) is each step's ceiling over its floor. Records a
  *   `stairs` group.
+ * - ramp(name, rect, dir, floor0, floorTo, opts): one room whose floor slopes from floor0 at the
+ *   side opposite dir ('n', 's', 'e' or 'w') up to floorTo at the side dir. opts.headroom
+ *   (default 3) keeps the ceiling that far over the floor along the slope (ceiling/ceilingTo
+ *   override). room() and poly() take floorTo, ceilingTo and slopeEdge (the outline edge index
+ *   of the low edge) directly.
  * - poly(name, points, opts): a room from [x, z] points (any winding; at least 3, enclosing
  *   some area). A concave outline, or one with opts.holes (a list of outlines), is split into
  *   convex rooms: the first keeps the name, the rest are "name 2", "name 3", …, and a `split`
@@ -133,6 +138,18 @@ export function makeLib() {
     return out;
   }
 
+  function ramp(name, rect, dir, floor0, floorTo, opts = {}) {
+    if (!['n', 's', 'e', 'w'].includes(dir)) {
+      throw new Error(`${name}: dir must be 'n', 's', 'e' or 'w'`);
+    }
+    const headroom = opts.headroom ?? 3;
+    const ceiling = opts.ceiling ?? floor0 + headroom;
+    const ceilingTo = opts.ceilingTo ?? floorTo + headroom;
+    // the low edge is on the side opposite the way it rises
+    const slopeSide = { n: 's', s: 'n', e: 'w', w: 'e' }[dir];
+    return room(name, rect, { ...opts, floor: floor0, floorTo, ceiling, ceilingTo, slopeSide });
+  }
+
   // Cuts the area round its blocks into rectangles over the grid of every block edge.
   function area(name, rect, opts = {}) {
     const [ax0, az0, ax1, az1] = normRect(rect);
@@ -219,7 +236,7 @@ export function makeLib() {
 
   const buildRooms = (defaults) => rooms.map((r) => buildRoom(r, defaults));
 
-  return { room, area, stairs, poly, deco, sides, object, properties, buildRooms, rooms, objects, groups, levelProperties };
+  return { room, area, stairs, ramp, poly, deco, sides, object, properties, buildRooms, rooms, objects, groups, levelProperties };
 }
 
 // The edges of a rectangular room's side, split where its texture changes: deco stretches and
@@ -317,6 +334,7 @@ function buildRoom(r, defaults) {
   const json = { id: r.id, name: r.name };
   let outline = [];
   const edges = [];
+  let slopeEdge;
   if (r.kind === 'poly') {
     outline = r.points.map(([x, z]) => [snap(x), snap(z)]);
     // clockwise from above as ship.json lists them: x right, z down, signed area < 0
@@ -343,7 +361,14 @@ function buildRoom(r, defaults) {
     for (const side of ['s', 'e', 'n', 'w']) {
       // like deco, an area's sides are its outer sides, not the edges between its pieces
       const sideOpts = onOuterSide(r, side) ? (o.sides || {})[side] : undefined;
-      for (const e of sideEdges(r, side, defaults)) {
+      const sideList = sideEdges(r, side, defaults);
+      if (o.slopeSide === side) {
+        if (sideList.length !== 1) {
+          throw new Error(`${r.name}: a ramp's low side can't be split by deco or blocks`);
+        }
+        slopeEdge = outline.length;
+      }
+      for (const e of sideList) {
         const index = outline.length;
         outline.push([snap(e.a[0]), snap(e.a[1])]);
         const edge = { index };
@@ -394,6 +419,17 @@ function buildRoom(r, defaults) {
   }
   if (o.sky) {
     json.sky = true;
+  }
+  if (o.slopeEdge !== undefined) {
+    slopeEdge = o.slopeEdge;
+  }
+  if (slopeEdge !== undefined) {
+    json.slopeEdge = slopeEdge;
+  }
+  for (const field of ['floorTo', 'ceilingTo']) {
+    if (o[field] !== undefined) {
+      json[field] = snap(o[field]);
+    }
   }
   if (edges.length) {
     json.edges = edges;

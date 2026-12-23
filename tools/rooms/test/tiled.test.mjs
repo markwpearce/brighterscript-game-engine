@@ -188,3 +188,20 @@ test('a polyline glazes the openings it lies along', () => {
     assert.equal(edges[0].openingBottom, 1, name);
   }
 });
+
+test('slopeEdge, floorTo and ceilingTo import with a polygon, following its winding', () => {
+  for (const flip of [false, true]) {
+    let polygon = [{ x: 0, y: 0 }, { x: 128, y: 0 }, { x: 128, y: 64 }, { x: 0, y: 64 }];
+    if (flip) {
+      polygon = polygon.reverse();
+    }
+    const { level } = importTiled(tiny([{ id: 1, name: 'ramp', x: 0, y: 0, polygon, properties: [prop('slopeEdge', 0, 'int'), prop('floorTo', 1, 'float'), prop('ceilingTo', 4, 'float')] }]));
+    const { data } = buildFromShapes(level);
+    const r = byName(data, 'ramp');
+    assert.equal(r.floorTo, 1);
+    assert.equal(r.ceilingTo, 4);
+    // edge 0 as written runs along z 0 either way
+    const [a, b] = [r.outline[r.slopeEdge], r.outline[(r.slopeEdge + 1) % 4]];
+    assert.deepEqual([a[1], b[1]], flip ? [2, 2] : [0, 0]);
+  }
+});

@@ -113,7 +113,7 @@ export function validateLevel(data, options = {}) {
     return { errors, warnings: [] };
   }
   objectsFromData(data, rooms, errors);
-  return { errors, warnings: errors.length ? [] : [...wallTopWarnings(data), ...slopeWarnings(data), ...glassWarnings(data)] };
+  return { errors, warnings: errors.length ? [] : [...wallTopWarnings(data), ...slopeWarnings(data), ...partialOpeningWarnings(data), ...glassWarnings(data)] };
 }
 
 // Edges whose wallTop the engine ignores (not a number, or in a room without sky), or that
@@ -180,6 +180,89 @@ function slopeWarnings(data) {
     }
   });
   return warnings;
+}
+
+// The room's floor and ceiling heights at (x, z): the plane the engine builds from slopeEdge
+// (see RoomLevelData.buildRoom). A sky room's ceiling is a wall height, so it doesn't cap (Infinity).
+function planeAt(room) {
+  const { points, src } = room;
+  const flat = (v) => () => v;
+  const floor = get(src, 'floor');
+  const ceiling = get(src, 'ceiling');
+  const sky = get(src, 'sky') === true;
+  if (!hasExact(src, 'slopeEdge')) {
+    return { floorAt: flat(floor), ceilingAt: flat(sky ? Infinity : ceiling) };
+  }
+  const e = get(src, 'slopeEdge');
+  const a = points[e];
+  const b = points[(e + 1) % points.length];
+  const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  let dx = -(b[1] - a[1]) / length;
+  let dz = (b[0] - a[0]) / length;
+  const centre = [points.reduce((sum, p) => sum + p[0], 0) / points.length, points.reduce((sum, p) => sum + p[1], 0) / points.length];
+  if ((centre[0] - a[0]) * dx + (centre[1] - a[1]) * dz < 0) {
+    dx = -dx;
+    dz = -dz;
+  }
+  const run = slopeRun(points, e);
+  const plane = (base, to) => {
+    const g = hasExact(src, to) ? (get(src, to) - get(src, base)) / run : 0;
+    const h0 = get(src, base) - g * (a[0] * dx + a[1] * dz);
+    return (x, z) => h0 + g * (dx * x + dz * z);
+  };
+  return { floorAt: plane('floor', 'floorTo'), ceilingAt: sky ? flat(Infinity) : plane('ceiling', 'ceilingTo') };
+}
+
+// Edges whose join with another room is open at one end of the stretch they share and closed at
+// the other: the engine builds those as a wall. Both rooms' edges are listed.
+function partialOpeningWarnings(data) {
+  const unitsPerMetre = isNumber(get(data, 'unitsPerMetre')) ? get(data, 'unitsPerMetre') : 1;
+  const tolerance = 0.5 / unitsPerMetre;
+  const rooms = get(data, 'rooms').map((src) => {
+    const points = get(src, 'outline').map(readPoint);
+    const first = points[0];
+    const last = points[points.length - 1];
+    if (points.length > 1 && first[0] === last[0] && first[1] === last[1]) {
+      points.pop();
+    }
+    const room = { src, points };
+    return { ...room, ...planeAt(room) };
+  });
+  const found = new Set();
+  rooms.forEach((room, r) => {
+    room.points.forEach((a, i) => {
+      const b = room.points[(i + 1) % room.points.length];
+      const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      rooms.forEach((other, q) => {
+        if (q === r) {
+          return;
+        }
+        other.points.forEach((c, j) => {
+          const d = other.points[(j + 1) % other.points.length];
+          if (!liesAlong(a, b, c, d, tolerance)) {
+            return;
+          }
+          const ux = (b[0] - a[0]) / length;
+          const uz = (b[1] - a[1]) / length;
+          const along = (p) => (p[0] - a[0]) * ux + (p[1] - a[1]) * uz;
+          const t0 = Math.max(0, Math.min(along(c), along(d)));
+          const t1 = Math.min(length, Math.max(along(c), along(d)));
+          const opens = [t0, t1].map((t) => {
+            const x = a[0] + ux * t;
+            const z = a[1] + uz * t;
+            return Math.min(room.ceilingAt(x, z), other.ceilingAt(x, z)) - Math.max(room.floorAt(x, z), other.floorAt(x, z)) > 1e-6;
+          });
+          if (opens[0] !== opens[1]) {
+            found.add(`${r}:${i}`);
+          }
+        });
+      });
+    });
+  });
+  return [...found].map((key) => key.split(':').map(Number)).sort((p, q) => p[0] - q[0] || p[1] - q[1]).map(([r, i]) => {
+    const name = get(rooms[r].src, 'name');
+    return `${isString(name) ? `room "${name}"` : `room ${r}`} edge ${i}: its opening closes partway along, so it's built as a wall`;
+  });
 }
 
 // Edges with a glassTexture and no opening: no other room's edge lies along them (within

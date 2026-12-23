@@ -12,7 +12,7 @@
 import { isObject, isNumber } from './validate.mjs';
 import { liesAlong, TOLERANCE } from './shapes.mjs';
 
-const ROOM_FIELDS = ['floor', 'ceiling', 'wallTexture', 'floorTexture', 'ceilingTexture', 'sky', 'wallTileWidth', 'wallTileHeight', 'wallTextureFit'];
+const ROOM_FIELDS = ['floor', 'ceiling', 'wallTexture', 'floorTexture', 'ceilingTexture', 'sky', 'slopeEdge', 'floorTo', 'ceilingTo', 'wallTileWidth', 'wallTileHeight', 'wallTextureFit'];
 const DEFAULT_FIELDS = ['wallTexture', 'floorTexture', 'ceilingTexture', 'wallTileWidth', 'wallTileHeight'];
 const EDGE_FIELDS = ['openingBottom', 'openingTop', 'wallTop', 'solid', 'wallTexture', 'glassTexture', 'wallTileWidth', 'wallTileHeight', 'wallTextureFit'];
 const HEADROOM = 3;

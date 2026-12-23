@@ -159,3 +159,17 @@ test('warns of a slope steeper than 45 degrees, for the floor and the ceiling', 
   assert.deepEqual(warn({ ceilingTo: 8 }), ['room "a": its ceiling rises more than 45 degrees']);
   assert.deepEqual(warn({ floorTo: 1, ceilingTo: 4 }), []);
 });
+
+test('an opening that closes partway along its stretch is a warning: it is built as a wall', () => {
+  const ramp = { name: 'a', outline: [[0, 0], [4, 0], [4, -4], [0, -4]], floor: 0, floorTo: 1.5, ceiling: 3, ceilingTo: 4.5, slopeEdge: 0 };
+  const beside = (ceiling, sky) => ({ name: 'b', outline: [[4, 0], [8, 0], [8, -4], [4, -4]], floor: 0, ceiling, sky });
+  // the ramp's floor passes the neighbour's ceiling of 1 at z -4 only
+  const result = validateLevel({ rooms: [ramp, beside(1)] });
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.warnings, ['room "a" edge 1: its opening closes partway along, so it\'s built as a wall', 'room "b" edge 3: its opening closes partway along, so it\'s built as a wall']);
+  // open all along, or (a sky room's ceiling being a wall height) never capping
+  assert.deepEqual(validateLevel({ rooms: [ramp, beside(2)] }).warnings, []);
+  assert.deepEqual(validateLevel({ rooms: [ramp, beside(1, true)] }).warnings, []);
+  // closed at both ends is just a wall
+  assert.deepEqual(validateLevel({ rooms: [ramp, { ...beside(6), floor: 5 }] }).warnings, []);
+});

@@ -185,8 +185,16 @@ export function buildFromShapes(level) {
     }
     if (holes.length === 0 && isConvex(outline)) {
       const carried = carryEdges(clockwise(outline), stretches);
+      // written widdershins, the outline is reversed and edge i runs backwards as edge n - 2 - i
+      if (isNumber(fields.slopeEdge) && signedArea(outline) >= 0) {
+        const n = outline.length;
+        fields.slopeEdge = (((n - 2 - Math.trunc(fields.slopeEdge)) % n) + n) % n;
+      }
       addRoom(name, carried.outline, carried.edges, fields);
       continue;
+    }
+    if (fields.slopeEdge !== undefined) {
+      throw new Error(`${name}: slopeEdge works on a convex shape without holes only`);
     }
     let pieces;
     try {
