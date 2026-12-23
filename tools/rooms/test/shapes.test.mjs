@@ -249,3 +249,11 @@ test('floors and ceilings snap to the millimetre', () => {
   assert.equal(data.rooms[0].floor, 0.123);
   assert.equal(data.rooms[0].ceiling, 3);
 });
+
+test('a shape\'s slopeEdge must be an edge of its outline', () => {
+  const room = { floor: 0, ceiling: 3, floorTo: 1 };
+  for (const slopeEdge of [4, -1, 1.5, '1']) {
+    assert.throws(() => buildFromShapes({ shapes: [{ name: 'r', outline: square, room: { ...room, slopeEdge } }] }), /^Error: r: slopeEdge must be an edge index \(0 to 3\)$/);
+  }
+  assert.doesNotThrow(() => buildFromShapes({ shapes: [{ name: 'r', outline: square, room: { ...room, slopeEdge: 3 } }] }));
+});

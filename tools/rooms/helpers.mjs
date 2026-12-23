@@ -31,7 +31,7 @@ const normRect = ([a, b, c, d]) => [Math.min(a, c), Math.min(b, d), Math.max(a, 
  * - ramp(name, rect, dir, floor0, floorTo, opts): one room whose floor slopes from floor0 at the
  *   side opposite dir ('n', 's', 'e' or 'w') up to floorTo at the side dir. opts.headroom
  *   (default 3) keeps the ceiling that far over the floor along the slope (ceiling/ceilingTo
- *   override). room() and poly() take floorTo, ceilingTo and slopeEdge (the outline edge index
+ *   override); with opts.sky the ceiling (its wall height) stays flat. room() and poly() take floorTo, ceilingTo and slopeEdge (the outline edge index
  *   of the low edge) directly.
  * - poly(name, points, opts): a room from [x, z] points (any winding; at least 3, enclosing
  *   some area). A concave outline, or one with opts.holes (a list of outlines), is split into
@@ -144,12 +144,16 @@ export function makeLib() {
     }
     const headroom = opts.headroom ?? 3;
     const ceiling = opts.ceiling ?? floor0 + headroom;
-    const ceilingTo = opts.ceilingTo ?? floorTo + headroom;
     // the low edge is on the side opposite the way it rises
     const slopeSide = { n: 's', s: 'n', e: 'w', w: 'e' }[dir];
     // the low edge is computed from dir, so a caller's slopeEdge is dropped
     const { slopeEdge: _ignored, ...rest } = opts;
-    return room(name, rect, { ...rest, floor: floor0, floorTo, ceiling, ceilingTo, slopeSide });
+    const slope = { ...rest, floor: floor0, floorTo, ceiling, slopeSide };
+    // a sky room's ceiling is its flat wall height: it only slopes if the caller asks (an error)
+    if (!opts.sky) {
+      slope.ceilingTo = opts.ceilingTo ?? floorTo + headroom;
+    }
+    return room(name, rect, slope);
   }
 
   // Cuts the area round its blocks into rectangles over the grid of every block edge.

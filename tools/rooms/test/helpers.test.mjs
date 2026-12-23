@@ -317,6 +317,19 @@ test('ramp() slopes a room up toward dir from the opposite edge', () => {
   assert.deepEqual(validateLevel(data).errors, []);
 });
 
+test('ramp() keeps a sky ramp\'s ceiling flat', () => {
+  const { data } = buildFromFunction(({ ramp }) => {
+    ramp('yard', [0, 0, 4, 10], 'n', 0, 2, { sky: true });
+    return { textures: {} };
+  });
+  const r = byName(data, 'yard');
+  assert.equal(r.sky, true);
+  assert.equal(r.floorTo, 2);
+  assert.equal(r.ceiling, 3);
+  assert.equal(r.ceilingTo, undefined);
+  assert.deepEqual(validateLevel(data).errors, []);
+});
+
 test('ramp() with an unknown direction is an error', () => {
   assert.throws(() => buildFromFunction(({ ramp }) => {
     ramp('r', [0, 0, 2, -2], 'N', 0, 1);

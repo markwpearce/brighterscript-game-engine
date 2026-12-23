@@ -185,10 +185,13 @@ export function buildFromShapes(level) {
     }
     if (holes.length === 0 && isConvex(outline)) {
       const carried = carryEdges(clockwise(outline), stretches);
+      const n = outline.length;
+      if (fields.slopeEdge !== undefined && !(Number.isInteger(fields.slopeEdge) && fields.slopeEdge >= 0 && fields.slopeEdge < n)) {
+        throw new Error(`${name}: slopeEdge must be an edge index (0 to ${n - 1})`);
+      }
       // written widdershins, the outline is reversed and edge i runs backwards as edge n - 2 - i
-      if (isNumber(fields.slopeEdge) && signedArea(outline) >= 0) {
-        const n = outline.length;
-        fields.slopeEdge = (((n - 2 - Math.trunc(fields.slopeEdge)) % n) + n) % n;
+      if (fields.slopeEdge !== undefined && signedArea(outline) >= 0) {
+        fields.slopeEdge = (n - 2 - fields.slopeEdge + n) % n;
       }
       addRoom(name, carried.outline, carried.edges, fields);
       continue;
