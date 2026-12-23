@@ -534,9 +534,10 @@ The other fields, `setPoints()` and `invalidateGeometry()` work as they do for `
 repeat of the image needs at least one, so avoid tiling a very short image along a long curve.
 
 With a `Camera3d` the strip always faces the camera and gets thinner with distance. It can't lie flat
-on the ground like a road. Its slices aren't cut like a `DrawableSpline`'s pieces: one with an end
-behind the camera, or very close in front of it, isn't drawn. Neighbouring slices overlap a little to hide the gaps at bends, which shows
-if the image or `alpha` is see-through. Bends tighter than the strip is thick look rough.
+on the ground like a road. Its slices are cut where a `DrawableSpline`'s pieces are, so a rope running
+past the camera keeps its visible part; the slice that's cut squeezes its whole piece of the image
+into what's left. Neighbouring slices overlap a little to hide the gaps at bends, which shows if the
+image or `alpha` is see-through. Bends tighter than the strip is thick look rough.
 
 ## Text
 
