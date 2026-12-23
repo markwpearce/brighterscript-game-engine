@@ -903,7 +903,7 @@ Match `rect`'s real form and which z is "south" from `stairs()` and its test; as
 Use the `rokubot-examples` skill. Both devices were reported free on 2026-12-22; still check the dev app first.
 
 - [ ] **Step 1:** Add a one-line `clipped` readout to the bench output: in the rendererTest room-level bench, print `RoomSlopeSurface.clipped` once per run (`ROOMSBENCH clipped=<bool>`).
-- [ ] **Step 2:** Express: `room-level bench=1 passes=2 ramp=slope` and `ramp=flat general=1` and `ramp=flat`, level 1 and 2; table `surfaces`/`walk`/`render` per leg against the spike's (`specs/2026-12-21-sloped-floors-spike.md` on `spike/sloped-floors`). Pass: leg 2 `surfaces` slope/flat no worse than the spike's 1.61 (Low) / 1.68 (Medium); render within 10% of flat; walk slope/flat-gen within 1.05.
+- [ ] **Step 2:** Express: `room-level bench=1 passes=2 ramp=slope` and `ramp=flat general=1` and `ramp=flat`, level 1 and 2; table `surfaces`/`walk`/`render` per leg against the spike's (`specs/2026-12-21-sloped-floors-spike.md`). Pass: leg 2 `surfaces` slope/flat no worse than the spike's 1.61 (Low) / 1.68 (Medium); render within 10% of flat; walk slope/flat-gen within 1.05.
 - [ ] **Step 3:** Ultra: same at level 2 and 3. Screenshots of views 0, 1, 4, 8 with `ceiling=slope` on both devices; look for gaps along side walls (the spike's faint Medium dots) and overdraw past the low edge.
 - [ ] **Step 4:** Record the numbers and findings in a short results section appended to `specs/2026-12-22-sloped-floors-design.md` ("Device results"). Commit — `"specs: sloped floors device results"`.
 

@@ -4,7 +4,7 @@ Any convex room in a room level can have a sloped floor and/or ceiling: a plane 
 to one of its edges. What's drawn, what bodies walk on, what rays hit and what nav plans over
 all use the same plane.
 
-Background: the spike (draft PR #1122, branch `spike/sloped-floors`, results in its
+Background: the spike (draft PR #1122, results in
 `specs/2026-12-21-sloped-floors-spike.md`) drew a rectangular ramp's floor as tilted spans for
 1.0x to 1.7x a flat floor's cost on an Express, with the frame holding. This design turns that
 into an engine feature. The spike's `RoomSlopeSurface`, its walk changes and its rendererTest
