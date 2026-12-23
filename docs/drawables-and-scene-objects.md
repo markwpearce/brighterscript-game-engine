@@ -48,6 +48,8 @@ facing from the game camera. A `DrawableText` with no font uses the system defau
 | `DrawableOrientedSprite` | `SceneObjectImage`   | A `Sprite` that swaps its active animation based on the camera's angle to the entity, faking a Doom-style billboard sprite. |
 | `DrawablePolygon`     | `SceneObjectPolygon`     | A filled (its convex hull, or as drawn with `concave`) or outlined polygon (see below). |
 | `DrawableLine`        | `SceneObjectLine`        | A single line segment between two points.                                   |
+| `DrawableSpline`      | `SceneObjectSpline`      | A smooth curve (Catmull-Rom or Bezier) shaped by a list of points, in 2D or 3D (see below). |
+| `DrawableSplineImage` | `SceneObjectSplineImage` | An image cut up and laid along a `DrawableSpline` curve, for ropes and vines (see below). |
 | `DrawableText`        | `SceneObjectText`        | Text rendered with a `roFont`.                                              |
 | `DrawableModel`       | `SceneObjectModel`       | A triangle-mesh 3D model. The mesh itself is a `Model3d` (loaded via `Game.load3dModel`, see `STLParser`). |
 | `DrawablePlane`       | `SceneObjectPlane`       | A textured ground/floor plane, rendered with a Mode-7-style perspective warp (see below). |
@@ -443,6 +445,82 @@ m.addDrawable("pole", line)
 
 The ends are the public `startPosition` and `endPosition` fields. It draws in `color` and
 `alpha`, always one pixel wide, and ignores the draw mode: the two ends are projected and joined.
+
+## Curves (`DrawableSpline`)
+
+`DrawableSpline` draws a smooth curve shaped by a list of points, for ropes, paths, trails and
+the like. The points can have any depth, so it works with a `Camera2d` or a `Camera3d`. Like
+`DrawableLine`, it moves with its owner, is attached with `addDrawable`, is one pixel wide, uses
+`color` and `alpha`, and ignores the draw mode.
+
+```brighterscript
+points = [
+  BGE.Math.VectorOps.create(0, 0, 0),
+  BGE.Math.VectorOps.create(50, 80, -40),
+  BGE.Math.VectorOps.create(120, 20, -90),
+  BGE.Math.VectorOps.create(200, 60, 0)
+]
+path = new BGE.DrawableSpline(m, points, {color: BGE.ColorsRGB.Yellow})
+m.addDrawable("path", path)
+```
+
+`splineType` says how the points make a curve:
+
+- `BGE.Math.SplineType.catmullRom` (the default) passes through every point.
+- `BGE.Math.SplineType.bezier` only touches some of them. The rest are handles that pull the
+  curve towards them: start, handle, handle, end, handle, handle, end, and so on. If two points are
+  left over at the end they make a curve with a single handle, and one makes a straight line.
+
+Set `closed` to join the end back to the first point (with `bezier`, the first point becomes the
+last curve's end). `segmentsPerCurve` (8 by default) is how many straight pieces each curve is
+drawn with. Each piece is a draw call, so use fewer for short curves.
+
+To bend the curve, pass new points to `setPoints()`, every frame if need be:
+
+```brighterscript
+m.rope.setPoints(m.getSwingingRopePoints())
+```
+
+If you change `points` or another field in place instead, call `invalidateGeometry()`.
+
+`getCurvePoints()` returns the points along the curve, in the drawable's own space, e.g. to place
+things along it. `BGE.Math.splinePoints()` does the same with no drawable, and
+`BGE.Math.catmullRomPoint()`/`bezierPoint()` give a single point.
+
+With a `Camera3d`, any piece with an end behind the camera isn't drawn. The curve is depth sorted
+as a whole by its centre, so something passing through a long curve is wholly in front of it or
+behind it.
+
+### An image along a curve (`DrawableSplineImage`)
+
+`DrawableSplineImage` is a `DrawableSpline` that cuts an image into slices and lays them along the
+curve, for a rope, vine or cable:
+
+```brighterscript
+bitmap = m.game.getBitmap("rope")
+region = CreateObject("roRegion", bitmap, 0, 0, bitmap.GetWidth(), bitmap.GetHeight())
+rope = new BGE.DrawableSplineImage(m, points, region, {tiled: true, thickness: 12})
+m.addDrawable("rope", rope)
+```
+
+Draw the image lying on its side: its left edge goes at the start of the curve and its right edge at
+the end, with its top on the left as you follow the curve.
+
+- `thickness` is the width across the curve, in the drawable's own units. By default it is the image's
+  height.
+- `tiled` repeats the image along the curve at its own proportions, cutting off the last copy at the
+  end. Around a `closed` curve the copies are resized slightly so a whole number fits. Without
+  `tiled`, one copy is stretched along the whole curve.
+- `setRegion()` changes the image.
+
+The other fields, `setPoints()` and `invalidateGeometry()` work as they do for `DrawableSpline`, and
+`color` tints the image. The slices are evenly spaced, with about as many as the curve has pieces, so
+`segmentsPerCurve` sets how smoothly it bends. Each slice is a rotated, scaled draw call, and every
+repeat of the image needs at least one, so avoid tiling a very short image along a long curve.
+
+With a `Camera3d` the strip always faces the camera and gets thinner with distance. It can't lie flat
+on the ground like a road. Neighbouring slices overlap a little to hide the gaps at bends, which shows
+if the image or `alpha` is see-through. Bends tighter than the strip is thick look rough.
 
 ## Text
 
@@ -1015,6 +1093,9 @@ hull construction, sort/sweep bookkeeping) for a check that was guaranteed to re
 this matters in practice for a scene built from many line segments (e.g. `examples/3d`'s
 `TreesScene`, each tree a bundle of `DrawableLine` branches), which would otherwise dominate the
 cluster-candidate count for zero possible benefit.
+
+`SceneObjectSpline` and `SceneObjectSplineImage` opt out too. Their points could form a hull, but a
+thin curve covers almost none of it.
 
 See `specs/2026-08-16-depth-sort-plan-2-design.md` for the full design, and `examples/depthsort`'s
 `ClusterVisualizerScene` for a runnable demo of interleaved draw order taking visible effect.
