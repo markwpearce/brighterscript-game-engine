@@ -3,37 +3,72 @@
 
 import { Doc } from './doc.mjs';
 import { PlanView } from './plan.mjs';
-import { Panel } from './panel.mjs';
+import { Panel, thumbnail } from './panel.mjs';
 import { Preview } from './preview.mjs';
 import * as ops from './ops.mjs';
 import { copySelection, parseClip, pasteClip, describeClip, clipCentre } from './clipboard.mjs';
-import { snapValue, storeyRooms } from './geometry.mjs';
-import { selectionOf, roomsOf, objectsOf } from './selection.mjs';
+import { snapValue, storeyRooms, outlineOf, lowestFloor } from './geometry.mjs';
+import { selectionOf, itemsOf, toggle, roomsOf, objectsOf } from './selection.mjs';
+import { textureUrl, pathUrl, textureNameFor } from './paths.mjs';
 import { setupSplitters } from './splitters.mjs';
 import { parseLevel, formatLevel } from '../../rooms/format.mjs';
 
-const TOOL_KEYS = { v: 'select', r: 'room', a: 'area', s: 'stairs', p: 'poly', e: 'edge', o: 'object', t: 'paint' };
+const TOOL_KEYS = { v: 'select', r: 'room', a: 'area', s: 'stairs', m: 'ramp', p: 'poly', e: 'edge', o: 'object', t: 'paint' };
+
+// steps along [x, y, z] (-z is up the plan)
+const NUDGES = { ArrowLeft: [-1, 0, 0], ArrowRight: [1, 0, 0], ArrowUp: [0, 0, -1], ArrowDown: [0, 0, 1], PageUp: [0, 1, 0], PageDown: [0, -1, 0] };
 
 const $ = (id) => document.getElementById(id);
 
 async function boot() {
   const info = await (await fetch('/api/level')).json();
   const doc = new Doc(parseLevel(info.text, info.file));
-  const ui = { tool: 'select', storey: -1, objectType: 'spawn', paintTarget: 'floor', paintTexture: '', steps: 6, rise: 0.25, blockTop: 1 };
+  const ui = { tool: 'select', storey: -1, objectType: 'spawn', paintTarget: 'floor', paintTexture: null, multi: false, showTextures: localStorage.getItem('room-editor-textures') === '1', steps: 6, rise: 0.25, rampRise: 1, blockTop: 1, beyondDepth: 4 };
   const levelUrl = new URL(info.levelPath, location.href).href;
   document.title = `${info.file} - room editor`;
 
   setupSplitters();
   const planCanvas = $('plan');
   planCanvas.tabIndex = 0;
-  const plan = new PlanView(planCanvas, doc, ui);
-  const panel = new Panel($('panel'), doc, ui);
+  const plan = new PlanView(planCanvas, doc, ui, levelUrl);
+  const panel = new Panel($('panel'), doc, ui, levelUrl);
   const preview = new Preview($('preview'), doc, levelUrl);
   const showError = (message) => flash(message, true);
   plan.onError = showError;
   panel.onError = showError;
   panel.onDuplicate = () => duplicate();
   panel.onDelete = () => deleteSelection();
+  panel.onRotate = () => rotateSelection();
+  panel.onRoomBeyond = () => addRoomBeyond();
+  panel.onLeave = () => planCanvas.focus();
+  // a click on a selected room's wall selects that edge, as on the plan
+  preview.onPick = (hit, e) => {
+    const adding = e.shiftKey || ui.multi;
+    if (ui.tool === 'paint') {
+      if (hit) {
+        // the surface clicked; a wall alone, or with the target 'walls' all of the room's
+        const surface = hit.surface === 'wall' ? (ui.paintTarget === 'walls' ? 'walls' : 'edge') : hit.surface;
+        plan[e.altKey ? 'sample' : 'paint']({ room: hit.room, edge: hit.edge, surface });
+      }
+      return;
+    }
+    const sel = doc.selection;
+    if (!hit) {
+      if (!adding) {
+        doc.select(null);
+      }
+      return;
+    }
+    // with edges selected, or in the Edge tool, walls pick edges
+    const wall = hit.edge >= 0 && (ui.tool === 'edge' || sel?.kind === 'edge' || (!adding && sel?.room === hit.room));
+    const item = wall ? { kind: 'edge', room: hit.room, edge: hit.edge } : { kind: 'room', room: hit.room };
+    doc.select(adding ? toggle(sel, item) : item);
+  };
+  plan.onPaintTexture = (name) => {
+    ui.paintTexture = name;
+    toolOptions();
+  };
+  panel.onBrowse = () => browseImages();
   plan.onStatus = (text) => {
     $('status').textContent = text;
   };
@@ -49,6 +84,9 @@ async function boot() {
     plan.render();
     panel.render();
     refreshToolbar();
+    if (ui.tool === 'paint') {
+      toolOptions();
+    }
     rebuildSoon();
   });
 
@@ -62,6 +100,9 @@ async function boot() {
     ui.tool = tool;
     refreshToolbar();
     toolOptions();
+    plan.render();
+    preview.tintSelection = tool !== 'paint';
+    rebuildSoon();
     planCanvas.focus();
   }
 
@@ -84,6 +125,9 @@ async function boot() {
     if (ui.tool === 'stairs') {
       add('steps', number('steps', 1));
       add('rise', number('rise', 0.05));
+    } else if (ui.tool === 'ramp') {
+      add('rise', number('rampRise', 0.1));
+      box.append('Drag toward the top');
     } else if (ui.tool === 'area') {
       add('block top', number('blockTop', 0.1));
     } else if (ui.tool === 'object') {
@@ -107,24 +151,34 @@ async function boot() {
       target.value = ui.paintTarget;
       target.addEventListener('change', () => {
         ui.paintTarget = target.value;
+        plan.render();
       });
-      const texture = document.createElement('select');
-      for (const name of Object.keys(doc.data.textures || {})) {
-        texture.append(Object.assign(document.createElement('option'), { value: name, textContent: name }));
+      target.title = 'What a click on the plan paints; in the preview, the floor, ceiling or wall you click';
+      const names = Object.keys(doc.data.textures || {});
+      if (ui.paintTexture !== '' && !names.includes(ui.paintTexture)) {
+        ui.paintTexture = names[0] ?? null;
       }
-      if (!ui.paintTexture || !(ui.paintTexture in (doc.data.textures || {}))) {
-        ui.paintTexture = texture.options[0]?.value || '';
-      }
-      texture.value = ui.paintTexture;
-      texture.addEventListener('change', () => {
-        ui.paintTexture = texture.value;
-      });
       add('paint', target);
-      add('with', texture);
+      const swatches = Object.assign(document.createElement('div'), { id: 'swatches' });
+      for (const name of names.length ? [...names, ''] : []) {
+        const swatch = Object.assign(document.createElement('button'), { title: name || 'Back to the default' });
+        swatch.classList.toggle('active', name === ui.paintTexture);
+        swatch.append(name ? thumbnail(textureUrl(doc.data, name, levelUrl)) : 'default');
+        swatch.addEventListener('click', () => {
+          ui.paintTexture = name;
+          toolOptions();
+        });
+        swatches.append(swatch);
+      }
+      const current = document.createElement('span');
+      current.textContent = names.length ? ui.paintTexture || '(default)' : 'No textures yet';
+      const browse = Object.assign(document.createElement('button'), { textContent: '+', title: 'Add textures from the images near the level' });
+      browse.addEventListener('click', browseImages);
+      box.append(swatches, browse, current);
     } else if (ui.tool === 'poly') {
       box.append('Click points; Enter, a double-click or the first point closes; Backspace removes the last');
     } else if (ui.tool === 'edge') {
-      box.append('Click an edge; Alt-click splits it there');
+      box.append('Click an edge; Alt-click splits it there, or deletes the corner there');
     }
   }
 
@@ -161,21 +215,90 @@ async function boot() {
     preview.frame?.();
     preview.requestDraw?.();
   };
+  // the selection, on the plan and in the preview
+  const fitSelection = () => {
+    const rooms = itemsOf(doc.selection).filter((i) => i.room !== undefined).map((i) => doc.data.rooms[i.room]);
+    const objects = objectsOf(doc.selection).map((i) => doc.data.objects[i]);
+    const points = rooms.flatMap(outlineOf).concat(objects.map((o) => [o.x ?? 0, o.z ?? 0]));
+    if (!points.length) {
+      fitBoth();
+      return;
+    }
+    plan.fit(points);
+    preview.frame?.(points, Math.min(...rooms.map(lowestFloor), ...objects.map((o) => o.y ?? 0)));
+    preview.requestDraw?.();
+  };
   $('fit').addEventListener('click', fitBoth);
+  $('help').addEventListener('click', () => $('help-box').showModal());
+  $('help-box').addEventListener('click', () => $('help-box').close());
   $('save').addEventListener('click', save);
   $('play').addEventListener('click', play);
 
+  $('multi').addEventListener('click', () => {
+    ui.multi = !ui.multi;
+    $('multi').classList.toggle('active', ui.multi);
+  });
+  const showTextures = $('show-textures');
+  showTextures.checked = ui.showTextures;
+  showTextures.addEventListener('change', () => {
+    ui.showTextures = showTextures.checked;
+    localStorage.setItem('room-editor-textures', ui.showTextures ? '1' : '0');
+    plan.render();
+  });
+
+  // The images near the level, to add as textures: a click adds one (or says it's there)
+  async function browseImages() {
+    const response = await fetch('/api/images');
+    if (!response.ok) {
+      showError(`Couldn't list the images: ${await response.text()}`);
+      return;
+    }
+    const { images, more } = await response.json();
+    const list = $('image-list');
+    const used = () => new Set(Object.values(doc.data.textures || {}));
+    list.replaceChildren(...images.map((path) => {
+      const button = Object.assign(document.createElement('button'), { title: path });
+      button.append(thumbnail(pathUrl(path, levelUrl)), Object.assign(document.createElement('span'), { textContent: path.split('/').pop() }));
+      button.classList.toggle('active', used().has(path));
+      button.addEventListener('click', () => {
+        if (used().has(path)) {
+          return;
+        }
+        doc.apply('add texture', (d) => {
+          d.textures = d.textures || {};
+          d.textures[textureNameFor(path, Object.keys(d.textures))] = path;
+        });
+        button.classList.add('active');
+      });
+      return button;
+    }));
+    $('image-note').textContent = !images.length ? 'No images in the folders the editor serves.' : more ? 'Only the nearest are shown: type other paths in the level panel.' : 'Click one to add it to the level.';
+    $('image-filter').value = '';
+    $('image-box').showModal();
+  }
+  $('image-filter').addEventListener('input', (e) => {
+    for (const button of $('image-list').children) {
+      button.hidden = !button.title.toLowerCase().includes(e.target.value.toLowerCase());
+    }
+  });
+  $('image-close').addEventListener('click', () => $('image-box').close());
+
   // true when saved
   async function save() {
+    // what's typed in a field but not entered yet counts
+    if (panel.el.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
     if (doc.errors.length && !confirm(`The level has ${doc.errors.length} problem(s), and the engine won't load it until they're fixed. Save anyway?`)) {
       return false;
     }
+    const saved = JSON.stringify(doc.data);
     const response = await fetch('/api/level', { method: 'PUT', body: formatLevel(doc.data) });
     if (!response.ok) {
       showError(`Couldn't save: ${await response.text()}`);
       return false;
     }
-    doc.markSaved();
+    doc.markSaved(saved);
     flash(`Saved ${info.file}`);
     return true;
   }
@@ -203,7 +326,9 @@ async function boot() {
       save();
       return;
     }
-    if (typing || e.target === $('preview')) {
+    // undo works from a panel field with nothing typed in it (the field's own undo has nothing)
+    const undoing = mod && ['z', 'y'].includes(e.key.toLowerCase());
+    if ((typing && !(undoing && panel.isUnedited(e.target))) || e.target === $('preview') || $('help-box').open || $('image-box').open) {
       return;
     }
     // a drag is a live edit that makes its undo step on release: other edits now would be lost
@@ -262,8 +387,25 @@ async function boot() {
       deleteSelection();
       return;
     }
-    if (e.key === 'f') {
-      fitBoth();
+    if (e.key.toLowerCase() === 'f') {
+      (e.shiftKey ? fitSelection : fitBoth)();
+      return;
+    }
+    if (e.key === '?') {
+      $('help-box').showModal();
+      return;
+    }
+    if (NUDGES[e.key] && doc.selection) {
+      e.preventDefault();
+      nudge(NUDGES[e.key], e.shiftKey);
+      return;
+    }
+    if (e.key === '.') {
+      rotateSelection();
+      return;
+    }
+    if (e.key.toLowerCase() === 'n') {
+      addRoomBeyond();
       return;
     }
     const tool = TOOL_KEYS[e.key.toLowerCase()];
@@ -368,6 +510,61 @@ async function boot() {
     if (clip) {
       paste(clip, [1, 1]);
     }
+  }
+
+  // Runs an edit on the selected rooms and objects, showing what goes wrong
+  function editSelection(label, fn, options) {
+    const rooms = roomsOf(doc.selection).filter((i) => doc.data.rooms[i]);
+    const objects = objectsOf(doc.selection).filter((i) => doc.data.objects?.[i]);
+    if (!rooms.length && !objects.length) {
+      return;
+    }
+    try {
+      doc.apply(label, (d) => fn(d, rooms, objects), options);
+    } catch (e) {
+      showError(e.message);
+    }
+  }
+
+  // Moves the selection [x, y, z] steps: a grid step, or a metre with Shift
+  function nudge([x, y, z], big) {
+    const step = big ? 1 : plan.grid();
+    editSelection(y ? 'raise' : 'nudge', (d, rooms, objects) => {
+      if (y) {
+        ops.raiseRooms(d, rooms, y * step);
+      } else {
+        ops.moveRooms(d, rooms, x * step, z * step);
+      }
+      for (const i of objects) {
+        const o = d.objects[i];
+        ops.moveObject(d, i, (o.x ?? 0) + x * step, (o.z ?? 0) + z * step);
+        if (y) {
+          o.y = Math.round(((o.y ?? 0) + y * step) * 1000) / 1000;
+        }
+      }
+    }, { merge: `${y ? 'raise' : 'nudge'} ${JSON.stringify(doc.selection)}` });
+  }
+
+  function rotateSelection() {
+    editSelection('rotate', (d, rooms, objects) => ops.rotateItems(d, rooms, objects, plan.grid()));
+  }
+
+  function addRoomBeyond() {
+    const sel = doc.selection;
+    if (sel?.kind !== 'edge' || itemsOf(sel).length > 1) {
+      showError('Select one edge to add a room beyond it');
+      return;
+    }
+    let added = -1;
+    try {
+      doc.apply('add room beyond', (d) => {
+        added = ops.addRoomBeyond(d, sel.room, sel.edge, ui.beyondDepth);
+      });
+    } catch (e) {
+      showError(e.message);
+      return;
+    }
+    doc.select({ kind: 'room', room: added });
   }
 
   function deleteSelection() {

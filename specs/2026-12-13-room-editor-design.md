@@ -45,6 +45,8 @@ npx bge-rooms edit maps/deck2.tmj -o levels/deck2.rooms.json     # .tmj, .wad, l
     (re-formatted with `formatLevel`, so files stay diff-friendly), bumps `version`. Writes (and Play)
     are accepted only from loopback, with a local `Host` and, when sent, a matching `Origin`:
     not from another site's page, nor a DNS-rebound host name.
+  - `GET /api/images` (loopback only) the images near the level, as paths relative to it, nearest
+    first (at most 500)
   - `GET /api/version` the save counter, as text (the Roku viewer polls it)
   - `GET /files/<path>` files under a root folder (the current folder when the level is in it,
     else the level's folder), so `../textures/a.png` beside or above the level resolves. It's open
@@ -73,10 +75,11 @@ room (`room "name"`, `room <index>`) or object outline it on the plan in red.
 | R | Room | Drag a rectangle: `room()` |
 | A | Area | Drag a rectangle: `area()`. With an area selected, drags inside it add blocks (Shift: a solid pillar, else a block with `top` 1 m); the area's rooms are rebuilt from its group |
 | S | Stairs | Drag a rectangle; direction is the drag's longer axis toward where it ended; steps and rise from the panel's defaults |
+| M | Ramp | Drag a rectangle toward the top: `ramp()`, rising by the tool option |
 | P | Poly | Click points, Enter or click the first point to close: `poly()` (concave outlines split) |
-| E | Edge | Click an edge to select it; Alt-click splits it at that point (a straight-on vertex) |
+| E | Edge | Click an edge to select it; Alt-click splits it at that point (a straight-on vertex), or deletes the corner there. Alt-click does the same to the selected room with the Select tool |
 | O | Object | Click to place an object of the panel's type (`spawn`, `light`, `ambient`, `exit`, or any name) |
-| T | Paint | Click a room (floor, ceiling or walls, as chosen) or an edge with the chosen texture |
+| T | Paint | Click, or drag over, rooms (floor, ceiling or walls, as chosen) or edges with the chosen swatch; one stroke is one undo step. On one of several selected it paints them all. Alt-click picks up a texture. In the preview it paints the surface clicked |
 
 New rooms take the current storey's floor, a 3 m ceiling and the defaults' textures; names
 are made unique (`room 3`). Rooms made by `area`, `stairs` and `poly` keep their
@@ -122,6 +125,22 @@ from its floor up to the next storey's), the others faint and not clickable.
   properties). A field they differ on shows blank with "mixed" (a "(mixed)" texture, a
   half-ticked box); a change sets it on every one, as one undo step.
 
+## Slopes (#1132)
+
+- `planesOf(room)` (`geometry.mjs`) gives a room's floor and ceiling heights from the validator's
+  own `planeAt()`; a slope the checks refuse reads as level, so a broken level still draws.
+- Adding a corner after an edge before `slopeEdge` moves it up one; deleting corner `v` joins edges
+  `v - 1` and `v` (the longer one's options win) and shifts it back. Rotation keeps the outline's
+  order, so indexes stay.
+- Heights move together (`shiftHeights()`: floor, ceiling, `floorTo`, `ceilingTo`, edges' openings
+  and `wallTop`), for raising rooms and for pasting onto a storey.
+- A storey shows a room by its lowest floor. Objects land on, and keep their height over, the
+  floor at their own point.
+- `walls.mjs` takes heights at both ends of every stretch and cuts an edge where heights cross; an
+  opening closed at one end is a wall. That mirrors `RoomLevel.buildEdge`.
+- `addRoomBeyond()` gives the new room the heights at the shared edge's ends, sloping along it when
+  they differ.
+
 ## 3D preview
 
 A WebGL pane beside the plan, rebuilt (debounced) on each edit. `walls.mjs` turns the level
@@ -133,7 +152,9 @@ and above; the rest of the edge is wall. That follows `RoomLevel`'s joining clos
 preview; the engine stays the authority (play on device for that).
 
 Textures load from `/files/<path>`, tiled by the room's tile sizes (defaults 2 m); missing
-ones show as a grey checker. Faces are lit by their direction. Orbit (drag, wheel, right-drag
+ones show as a grey checker. Faces are lit by their direction. Faces are drawn from inside
+their room only, so an orbit sees in; the selection is tinted (not while painting), and a click picks
+a room or, in the selected room, a wall (`pickPiece()`). Orbit (drag, wheel, right-drag
 pans) or walk (Tab toggles: WASD/arrows, drag to look, eye 1.6 m over the floor below).
 
 ## Play on device: examples/roomViewer

@@ -86,3 +86,40 @@ export function sameTexturePath(a, b) {
   const norm = (p) => resolveParts(p.replace(/\\/g, '/').split('/'), true).join('/');
   return norm(a) === norm(b);
 }
+
+// The URL to load a level's texture from in the editor, or null when it has none (a pkg:/ path, a
+// name the level hasn't). Names ignore case, as the loader's do.
+export function textureUrl(data, name, levelUrl) {
+  if (typeof name !== 'string' || !name) {
+    return null;
+  }
+  const textures = data?.textures || {};
+  const key = name in textures ? name : Object.keys(textures).find((n) => n.toLowerCase() === name.toLowerCase());
+  return typeof textures[key] === 'string' ? pathUrl(textures[key], levelUrl) : null;
+}
+
+export function pathUrl(path, levelUrl) {
+  if (/^https?:/i.test(path)) {
+    return path;
+  }
+  if (!path || /^[a-z][a-z0-9+.-]*:/i.test(path)) {
+    return null;
+  }
+  try {
+    return new URL(path, levelUrl).href;
+  } catch (e) {
+    return null;
+  }
+}
+
+// A name for an image's texture: "textures/Old Brick.png" -> "Old Brick", or "Old Brick 2" when
+// the level has one (ignoring case)
+export function textureNameFor(path, names) {
+  const base = path.split(/[\\/]/).pop().replace(/\.[^.]+$/, '') || 'texture';
+  const taken = new Set(names.map((n) => n.toLowerCase()));
+  let name = base;
+  for (let n = 2; taken.has(name.toLowerCase()); n++) {
+    name = `${base} ${n}`;
+  }
+  return name;
+}
