@@ -415,7 +415,7 @@ and reword `getRoomFloor`/`getRoomCeiling` docs to "its lowest floor height (see
 
 **Interfaces:**
 - Consumes: Task 2's planes.
-- Produces: `WallSegment` optional `bottomB`, `topB` (heights at `b`; absent = equal to `bottom`/`top`), and `tileFromB`, `tileToB` (texture copies at the b end's foot/top; absent = `tileFrom`/`tileTo`). `WallSegmentOptions` optional `bottomB`, `topB` read by `createWallSegment`. `RoomLevel.segmentOpenBottomB`, `segmentOpenTopB` (float[], per segment; equal to the a-end arrays on level edges). `RoomLevel.walledOffEdges as string[]`: `"room <name or index> edge <i>"` per edge built as a wall because its opening closed partway (for `check` and tests; also printed once at build).
+- Produces: `WallSegment` optional `bottomB`, `topB` (heights at `b`; absent = equal to `bottom`/`top`), and `tileFromB`, `tileToB` (texture copies at the b end's foot/top; absent = `tileFrom`/`tileTo`). `WallSegmentOptions` optional `bottomB`, `topB` read by `createWallSegment`. `RoomLevel.segmentOpenBottomB`, `segmentOpenTopB` (float[], per segment; equal to the a-end arrays on level edges). `RoomLevel.walledOffEdges as string[]`: `room "<name>" edge <i>` (or `room <index> edge <i>` unnamed) per edge built as a wall because its opening closed partway (for `check` and tests; also printed once at build).
 
 - [ ] **Step 1: Failing specs** (append to `RoomLevelSlopes.spec.bs`; add the spike's `onLineZ`/`onLineX`/`describe` helpers, with `describe` extended):
 
