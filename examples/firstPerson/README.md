@@ -75,7 +75,9 @@ phone/browser controller's address, `http://<roku ip>:8888`. Open that page in a
 the same network to play with its two sticks and Fire / Reload / Prev gun / Next gun / Back buttons. In a laptop
 browser, click the page to capture the mouse for mouse look (Esc lets it go); `mouse=<radians
 per pixel>` sets the sensitivity (default 0.002). Whether a browser allows that capture on the
-plain `http://` page hasn't been checked yet. On the win and death screens OK restarts and Back
+plain `http://` page hasn't been checked yet. In a simulator with mouse capture (brs-engine's
+`mouse_controls`), click the game itself instead: the same keys work, except that Tab isn't sent
+and the arrows turn. On the win and death screens OK restarts and Back
 goes to the title screen.
 
 Play (or a gamepad's Select) steps through the debug views (`src/source/ShipDebug.bs`), then
