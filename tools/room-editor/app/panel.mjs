@@ -154,11 +154,14 @@ export class Panel {
     });
   }
 
+  // false when the edit failed (its error shown)
   edit(label, fn) {
     try {
       this.doc.apply(label, fn);
+      return true;
     } catch (e) {
       this.onError(e.message);
+      return false;
     }
   }
 
@@ -585,8 +588,9 @@ export class Panel {
       this.button('Make the room level', () => this.edit('make level', (d) => ops.setSlopeEdge(d, index, null)));
     } else {
       this.button('Slope the room up from this edge', () => {
-        this.edit('set low edge', (d) => ops.setSlopeEdge(d, index, edge));
-        this.doc.select({ kind: 'room', room: index });
+        if (this.edit('set low edge', (d) => ops.setSlopeEdge(d, index, edge))) {
+          this.doc.select({ kind: 'room', room: index });
+        }
       });
     }
     this.section('Room beyond');

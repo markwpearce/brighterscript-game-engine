@@ -292,3 +292,14 @@ test('painting walls takes the edges\' own textures off, keeping their other opt
   assert.equal('wallTexture' in data.rooms[0], false);
   ok(data);
 });
+
+test('a slope or a room beyond needs an edge of the open outline, and a room with area', () => {
+  // closed with a repeated first point: edge 4 is the zero-length closing edge
+  const closed = ops.newLevel();
+  closed.rooms[0].outline.push([...closed.rooms[0].outline[0]]);
+  assert.throws(() => ops.setSlopeEdge(closed, 0, 4), /no length/);
+  assert.throws(() => ops.addRoomBeyond(closed, 0, 4, 3), /length/);
+  const flat = ops.newLevel();
+  flat.rooms[0].outline = [[0, 0], [2, 0], [4, 0]];
+  assert.throws(() => ops.setSlopeEdge(flat, 0, 0), /no area/);
+});

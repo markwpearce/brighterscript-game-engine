@@ -308,7 +308,8 @@ export function setSlopeEdge(data, index, edge) {
     delete room.ceilingTo;
     return;
   }
-  if (!(edgeLength(openOutline(room), edge) > 0)) {
+  const outline = openOutline(room);
+  if (!(edge < outline.length && edgeLength(outline, edge) > 0)) {
     throw new Error('that edge has no length to slope from');
   }
   const wasLevel = room.slopeEdge === undefined && room.floorTo === undefined && room.ceilingTo === undefined;
@@ -316,7 +317,11 @@ export function setSlopeEdge(data, index, edge) {
   if (!wasLevel || typeof room.floor !== 'number' || typeof room.ceiling !== 'number') {
     return;
   }
-  let rise = Math.min(1, planesOf(room).slope.run / 2);
+  const { slope } = planesOf(room);
+  if (!slope) {
+    throw new Error('the room has no area to slope over');
+  }
+  let rise = Math.min(1, slope.run / 2);
   if (room.sky) {
     rise = Math.min(rise, (room.ceiling - room.floor) / 2);
   }
@@ -395,7 +400,7 @@ export function addRoomBeyond(data, index, edge, depth) {
   const outline = openOutline(room);
   const a = outline[edge];
   const b = outline[(edge + 1) % outline.length];
-  const length = edgeLength(outline, edge);
+  const length = edge < outline.length ? edgeLength(outline, edge) : 0;
   if (!(length > 0) || !(depth > 0)) {
     throw new Error('the new room needs a length and a depth above 0');
   }
