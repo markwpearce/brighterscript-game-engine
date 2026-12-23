@@ -499,9 +499,12 @@ If you change `points` or another field in place instead, call `invalidateGeomet
 things along it. `BGE.Math.splinePoints()` does the same with no drawable, and
 `BGE.Math.catmullRomPoint()`/`bezierPoint()` give a single point.
 
-With a `Camera3d`, each piece is cut just in front of the camera (as model faces are), so a curve running past the camera keeps its visible part and drops only what's behind. A `DrawableLine` is cut the same way. The curve is depth sorted
-as a whole by its centre, so something passing through a long curve is wholly in front of it or
-behind it.
+With a `Camera3d`, each piece is cut where model faces are, the focal length / 64 in front of the
+eye (10 units at the default 90° field of view on a 1280 wide canvas, more when zoomed). A curve
+running past the camera keeps its visible part and drops only what's nearer than that, so a piece
+wholly that close isn't drawn. A `DrawableLine` is cut the same way. The curve is depth sorted as a
+whole by its centre, so something passing through a long curve is wholly in front of it or behind
+it.
 
 ### An image along a curve (`DrawableSplineImage`)
 
@@ -531,7 +534,8 @@ The other fields, `setPoints()` and `invalidateGeometry()` work as they do for `
 repeat of the image needs at least one, so avoid tiling a very short image along a long curve.
 
 With a `Camera3d` the strip always faces the camera and gets thinner with distance. It can't lie flat
-on the ground like a road. Neighbouring slices overlap a little to hide the gaps at bends, which shows
+on the ground like a road. Its slices aren't cut like a `DrawableSpline`'s pieces: one with an end
+behind the camera, or very close in front of it, isn't drawn. Neighbouring slices overlap a little to hide the gaps at bends, which shows
 if the image or `alpha` is see-through. Bends tighter than the strip is thick look rough.
 
 ## Text
