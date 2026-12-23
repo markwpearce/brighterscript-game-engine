@@ -499,7 +499,7 @@ If you change `points` or another field in place instead, call `invalidateGeomet
 things along it. `BGE.Math.splinePoints()` does the same with no drawable, and
 `BGE.Math.catmullRomPoint()`/`bezierPoint()` give a single point.
 
-With a `Camera3d`, any piece with an end behind the camera isn't drawn. The curve is depth sorted
+With a `Camera3d`, each piece is cut just in front of the camera (as model faces are), so a curve running past the camera keeps its visible part and drops only what's behind. A `DrawableLine` is cut the same way. The curve is depth sorted
 as a whole by its centre, so something passing through a long curve is wholly in front of it or
 behind it.
 
