@@ -3,7 +3,7 @@
 
 import * as ops from './ops.mjs';
 import { tileSize } from './walls.mjs';
-import { textureUrl } from './paths.mjs';
+import { textureUrl, textureKey } from './paths.mjs';
 import { itemsOf, isMany, contains, selectionOf, toggle, addAll, roomsOf, objectsOf } from './selection.mjs';
 import { outlineOf, snapValue, roomAt, edgeAt, vertexAt, storeyRooms, centreOf, boundsOf, toSegment, insideConvex, planesOf, openOutline, edgeLength } from './geometry.mjs';
 
@@ -577,7 +577,18 @@ export class PlanView {
     const source = this.doc.data.rooms[room];
     const field = { floor: 'floorTexture', ceiling: 'ceilingTexture' }[surface] || 'wallTexture';
     const own = surface === 'edge' ? (source.edges || []).find((e) => e?.index === edge)?.wallTexture : undefined;
-    this.onPaintTexture(own ?? source[field] ?? this.doc.data.defaults?.[field] ?? '');
+    const name = own ?? source[field] ?? this.doc.data.defaults?.[field] ?? '';
+    if (!name) {
+      this.onPaintTexture('');
+      return;
+    }
+    // the level's own key: the swatches match names exactly, but rooms may name it in any case
+    const key = textureKey(this.doc.data, name);
+    if (key === undefined) {
+      this.onError?.(`"${name}" isn't one of the level's textures`);
+      return;
+    }
+    this.onPaintTexture(key);
   }
 
   // Fills the current path with the room's floor texture (its ceiling's, while painting those),

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rebaseTexturePath, sameTexturePath, isLevelRelative, textureUrl, textureNameFor } from '../app/paths.mjs';
+import { rebaseTexturePath, sameTexturePath, isLevelRelative, textureUrl, textureKey, textureNameFor } from '../app/paths.mjs';
 
 test('relative texture paths move from one level folder to another', () => {
   assert.equal(rebaseTexturePath('textures/a.png', '/game/levels', '/game/levels/sub'), '../textures/a.png');
@@ -46,4 +46,13 @@ test('texture URLs: relative to the level, ignoring a name\'s case; none for pkg
 test('a texture is named after its image, clear of names in use', () => {
   assert.equal(textureNameFor('../textures/Brick.png', []), 'Brick');
   assert.equal(textureNameFor('../textures/Brick.png', ['brick', 'Brick 2']), 'Brick 3');
+});
+
+test('a texture name finds the level\'s key whatever its case, and a textures that isn\'t an object has none', () => {
+  const data = { textures: { brick: 'a.png', Stone: 'b.png' } };
+  assert.equal(textureKey(data, 'Brick'), 'brick');
+  assert.equal(textureKey(data, 'stone'), 'Stone');
+  assert.equal(textureKey(data, 'gone'), undefined);
+  assert.equal(textureKey({ textures: 'textures/' }, 'wall'), undefined);
+  assert.equal(textureUrl({ textures: 'textures/' }, 'wall', 'http://localhost/x.json'), null);
 });

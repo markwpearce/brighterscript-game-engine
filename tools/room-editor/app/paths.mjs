@@ -90,12 +90,18 @@ export function sameTexturePath(a, b) {
 // The URL to load a level's texture from in the editor, or null when it has none (a pkg:/ path, a
 // name the level hasn't). Names ignore case, as the loader's do.
 export function textureUrl(data, name, levelUrl) {
-  if (typeof name !== 'string' || !name) {
-    return null;
+  const key = textureKey(data, name);
+  return key === undefined ? null : pathUrl(data.textures[key], levelUrl);
+}
+
+// The level's own key for a texture name (names ignore case), or undefined when it has none
+export function textureKey(data, name) {
+  const textures = data?.textures;
+  if (typeof name !== 'string' || !name || !textures || typeof textures !== 'object') {
+    return undefined;
   }
-  const textures = data?.textures || {};
-  const key = name in textures ? name : Object.keys(textures).find((n) => n.toLowerCase() === name.toLowerCase());
-  return typeof textures[key] === 'string' ? pathUrl(textures[key], levelUrl) : null;
+  const key = Object.hasOwn(textures, name) ? name : Object.keys(textures).find((n) => n.toLowerCase() === name.toLowerCase());
+  return typeof textures[key] === 'string' ? key : undefined;
 }
 
 export function pathUrl(path, levelUrl) {
