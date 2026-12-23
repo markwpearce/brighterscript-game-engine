@@ -2,6 +2,7 @@ import "../LevelData.bs"
 import "Enemy.bs"
 import "Fireball.bs"
 import "PlantBoss.bs"
+import "Vine.bs"
 
 class Player extends BGE.GameEntity
 
@@ -44,6 +45,7 @@ class Player extends BGE.GameEntity
   spawnCaptured = false
 
   moveIntentX = 0.0
+  moveIntentY = 0.0
   wantsJump = false
   jumpHeld = false
 
@@ -70,6 +72,35 @@ class Player extends BGE.GameEntity
   ' onCreate()'s args (see MainScene's addEntity() call), matching Level.bs/Goal.bs's
   ' own levelIndex handling.
   levelIndex = 0
+
+  ' Stomps since last touching the ground: each one in a chain scores double (see
+  ' GameStateManager)
+  stompChain = 0
+
+  ' The vine being swung on, if any (see updateSwing())
+  vine as Vine
+  ' Hands this far above the feet: where the vine is held
+  handHeight = 44.0
+  ' Hands within this of a vine (sideways) catch it
+  grabReach = 32.0
+  ' Swing: from the hands up the vine to the branch, radians from straight down, and its rate
+  swingLength = 0.0
+  swingAngle = 0.0
+  swingSpeed = 0.0
+  ' Radians/s² leaning into the swing adds, and how fast an unpushed swing dies down
+  swingPump = 4.5
+  swingDamping = 0.25
+  maxSwingAngle = 1.35
+  climbSpeed = 140.0
+  minSwingLength = 48.0
+  ' Up speed a jump off a vine adds to the swing's own
+  vineJumpVelocity = 400.0
+  ' Just let go: don't catch the same (or any) vine again straight away
+  vineCooldownTimer = new BGE.CountdownTimer()
+  vineCooldown = 0.35
+  ' Flung off a vine faster than running: keep that speed until landing rather than
+  ' letting held left/right cut it to runSpeed
+  flung = false
 
   sub new(game as BGE.Game)
     super(game)
@@ -129,6 +160,9 @@ class Player extends BGE.GameEntity
     m.velocity = BGE.Math.VectorOps.create()
     m.grounded = false
     m.slideTimer.stop()
+    m.stompChain = 0
+    m.flung = false
+    m.letGoOfVine()
   end sub
 
   ' Starts invulnerability (covering the death-beat window below), plays the death
@@ -146,6 +180,8 @@ class Player extends BGE.GameEntity
     m.game.postGameEvent("playerHurt", {})
     m.isDead = true
     m.sprite.playAnimation("dead")
+    m.letGoOfVine()
+    m.game.postGameEvent("cameraShake", {strength: 6.0})
   end sub
 
   ' Holds the player completely still - see the `frozen` field's doc comment above.
@@ -157,6 +193,7 @@ class Player extends BGE.GameEntity
   override sub onControls(controls as BGE.Controller.ControlMap)
     move = controls.getAxis("move")
     m.moveIntentX = move.x
+    m.moveIntentY = move.y
     m.wantsJump = controls.isActionPressed("jump")
     m.jumpHeld = controls.isActionHeld("jump")
   end sub
@@ -202,6 +239,15 @@ class Player extends BGE.GameEntity
       return
     end if
 
+    m.vineCooldownTimer.tick(dt)
+    if invalid = m.vine and not m.grounded and not m.vineCooldownTimer.isActive()
+      m.tryGrabVine()
+    end if
+    if invalid <> m.vine
+      m.updateSwing(dt)
+      return
+    end if
+
     if m.moveIntentX > 0.05
       m.facingRight = true
     else if m.moveIntentX < -0.05
@@ -232,7 +278,11 @@ class Player extends BGE.GameEntity
     ' logging: velocity.x read correctly (350) on the jump-trigger frame,
     ' then 0 on the following frame the instant direction released mid-air.
     if abs(m.moveIntentX) > 0.05
-      m.velocity.x = m.moveIntentX * m.runSpeed
+      runVelocity = m.moveIntentX * m.runSpeed
+      ' leaning the way you were flung keeps the fling's speed; leaning against it brakes
+      if not (m.flung and runVelocity * m.velocity.x > 0 and abs(m.velocity.x) > abs(runVelocity))
+        m.velocity.x = runVelocity
+      end if
     else if m.grounded
       m.velocity.x = 0.0
     end if
@@ -378,10 +428,16 @@ class Player extends BGE.GameEntity
 
     if otherEntity.name = "PlantBoss"
       bossEntity = otherEntity as PlantBoss
+      if bossEntity.isFlinching()
+        return
+      end if
       ' Same feet-above-the-top stomp test as the Enemy branch, against the head only.
       if otherCollider.name = "head" and m.velocity.y <= 0.0 and m.positionBeforeMove.y >= bossEntity.getHeadTop() - 4.0
+        m.stompChain++
         if bossEntity.stomp()
-          m.velocity.y = m.bounceVelocity
+          m.bounce()
+        else
+          m.stompChain--
         end if
       else if not m.invulnerableTimer.isActive()
         m.game.playSound("monsterEat")
@@ -392,6 +448,10 @@ class Player extends BGE.GameEntity
 
     if otherEntity.name = "Enemy"
       enemyEntity = otherEntity as Enemy
+      ' already squashed: bouncing up through it mustn't hurt
+      if enemyEntity.isDying
+        return
+      end if
       ' Both Player.position and Enemy.position are feet-anchored (see the
       ' comment below on playerBottomBefore/playerTopBefore) - so a stomp is
       ' the player falling with its feet at/above the enemy's head (top edge),
@@ -399,8 +459,9 @@ class Player extends BGE.GameEntity
       playerBottomBefore = m.positionBeforeMove.y
       enemyTop = enemyEntity.position.y + enemyEntity.height
       if m.velocity.y <= 0.0 and playerBottomBefore >= enemyTop - 4.0
+        m.stompChain++
         enemyEntity.stomp()
-        m.velocity.y = m.bounceVelocity
+        m.bounce()
       else if not m.invulnerableTimer.isActive()
         m.game.playSound("monsterEat")
         m.takeDamage()
@@ -411,6 +472,8 @@ class Player extends BGE.GameEntity
     if otherEntity.name <> "Level"
       return
     end if
+    ' swung into the scenery: let go and fall
+    m.knockOffVine()
 
     ' otherCollider is always a RectangleCollider here (Level only builds
     ' rectangle tile colliders), but onCollision's signature is typed to the
@@ -427,6 +490,8 @@ class Player extends BGE.GameEntity
 
     if result.side = BGE.TileCollisionSide.top
       m.grounded = true
+      m.stompChain = 0
+      m.flung = false
       if impactSpeed > 300.0
         m.game.tweenManager.to(m.scale, {x: 1.3, y: 0.7}, 60, BGE.Tweens.Easing.QuadraticEaseOut)
         m.game.tweenManager.to(m.scale, {x: 1.0, y: 1.0}, 180, BGE.Tweens.Easing.QuadraticEaseOut, {delay: 60})
@@ -434,6 +499,150 @@ class Player extends BGE.GameEntity
         m.slideTimer.start(m.slideAnimTime)
         m.game.playSound("slide")
       end if
+    end if
+  end sub
+
+  ' Catches a vine whose length passes within grabReach of the hands.
+  private sub tryGrabVine()
+    handX = m.position.x
+    handY = m.position.y + m.handHeight
+    for each entity in m.game.getAllEntities("Vine")
+      vineEntity = entity as Vine
+      dx = handX - vineEntity.position.x
+      dy = handY - vineEntity.position.y
+      ' along the vine from the branch, and out to the side of it
+      along = dx * sin(vineEntity.angle) - dy * cos(vineEntity.angle)
+      across = dx * cos(vineEntity.angle) + dy * sin(vineEntity.angle)
+      if along > m.minSwingLength and along <= vineEntity.length and abs(across) < m.grabReach
+        m.grabVine(vineEntity, along)
+        return
+      end if
+    end for
+  end sub
+
+  private sub grabVine(vineEntity as Vine, along as float)
+    m.vine = vineEntity
+    vineEntity.held = true
+    m.swingLength = along
+    m.swingAngle = vineEntity.angle
+    ' keep the momentum you jumped in with: the part of it across the vine
+    m.swingSpeed = (m.velocity.x * cos(m.swingAngle) + m.velocity.y * sin(m.swingAngle)) / along
+    m.velocity = BGE.Math.VectorOps.create()
+    m.flung = false
+    m.slideTimer.stop()
+    m.sprite.playAnimation("jump")
+    m.game.playSound("slide")
+    m.placeOnVine()
+  end sub
+
+  ' A pendulum: gravity swings it, left/right leans into it, up/down climbs; jump lets
+  ' go with the swing's speed plus a jump, and climbing off the bottom drops off.
+  private sub updateSwing(dt as float)
+    if m.vine.id = invalid
+      m.letGoOfVine()
+      return
+    end if
+    accel = -(m.gravity / m.swingLength) * sin(m.swingAngle) + m.moveIntentX * m.swingPump - m.swingDamping * m.swingSpeed
+    m.swingSpeed += accel * dt
+    m.swingAngle += m.swingSpeed * dt
+    if m.swingAngle > m.maxSwingAngle
+      m.swingAngle = m.maxSwingAngle
+      m.swingSpeed = 0.0
+    else if m.swingAngle < -m.maxSwingAngle
+      m.swingAngle = -m.maxSwingAngle
+      m.swingSpeed = 0.0
+    end if
+
+    if abs(m.moveIntentY) > 0.3
+      climbTo = m.swingLength - m.moveIntentY * m.climbSpeed * dt
+      if climbTo > m.vine.length
+        ' off the bottom
+        m.letGo(0.0)
+        return
+      end if
+      ' keeps the swing's speed (not its rate) as the radius changes
+      m.swingSpeed = m.swingSpeed * m.swingLength / BGE.Math.Max(climbTo, m.minSwingLength)
+      m.swingLength = BGE.Math.Max(climbTo, m.minSwingLength)
+    end if
+
+    m.stopSwingAtLevelEdges()
+
+    if m.swingSpeed > 0.2 or m.moveIntentX > 0.05
+      m.facingRight = true
+    else if m.swingSpeed < -0.2 or m.moveIntentX < -0.05
+      m.facingRight = false
+    end if
+    if m.facingRight
+      m.sprite.scale.x = 1.0
+    else
+      m.sprite.scale.x = -1.0
+    end if
+
+    if m.wantsJump
+      m.letGo(m.vineJumpVelocity)
+      return
+    end if
+    m.placeOnVine()
+  end sub
+
+  ' The level's ends stop a swing, as they stop a walk (see onUpdate()).
+  private sub stopSwingAtLevelEdges()
+    minX = m.width / 2.0
+    maxX = getLevelNumCols(m.levelIndex) * TileSize - minX
+    x = m.vine.position.x + m.swingLength * sin(m.swingAngle)
+    if x >= minX and x <= maxX
+      return
+    end if
+    sine = (BGE.Math.Clamp(x, minX, maxX) - m.vine.position.x) / m.swingLength
+    ' arcsine: BrightScript only has atn()
+    m.swingAngle = atn(sine / sqr(1.0 - sine * sine))
+    m.swingSpeed = 0.0
+  end sub
+
+  ' Hands on the vine at swingLength, the vine at swingAngle.
+  private sub placeOnVine()
+    m.vine.setAngle(m.swingAngle)
+    m.position.x = m.vine.position.x + m.swingLength * sin(m.swingAngle)
+    m.position.y = m.vine.position.y - m.swingLength * cos(m.swingAngle) - m.handHeight
+    m.velocity.x = 0.0
+    m.velocity.y = 0.0
+  end sub
+
+  ' Flies off the vine along the swing, plus jumpVelocity up.
+  private sub letGo(jumpVelocity as float)
+    tangentSpeed = m.swingSpeed * m.swingLength
+    m.velocity = BGE.Math.VectorOps.create(tangentSpeed * cos(m.swingAngle), tangentSpeed * sin(m.swingAngle) + jumpVelocity)
+    m.flung = abs(m.velocity.x) > m.runSpeed
+    m.letGoOfVine()
+    m.vineCooldownTimer.start(m.vineCooldown)
+    m.jumpBufferTimer.stop()
+    m.coyoteTimer.stop()
+    if jumpVelocity > 0
+      m.jumpHeldLastFrame = true
+      m.dust.burst(5)
+      m.game.playSound("jump")
+      m.game.tweenManager.to(m.scale, {x: 0.8, y: 1.25}, 80, BGE.Tweens.Easing.QuadraticEaseOut)
+      m.game.tweenManager.to(m.scale, {x: 1.0, y: 1.0}, 150, BGE.Tweens.Easing.QuadraticEaseOut, {delay: 80})
+    end if
+  end sub
+
+  ' Up off a stomped head, off the vine too if that's how the feet got there.
+  private sub bounce()
+    m.knockOffVine()
+    m.velocity.y = m.bounceVelocity
+  end sub
+
+  private sub knockOffVine()
+    if invalid <> m.vine
+      m.letGoOfVine()
+      m.vineCooldownTimer.start(m.vineCooldown)
+    end if
+  end sub
+
+  private sub letGoOfVine()
+    if invalid <> m.vine
+      m.vine.held = false
+      m.vine = invalid
     end if
   end sub
 

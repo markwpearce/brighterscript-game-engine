@@ -6,6 +6,7 @@ import "../Entities/Coin.bs"
 import "../Entities/Enemy.bs"
 import "../Entities/Goal.bs"
 import "../Entities/PlantBoss.bs"
+import "../Entities/Vine.bs"
 import "../Entities/GameStateManager.bs"
 
 class MainScene extends BGE.GameScene
@@ -13,6 +14,19 @@ class MainScene extends BGE.GameScene
   ' Which level is currently loaded - see LevelData.getAllLevels(). Forwarded
   ' (along with score/lives carried in via args) to every entity that needs it.
   currentLevelIndex = 0
+
+  ' The camera's centre: x follows the player exactly, y eases after them (see onPostUpdate())
+  cameraFocus = BGE.Math.VectorOps.create()
+  ' World units above the feet the camera centres on, so there's more to see above than below
+  cameraLookUp = 40.0
+  ' How fast the camera's y catches up with the player, per second
+  cameraEase = 5.0
+  ' The furthest its y may trail behind, so a long fall can't drop them out of view
+  cameraMaxLag = 100.0
+  ' 0 = still; decays each frame. See onGameEvent()'s "cameraShake".
+  shakeStrength = 0.0
+  shakeDecay = 7.0
+  followedPlayer as BGE.GameEntity
 
   sub new(game as BGE.Game)
     super(game)
@@ -39,6 +53,8 @@ class MainScene extends BGE.GameScene
   override sub onCreate(args as roAssociativeArray)
     ' the scene object outlives each run, so no levelIndex (Start Game) means level 1, not the last one played
     m.currentLevelIndex = 0
+    m.shakeStrength = 0.0
+    m.followedPlayer = invalid
     if invalid <> args.levelIndex
       m.currentLevelIndex = args.levelIndex as integer
     end if
@@ -53,21 +69,9 @@ class MainScene extends BGE.GameScene
     ' Back-to-front draw order, increasing parallaxFactor per layer (examples/parallax's
     ' multi-layer pattern): bg_back (flat, very-distant bright-green hint) drifts least,
     ' bg_far (a full dark-forest silhouette scene) drifts a bit more, bg_middle (one large
-    ' close-up tree) drifts the most of the three.
-    '
-    ' All three share the same owner (m, this GameScene, sitting at the default (0,0,0)
-    ' position) as their parallax reference point, and their factors are all close to 1 -
-    ' with no offset compensation (unlike examples/parallax's newLayer(), which always
-    ' applies one), every layer's own tile-repeat boundary landed at nearly the same
-    ' on-canvas position for as long as the camera sits at its initial rest position (which
-    ' is also where it stays clamped for the level's whole opening stretch, until the
-    ' player runs far enough right to unclamp it) - three overlapping, reinforcing
-    ' boundaries read as one obvious seam, worse than any single layer's own repeat would
-    ' be alone. newBackgroundLayer()'s targetX staggers each layer's boundary to a
-    ' different on-canvas position instead so they don't reinforce each other, and its Y
-    ' offset pins every layer's vertical tile boundary to the very top edge permanently
-    ' (the camera bounds are exactly one canvas tall, so camera.y never changes - this isn't
-    ' just a best-effort anchor, it's an exact, permanent fix on that axis).
+    ' close-up tree) drifts the most of the three. Each layer's tile seam is staggered to
+    ' a different on-canvas x so the three don't line up into one obvious seam - see
+    ' newBackgroundLayer().
     m.addDrawable("bgBack", m.newBackgroundLayer("bgBack", 0.02, 0))
     m.addDrawable("bgFar", m.newBackgroundLayer("bgFar", 0.05, 96))
     m.addDrawable("bgMiddle", m.newBackgroundLayer("bgMiddle", 0.1, 192))
@@ -90,9 +94,10 @@ class MainScene extends BGE.GameScene
     m.game.addEntity(new GameStateManager(m.game), gameStateArgs)
     m.game.addEntity(m.createPauseMenu())
 
-    ' Follows the player (see spawnEntity()) inside the level; one canvas tall, so it only scrolls sideways
+    ' Follows the player (see onPostUpdate()) inside the level, up to its top row
     camera = m.game.canvas.renderer.camera as BGE.Camera2d
-    camera.setBounds(0, 0, getLevelNumCols(m.currentLevelIndex) * TileSize, m.game.canvas.getHeight())
+    camera.stopFollowing()
+    camera.setBounds(0, 0, getLevelNumCols(m.currentLevelIndex) * TileSize, getLevelTopY())
 
     map = getLevelMap(m.currentLevelIndex)
     if map <> invalid
@@ -109,7 +114,7 @@ class MainScene extends BGE.GameScene
       return
     end if
 
-    spawnKinds = {"P": "player", "o": "coin", "e": "enemy", "B": "boss", "G": "goal"}
+    spawnKinds = {"P": "player", "o": "coin", "e": "enemy", "B": "boss", "G": "goal", "v": "vine"}
     rows = getLevelRows(m.currentLevelIndex)
     for r = 0 to rows.count() - 1
       row = rows[r]
@@ -134,6 +139,9 @@ class MainScene extends BGE.GameScene
       return (NumRows - r) * TileSize
     else if kind = "coin"
       return (NumRows - r) * TileSize - TileSize / 2.0
+    else if kind = "vine"
+      ' hangs from the marker cell's top edge
+      return (NumRows - r) * TileSize
     end if
     ' Enemy, Goal and PlantBoss have no gravity, so they start on the ground tile's
     ' top edge (one row below the marker's own row)
@@ -142,13 +150,12 @@ class MainScene extends BGE.GameScene
 
   ' Adds one level entity at a world position.
   '
-  ' @param {string} kind - "player", "coin", "enemy", "boss" or "goal"
+  ' @param {string} kind - "player", "coin", "enemy", "boss", "goal" or "vine"
   private sub spawnEntity(kind as string, x as float, y as float, levelArgs as roAssociativeArray)
     entity = invalid
     if kind = "player"
       entity = m.game.addEntity(new Player(m.game), levelArgs)
-      camera = m.game.canvas.renderer.camera as BGE.Camera2d
-      camera.follow(entity)
+      m.followedPlayer = entity
     else if kind = "coin"
       entity = m.game.addEntity(new Coin(m.game))
     else if kind = "enemy"
@@ -157,12 +164,45 @@ class MainScene extends BGE.GameScene
       entity = m.game.addEntity(new PlantBoss(m.game))
     else if kind = "goal"
       entity = m.game.addEntity(new Goal(m.game), levelArgs)
+    else if kind = "vine"
+      entity = m.game.addEntity(new Vine(m.game))
     else
       print "MainScene: unknown spawn type """; kind; """"
       return
     end if
     entity.position.x = x
     entity.position.y = y
+    if kind = "player"
+      ' starts framed on the player, not easing in from the level's corner
+      m.cameraFocus = BGE.Math.VectorOps.create(x, y + m.cameraLookUp)
+      m.placeCamera(0.0)
+    end if
+  end sub
+
+  ' After everyone's moved: the camera tracks the player sideways exactly, and eases after
+  ' them vertically so a jump doesn't jerk the view, plus any shake.
+  override sub onPostUpdate(dt as float)
+    if invalid = m.followedPlayer or invalid = m.followedPlayer.id
+      return
+    end if
+    m.cameraFocus.x = m.followedPlayer.position.x
+    targetY = m.followedPlayer.position.y + m.cameraLookUp
+    m.cameraFocus.y += (targetY - m.cameraFocus.y) * BGE.Math.Min(1.0, dt * m.cameraEase)
+    m.cameraFocus.y = BGE.Math.Clamp(m.cameraFocus.y, targetY - m.cameraMaxLag, targetY + m.cameraMaxLag)
+    m.placeCamera(dt)
+  end sub
+
+  private sub placeCamera(dt as float)
+    target = BGE.Math.VectorOps.create(m.cameraFocus.x, m.cameraFocus.y)
+    if m.shakeStrength > 0.2
+      target.x += BGE.Math.randomFloat(-m.shakeStrength, m.shakeStrength)
+      target.y += BGE.Math.randomFloat(-m.shakeStrength, m.shakeStrength)
+      m.shakeStrength -= m.shakeStrength * BGE.Math.Min(1.0, dt * m.shakeDecay)
+    else
+      m.shakeStrength = 0.0
+    end if
+    camera = m.game.canvas.renderer.camera as BGE.Camera2d
+    camera.setTarget(target)
   end sub
 
   ' Resume / Restart Level / Quit to Title, kept shut over the win and game-over panels.
@@ -180,6 +220,12 @@ class MainScene extends BGE.GameScene
   override sub onGameEvent(eventName as string, data as roAssociativeArray)
     if eventName = "bossDefeated"
       m.spawnBossGoal(data.x, data.y)
+    else if eventName = "cameraShake"
+      ' the strongest running shake wins
+      strength = data.strength as float
+      if strength > m.shakeStrength
+        m.shakeStrength = strength
+      end if
     end if
   end sub
 
@@ -194,15 +240,38 @@ class MainScene extends BGE.GameScene
     m.game.tweenManager.to(goalEntity.scale, {x: 1.0, y: 1.0}, 600, BGE.Tweens.Easing.ElasticEaseOut)
   end sub
 
-  ' Builds one repeating, canvas-height-filling background layer from an already-loaded
-  ' bitmap, via BGE.newFullHeightParallaxLayer - see that function's doc comment for the
-  ' targetX/offset derivation this wraps. Callers pass a different targetX per layer so
-  ' the three layers' seams land at different on-canvas spots instead of all landing near
-  ' the same one (see onCreate()'s comment above on why that matters).
+  ' Builds one background layer from an already-loaded bitmap, repeating sideways and
+  ' scrolling at `factor` of the camera's movement. The camera rises up to the level's top,
+  ' so the layer is scaled a little taller than the canvas: its top edge sits at the
+  ' canvas's top with the camera at its highest, and its bottom edge still reaches the
+  ' canvas's bottom with the camera at its lowest - never tiling vertically, so the sky
+  ' never shows the forest floor above it. `targetX` is where its tile seam lands on the
+  ' canvas with the camera at its leftmost.
   private function newBackgroundLayer(bitmapName as string, factor as float, targetX as float) as BGE.DrawableParallaxLayer
     bmp = m.game.getBitmap(bitmapName)
     region = CreateObject("roRegion", bmp, 0, 0, bmp.GetWidth(), bmp.GetHeight())
-    return BGE.newFullHeightParallaxLayer(m, region, m.game.canvas.getWidth(), m.game.canvas.getHeight(), factor, targetX, 0.0)
+    canvasWidth = m.game.canvas.getWidth()
+    canvasHeight = m.game.canvas.getHeight()
+    halfWidth = canvasWidth / 2.0
+    halfHeight = canvasHeight / 2.0
+    ' how far the camera's centre can rise above its lowest
+    cameraRise = BGE.Math.Max(0.0, getLevelTopY() - canvasHeight)
+    layerScale = (canvasHeight + factor * cameraRise) / region.GetHeight()
+    ' a whole number of canvas pixels wide, or the repeats leave a hairline gap between them
+    layerScale = Int(region.GetWidth() * layerScale + 0.999) / region.GetWidth()
+    ' A layer's on-canvas offset from the camera is factor * (its world position - the
+    ' camera's) - see SceneObjectParallaxLayer - so solve that for the seam at targetX with
+    ' the camera at halfWidth, and the top edge at canvas y 0 with the camera at its highest.
+    offsetX = halfWidth + (targetX - halfWidth) / factor
+    offsetY = halfHeight + cameraRise + halfHeight / factor
+    layer = new BGE.DrawableParallaxLayer(m, region, {
+      offset: BGE.Math.VectorOps.create(offsetX, offsetY),
+      parallaxFactor: BGE.Math.VectorOps.create(factor, factor),
+      repeatX: true,
+      repeatY: false,
+      scale: BGE.Math.createScaleVector(layerScale)
+    })
+    return layer
   end function
 
 end class
