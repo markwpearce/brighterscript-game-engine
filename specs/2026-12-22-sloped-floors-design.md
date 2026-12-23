@@ -298,5 +298,7 @@ configs).
 
 `rokubot textures` after a `ramp=slope ceiling=slope` tour: 22.1 MB used of 64 MB, against 19.3 MB
 after a `ramp=flat` one: 4 more bitmaps, about 2.8 MB, the largest a 558x558 turned bitmap
-(1.3 MB). These are kept until the level is unloaded (#1140). Screenshots at views 2 and 5 drew the
+(1.3 MB). These were kept until the level was unloaded; since #1140 a surface's bitmaps are let
+go once it hasn't drawn for `RoomSlopeSurface.idleFrames` (90) frames, or earlier, least
+recently drawn first, past `byteBudget` (8 MB), and made again when it next draws. Screenshots at views 2 and 5 drew the
 ramp with no gaps along the walls.
