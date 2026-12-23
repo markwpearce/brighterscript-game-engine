@@ -23,6 +23,10 @@
 - `enemy.webp` — a composited 10-col x 5-row spritesheet (idle/walk/run/jump/
   dead, 86x60 cells) built from [Free Dino Sprites](https://opengameart.org/content/free-dino-sprites),
   CC0 (public domain) — no attribution required.
+- `coin.png` — an 8-frame turn (32x32 cells) from
+  [Rotating Coin](https://opengameart.org/content/rotating-coin) by Puddin, CC0
+  (public domain) — no attribution required. Modified: the frames are scaled from
+  3x to 2x pixel size, centred and packed in a row.
 - `goal.png` — a composited 10-frame waving-flag loop (60x96 cells), built
   from a 10-frame flag animation strip supplied directly by the repo owner
   and recolored to the example's amber accent (`#F2A93A`). No license/
@@ -39,6 +43,7 @@
 - `fireball.png` — [Fireball](https://opengameart.org/content/fireball-3) by
   Revon, licensed [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/).
   Unmodified.
+- `vine.png` — made for this repo, drawn by `../../tools/make-vine.py`.
 
 Sound credits are in `../sounds/CREDITS.md`; channel splash/icon credits in
 `../images/CREDITS.md`.

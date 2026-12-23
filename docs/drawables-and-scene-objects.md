@@ -97,6 +97,18 @@ if the name is taken or the rate isn't above 0. `playAnimation(name, restart = f
 to an animation; calling it again with the one already playing keeps its place. Until
 `playAnimation` is called, a sprite shows a still cell (`index`, 0 by default).
 
+Several copies of a sprite animate in step. Set `randomStartFrame` to start each looping animation
+(`Loop` or `PingPong`) at a random point instead:
+
+```brighterscript
+coin = m.addSprite("coin", m.game.getBitmap("coin"), 32, 32, {randomStartFrame: true})
+coin.addAnimation("spin", {startFrame: 0, frameCount: 8}, 10)
+coin.playAnimation("spin")
+```
+
+`Forward` and `Reverse` animations, and `playAnimation(name, true)`, still start from their first
+frame.
+
 ## Rectangles
 
 `DrawableRectangle` is the primitive to reach for when you want a solid block of color - a paddle, a
