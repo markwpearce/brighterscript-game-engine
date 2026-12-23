@@ -31,8 +31,9 @@ const normRect = ([a, b, c, d]) => [Math.min(a, c), Math.min(b, d), Math.max(a, 
  * - ramp(name, rect, dir, floor0, floorTo, opts): one room whose floor slopes from floor0 at the
  *   side opposite dir ('n', 's', 'e' or 'w') up to floorTo at the side dir. opts.headroom
  *   (default 3) keeps the ceiling that far over the floor along the slope (ceiling/ceilingTo
- *   override); with opts.sky the ceiling (its wall height) stays flat. room() and poly() take floorTo, ceilingTo and slopeEdge (the outline edge index
- *   of the low edge) directly.
+ *   override); with opts.sky the ceiling (its wall height) stays flat, headroom over the higher
+ *   end. room() and poly() take floorTo, ceilingTo and slopeEdge (the outline edge index of the
+ *   low edge) directly; a concave or holed poly can't slope.
  * - poly(name, points, opts): a room from [x, z] points (any winding; at least 3, enclosing
  *   some area). A concave outline, or one with opts.holes (a list of outlines), is split into
  *   convex rooms: the first keeps the name, the rest are "name 2", "name 3", …, and a `split`
@@ -99,6 +100,10 @@ export function makeLib() {
     if (opts.edges) {
       throw new Error(`${name}: edges on a concave or holed poly aren't supported`);
     }
+    // each piece would slope from its own edge over its own run, so the floors wouldn't meet
+    if (['slopeEdge', 'floorTo', 'ceilingTo'].some((field) => opts[field] !== undefined)) {
+      throw new Error(`${name}: slopes on a concave or holed poly aren't supported`);
+    }
     const pieces = splitOutline(pts, holes || []);
     const out = pieces.map((piece, i) => addRoom({ name: i === 0 ? name : `${name} ${i + 1}`, kind: 'poly', points: piece, opts: { ...roomOpts } }));
     const group = { kind: 'split', name, rooms: out.map((r) => r.id), outline: pts.map((p) => [...p]) };
@@ -143,7 +148,8 @@ export function makeLib() {
       throw new Error(`${name}: dir must be 'n', 's', 'e' or 'w'`);
     }
     const headroom = opts.headroom ?? 3;
-    const ceiling = opts.ceiling ?? floor0 + headroom;
+    // a sky ramp's ceiling is its flat wall height, so it clears the top of the slope
+    const ceiling = opts.ceiling ?? (opts.sky ? Math.max(floor0, floorTo) : floor0) + headroom;
     // the low edge is on the side opposite the way it rises
     const slopeSide = { n: 's', s: 'n', e: 'w', w: 'e' }[dir];
     // the low edge is computed from dir, so a caller's slopeEdge is dropped
@@ -341,6 +347,7 @@ function buildRoom(r, defaults) {
   let outline = [];
   const edges = [];
   let slopeEdge;
+  let reversed = false;
   if (r.kind === 'poly') {
     outline = r.points.map(([x, z]) => [snap(x), snap(z)]);
     // clockwise from above as ship.json lists them: x right, z down, signed area < 0
@@ -350,7 +357,7 @@ function buildRoom(r, defaults) {
       const [bx, bz] = outline[(i + 1) % outline.length];
       area += ax * bz - bx * az;
     }
-    const reversed = area > 0;
+    reversed = area > 0;
     if (reversed) {
       outline.reverse();
     }
@@ -428,6 +435,11 @@ function buildRoom(r, defaults) {
   }
   if (o.slopeEdge !== undefined) {
     slopeEdge = o.slopeEdge;
+    // a reversed poly's edge i runs backwards as edge n - 2 - i, as its edges' indices do
+    if (r.kind === 'poly' && reversed && typeof slopeEdge === 'number') {
+      const n = outline.length;
+      slopeEdge = (((n - 2 - Math.trunc(slopeEdge)) % n) + n) % n;
+    }
   }
   if (slopeEdge !== undefined) {
     json.slopeEdge = slopeEdge;

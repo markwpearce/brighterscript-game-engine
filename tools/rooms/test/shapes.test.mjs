@@ -257,3 +257,16 @@ test('a shape\'s slopeEdge must be an edge of its outline', () => {
   }
   assert.doesNotThrow(() => buildFromShapes({ shapes: [{ name: 'r', outline: square, room: { ...room, slopeEdge: 3 } }] }));
 });
+
+test('a shape\'s slopeEdge follows its edge when a stretch cuts an earlier edge', () => {
+  // the stretch cuts the z 0 edge into 3; the x 0 edge comes after it once clockwise
+  // edge 3 runs along x 0 in both windings
+  for (const outline of [square, [...square].reverse()]) {
+    const slopeEdge = 3;
+    const { data } = buildFromShapes({ shapes: [{ name: 'r', outline, room: { floor: 0, ceiling: 3, floorTo: 1, slopeEdge }, edges: [{ a: [1, 0], b: [3, 0], options: { wallTop: 2 } }] }] });
+    const r = data.rooms[0];
+    assert.equal(r.outline.length, 6);
+    const [a, b] = [r.outline[r.slopeEdge], r.outline[(r.slopeEdge + 1) % r.outline.length]];
+    assert.deepEqual([a[0], b[0]], [0, 0]);
+  }
+});

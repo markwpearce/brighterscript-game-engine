@@ -325,7 +325,7 @@ test('ramp() keeps a sky ramp\'s ceiling flat', () => {
   const r = byName(data, 'yard');
   assert.equal(r.sky, true);
   assert.equal(r.floorTo, 2);
-  assert.equal(r.ceiling, 3);
+  assert.equal(r.ceiling, 5);
   assert.equal(r.ceilingTo, undefined);
   assert.deepEqual(validateLevel(data).errors, []);
 });
@@ -354,4 +354,34 @@ test('ramp() ignores a slopeEdge in its options', () => {
   });
   const r = byName(data, 'r');
   assert.equal(r.outline[r.slopeEdge][1], 10);
+});
+
+test('poly() keeps slopeEdge on its edge when it reverses anticlockwise points', () => {
+  const { data } = buildFromFunction(({ poly }) => {
+    // anticlockwise from above (positive signed area); edge 0 runs along z 0
+    poly('r', [[0, 0], [4, 0], [4, 4], [0, 4]], { floor: 0, floorTo: 1, slopeEdge: 0 });
+    return { textures: {} };
+  });
+  const r = byName(data, 'r');
+  const [a, b] = [r.outline[r.slopeEdge], r.outline[(r.slopeEdge + 1) % 4]];
+  assert.deepEqual([a[1], b[1]], [0, 0]);
+});
+
+test('poly() refuses slope fields on a concave or holed outline', () => {
+  const L = [[0, 0], [4, 0], [4, -2], [2, -2], [2, -4], [0, -4]];
+  for (const opts of [{ slopeEdge: 0 }, { slopeEdge: 0, floorTo: 1 }, { ceilingTo: 4 }]) {
+    assert.throws(() => buildFromFunction(({ poly }) => {
+      poly('L', L, opts);
+      return { textures: {} };
+    }), /^Error: L: slopes on a concave or holed poly aren't supported$/);
+  }
+});
+
+test('ramp() gives a sky ramp walls over its highest floor', () => {
+  const { data } = buildFromFunction(({ ramp }) => {
+    ramp('yard', [0, 0, 4, 8], 'n', 0, 4, { sky: true });
+    return { textures: {} };
+  });
+  assert.equal(byName(data, 'yard').ceiling, 7);
+  assert.deepEqual(validateLevel(data).errors, []);
 });
