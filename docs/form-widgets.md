@@ -153,13 +153,16 @@ default list mode, Up and Down move to the next or previous widget, and Left and
 same unless the focused widget uses them. A focused `Slider`, an inline or horizontal `Select`,
 or a `TextInput` takes Left and Right for itself. Focus stays on that widget until you press
 Up or Down. That holds with `game.focusManager.analogAxisName` set too: a stick or d-pad push
-toward Left or Right doesn't move focus off the widget. Only Left and Right button presses adjust
-it, though. The browser controller page's stick doesn't send those, so there it moves between
-widgets but doesn't change their values.
+toward Left or Right doesn't move focus off the widget. The browser controller page's stick
+sends no direction buttons, so the focus manager adjusts the widget for it: a push hands the
+widget one Left or Right press, and holding the push repeats it every `analogListRepeatDelay`
+seconds (0.5 by default). An expanded popup `Select` and the `Keyboard` get Up and Down that
+way too. While the page's d-pad or arrow keys are held, the stick is ignored, since those send
+button presses of their own.
 
 A custom widget that handles a direction in `handleInput()` should override
 `consumesDirection(horizontal)` to return true for that axis, so a stick push doesn't move focus
-off it.
+off it and the page's stick reaches its `handleInput()` as a press.
 
 Call `game.focusManager.ensureFocusSeeded()` at the end of `onCreate()`. Without it, nothing
 is focused until the player's first press.
