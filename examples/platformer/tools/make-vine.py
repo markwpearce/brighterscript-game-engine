@@ -1,4 +1,5 @@
-"""Draws src/sprites/vine.png: a hanging jungle vine, pixel art, hung from its top centre.
+"""Draws src/sprites/vine.png: a hanging jungle vine, pixel art. Drawn hanging, then laid
+on its side for DrawableSplineImage: the branch end on the left.
 
 Usage: python3 tools/make-vine.py src/sprites/vine.png
 """
@@ -76,6 +77,10 @@ for k in range(14):
 for k in range(14):
     a = k / 14 * math.pi * 1.4
     disc(cx + 3 * math.sin(a), H - 9 + 3 * -math.cos(a) + 3, 0.9, STEM)
+
+# a quarter turn anticlockwise
+px = [[px[x][W - 1 - y] for x in range(H)] for y in range(W)]
+W, H = H, W
 
 raw = b"".join(b"\x00" + b"".join(struct.pack("BBBB", *p) for p in row) for row in px)
 def chunk(t, d):
