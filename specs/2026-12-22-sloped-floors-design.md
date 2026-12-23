@@ -273,9 +273,30 @@ draws, side walls' bricks keep one size up the ramp, no gaps along the walls or 
 the low edge were visible. `clip=1` (spans clipped through a region over the canvas) drew view 8
 identically to the unclipped default; `clipsToBox` stays off by default.
 
-### Roku Express (192.168.41.118)
+### Roku Express
 
-Not measured: the Express's debug console (port 8085) was held by another client throughout, so
-the bench lines couldn't be read. The spike's Express numbers (1.6x walking up at Low, 1.0-1.2x
-otherwise) stand until it's rerun with `room-level bench=1 passes=2 runid=<id>
-level=1|2` with each config above, reading `ROOMSBENCH` lines after `ROOMS start <id>`.
+Measured 2026-12-23 during review, at Low unless noted, 2 runs a side.
+
+A/B against main on the default room level (no slopes), `room-level bench=1 passes=2`, pass 1
+totals, µs a frame:
+
+| level | render main / PR | walk main / PR | change |
+|---|---|---|---|
+| Low | 57540 / 58000 | 26010 / 26256 | +0.8% / +0.9% |
+| Medium | 61637 / 62061 | 26227 / 26492 | +0.7% / +1.0% |
+
+The run-to-run spread was about 1%.
+
+`ramp=slope` against `ramp=flat` (Low, pass 1 totals): surfaces 6228 / 4567 µs (1.36x), walk
+23440 / 21285 (1.10x), render 49.5 / 52.1 ms (0.95x).
+
+Transition frames (a capture-only build printing each frame's walk): over the `ramp=slope` tour
+the general path switched off once and back on once. The frame it switched back on was walked
+twice: 11.1 ms of walk against about 5.5 ms for the frames on either side, and 20.0 ms render
+against about 15. The tour's worst frames, 107-119 ms, are elsewhere (legs 5 and 7, in both
+configs).
+
+`rokubot textures` after a `ramp=slope ceiling=slope` tour: 22.1 MB used of 64 MB, against 19.3 MB
+after a `ramp=flat` one: 4 more bitmaps, about 2.8 MB, the largest a 558x558 turned bitmap
+(1.3 MB). These are kept until the level is unloaded (#1140). Screenshots at views 2 and 5 drew the
+ramp with no gaps along the walls.

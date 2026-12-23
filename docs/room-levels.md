@@ -179,8 +179,12 @@ What it costs (rendererTest `room-level ramp=slope bench=1`, a 22-degree ramp ag
 room with a flat floor): on a Roku Ultra the ramp's floor costs about 1.7 times a flat floor's
 walking up it, where it fills most of the screen, and 1.1 to 1.3 times otherwise. The general
 path costs about 12% more walk than the fast path, and the frame still came out cheaper than the
-flat comparison's (which has risers to draw). A Roku Express measured the same shape in the
-prototype: 1.6 times walking up, 1.0 to 1.2 otherwise.
+flat comparison's (which has risers to draw). On a Roku Express at Low, over the whole tour, the
+ramp's floor costs about 1.4 times a flat floor's and the walk 1.1 times, and the frame again came
+out cheaper. A level without slopes costs what it did before slopes (within 1%). The frame a
+sloped room first comes into view is walked twice, once (about 6 ms more on the Express). Each
+sloped floor or ceiling holds about 1.4 MB of texture memory from when it's first drawn until the
+level is unloaded (#1140).
 
 Not yet: slopes in plain (non-room) wall levels, the camera pitching to follow a slope (a game's
 choice), sliding on steep slopes, depth mips on sloped surfaces (far, long ramps can alias), and
