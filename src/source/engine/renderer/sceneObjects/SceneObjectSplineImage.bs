@@ -1,0 +1,197 @@
+import "../../../math/math.bs"
+import "../../../math/vector.bs"
+import "../../drawables/DrawableSplineImage.bs"
+import "../cameras/Camera3d.bs"
+import "../Renderer.bs"
+import "../RendererHelpers.bs"
+import "SceneObject.bs"
+import "SceneObjectSpline.bs"
+
+namespace BGE
+
+  ' One slice of the image, ready to draw
+  interface SplineImagePiece
+    x as float
+    y as float
+    degrees as float
+    scaleX as float
+    scaleY as float
+    depth as float
+    region as roRegion
+  end interface
+
+  ' Draws a DrawableSplineImage: each slice of its image is turned and scaled to cover its piece
+  ' of the projected curve, whatever the draw mode.
+  class SceneObjectSplineImage extends SceneObjectSpline
+
+    private splineImage as DrawableSplineImage
+    private pieces as SplineImagePiece[] = []
+    ' reused across frames: this runs every frame the curve or camera moves
+    private piecePool as SplineImagePiece[] = []
+    private halves as float[] = []
+    private dirX as float[] = []
+    private dirY as float[] = []
+    private lengths as float[] = []
+    private reaches as float[] = []
+
+    sub new(name as string, drawableObj as DrawableSplineImage)
+      super(name, drawableObj)
+      m.splineImage = drawableObj
+    end sub
+
+    private function getWorldHalfThickness() as float
+      ' the matrix's y row is the drawable's y axis, as long as its scale
+      yAxis = m.transformationMatrix[1]
+      return m.splineImage.getThickness() * Sqr(yAxis[0] * yAxis[0] + yAxis[1] * yAxis[1] + yAxis[2] * yAxis[2]) / 2
+    end function
+
+    ' The curve, plus the corners of a box round the whole strip, whichever way it faces
+    protected override function getPositionsForFrustumCheck(drawMode as SceneObjectDrawMode) as BGE.Math.Vector[]
+      bounds = BGE.Math.getBounds(m.worldCurve)
+      if bounds.count() < 2
+        return m.worldCurve
+      end if
+      ' corners stick out further than half the thickness where the strip bends
+      reach = m.getWorldHalfThickness() * 1.5
+      low = bounds[0]
+      high = bounds[1]
+      points = [] as BGE.Math.Vector[]
+      points.append(m.worldCurve)
+      for each x in [low.x - reach, high.x + reach]
+        for each y in [low.y - reach, high.y + reach]
+          points.push(BGE.Math.VectorOps.create(x, y, low.z - reach))
+          points.push(BGE.Math.VectorOps.create(x, y, high.z + reach))
+        end for
+      end for
+      return points
+    end function
+
+    protected override function findCanvasPosition(rendererObj as Renderer, drawMode as SceneObjectDrawMode) as boolean
+      super.findCanvasPosition(rendererObj, drawMode)
+      m.pieces.Clear()
+      slices = m.splineImage.getSlices()
+      count = slices.count()
+      if count = 0
+        return true
+      end if
+      cam = rendererObj.camera
+      curve = m.canvasCurve
+      worldHalf = m.getWorldHalfThickness()
+
+      ' half the strip's thickness on the canvas at each point; 0 where it can't be drawn
+      halves = m.halves
+      halves.Clear()
+      for i = 0 to count
+        half = 0.0
+        if curve[i * 3 + 2] <> BGE.PROJECTED_BEHIND_CAMERA_DEPTH
+          half = worldHalf * cam.pixelsPerWorldUnitAt(m.worldCurve[i])
+        end if
+        halves.push(half)
+      end for
+
+      ' each piece's direction and length on the canvas; length 0 isn't drawn
+      dirX = m.dirX
+      dirY = m.dirY
+      lengths = m.lengths
+      dirX.Clear()
+      dirY.Clear()
+      lengths.Clear()
+      for i = 0 to count - 1
+        dx = curve[i * 3 + 3] - curve[i * 3]
+        dy = curve[i * 3 + 4] - curve[i * 3 + 1]
+        length = 0.0
+        if halves[i] > 0 and halves[i + 1] > 0
+          length = Sqr(dx * dx + dy * dy)
+        end if
+        if length > 0
+          dx = dx / length
+          dy = dy / length
+        end if
+        dirX.push(dx)
+        dirY.push(dy)
+        lengths.push(length)
+      end for
+
+      ' how far, in half thicknesses, the pieces either side of each point must reach past it so
+      ' their outer corners meet: tan(half the bend)
+      reaches = m.reaches
+      reaches.Clear()
+      for i = 0 to count
+        before = i - 1
+        after = i
+        if m.splineImage.closed and count > 2
+          before = (before + count) mod count
+          after = after mod count
+        end if
+        reach = 0.0
+        if before >= 0 and after < count
+          if lengths[before] > 0 and lengths[after] > 0
+            cosBend = dirX[before] * dirX[after] + dirY[before] * dirY[after]
+            sinBend = Abs(dirX[before] * dirY[after] - dirY[before] * dirX[after])
+            reach = 1.0
+            if cosBend > 0
+              reach = sinBend / (1 + cosBend)
+            end if
+          end if
+        end if
+        reaches.push(reach)
+      end for
+
+      pool = m.piecePool
+      pieceCount = 0
+      canvasWidth = cam.frameSize.x
+      canvasHeight = cam.frameSize.y
+      for i = 0 to count - 1
+        if lengths[i] > 0
+          half = (halves[i] + halves[i + 1]) / 2
+          x = curve[i * 3]
+          y = curve[i * 3 + 1]
+          ' half a pixel more hides seams from rounding
+          extraStart = reaches[i] * half + 0.5
+          drawnLength = extraStart + lengths[i] + reaches[i + 1] * half + 0.5
+          span = half + drawnLength
+          if x + span > 0 and x - span < canvasWidth and y + span > 0 and y - span < canvasHeight
+            region = slices[i]
+            dx = dirX[i]
+            dy = dirY[i]
+            if pieceCount < pool.count()
+              piece = pool[pieceCount]
+            else
+              piece = {} as SplineImagePiece
+              pool.push(piece)
+            end if
+            pieceCount++
+            piece.x = x - dx * extraStart + dy * half
+            piece.y = y - dy * extraStart - dx * half
+            piece.degrees = BGE.Math.RadiansToDegrees(BGE.Math.Atan2(-dy, dx))
+            piece.scaleX = drawnLength / region.GetWidth()
+            piece.scaleY = half * 2 / region.GetHeight()
+            piece.depth = curve[i * 3 + 2] + curve[i * 3 + 5]
+            piece.region = region
+            m.pieces.push(piece)
+          end if
+        end if
+      end for
+      if cam.isPerspective()
+        ' farthest first, so a coil's near side covers its far side
+        m.pieces.SortBy("depth", "r")
+      end if
+      return true
+    end function
+
+    protected override function performDraw(rendererObj as BGE.Renderer, drawMode as SceneObjectDrawMode) as boolean
+      if m.pieces.count() = 0
+        return false
+      end if
+      rgba = BGE.RendererHelpers.applyAlphaFade(m.drawable.getFillColorRGBA(), m.distanceFadeAlpha)
+      draw2d = rendererObj.getDraw2d()
+      for each piece in m.pieces
+        draw2d.DrawTransformedObject(piece.x, piece.y, piece.degrees, piece.scaleX, piece.scaleY, piece.region, rgba)
+      end for
+      rendererObj.incrementDrawCalls(m.pieces.count())
+      return true
+    end function
+
+  end class
+
+end namespace

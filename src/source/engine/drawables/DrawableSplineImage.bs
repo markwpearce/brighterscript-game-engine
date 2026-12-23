@@ -1,0 +1,171 @@
+import "../../math/spline.bs"
+import "../../math/vector.bs"
+import "../GameEntity.bs"
+import "../renderer/Renderer.bs"
+import "../renderer/sceneObjects/SceneObject.bs"
+import "../renderer/sceneObjects/SceneObjectSplineImage.bs"
+import "DrawableSpline.bs"
+
+namespace BGE
+
+  ' An image cut into slices and laid along a curve, in 2D or 3D, e.g. a rope, vine or cable. The
+  ' image's left edge is at the curve's start and its right edge at the end, and its top is on the
+  ' left when following the curve. It always faces the camera, and is tinted by `color` and faded
+  ' by `alpha`.
+  '
+  ' Each piece of the curve (see `segmentsPerCurve`) is one slice, drawn with one draw call.
+  '
+  ' After changing any field below in place, call `invalidateGeometry()` (`setPoints()` and
+  ' `setRegion()` do).
+  class DrawableSplineImage extends DrawableSpline
+
+    ' How wide the strip is across the curve, in the drawable's own units. 0 uses the image's height.
+    thickness as float = 0
+
+    ' false stretches one copy of the image along the whole curve. true repeats it, each copy
+    ' keeping the image's proportions. The last copy is cut off at the curve's end, but round a
+    ' `closed` curve the copies are resized a little so a whole number fits.
+    tiled as boolean = false
+
+    ' The image. Change it with `setRegion()`.
+    region as roRegion = invalid
+
+    ' One region per piece of the curve
+    private slices as roRegion[] = []
+    ' The slices of one whole copy, and the texel column each starts at (plus the last one's end)
+    private copySlices as roRegion[] = []
+    private copyEdges as integer[] = []
+
+    ' @param {GameEntity} owner
+    ' @param {BGE.Math.Vector[]} points the points that shape the curve
+    ' @param {roRegion} region the image
+    ' @param {roAssociativeArray} [args={}] any fields to set
+    sub new(owner as GameEntity, points as BGE.Math.Vector[], region as roRegion, args = {} as roAssociativeArray)
+      super(owner, points, args)
+      m.region = region
+      ' again, as this class's own fields were only set to their defaults after super()
+      ' bs:disable-next-line: 1140
+      m.append(args)
+    end sub
+
+    ' Changes the image.
+    '
+    ' @param {roRegion} region
+    sub setRegion(region as roRegion)
+      m.region = region
+      m.copySlices = []
+      m.invalidateGeometry()
+    end sub
+
+    ' The strip's width across the curve, in the drawable's own units
+    '
+    ' @return {float}
+    function getThickness() as float
+      if m.thickness > 0
+        return m.thickness
+      end if
+      if invalid = m.region
+        return 0
+      end if
+      return m.region.GetHeight()
+    end function
+
+    ' The image slice for each piece of the curve, between neighbouring `getCurvePoints()`.
+    ' Empty when there is nothing to draw. Don't modify them.
+    '
+    ' @return {roRegion[]}
+    function getSlices() as roRegion[]
+      m.getCurvePoints()
+      return m.slices
+    end function
+
+    ' The curve's points moved to where the image's slices join
+    protected override function buildCurvePoints() as BGE.Math.Vector[]
+      curve = super.buildCurvePoints()
+      m.slices = []
+      total = BGE.Math.polylineLength(curve)
+      if invalid = m.region or total <= 0
+        return curve
+      end if
+      texelsLong = m.region.GetWidth()
+
+      copyLength = total
+      if m.tiled
+        copyLength = texelsLong * m.getThickness() / m.region.GetHeight()
+        if m.closed
+          copies = cint(total / copyLength)
+          if copies < 1
+            copies = 1
+          end if
+          copyLength = total / copies
+        end if
+      end if
+
+      perCopy = cint((curve.count() - 1) * copyLength / total)
+      if perCopy > texelsLong
+        perCopy = texelsLong
+      end if
+      if perCopy < 1
+        perCopy = 1
+      end if
+      m.cutCopy(perCopy)
+
+      texel = copyLength / texelsLong
+      distances = [0.0] as float[]
+      startsAt = 0.0
+      i = 0
+      while startsAt < total
+        slice = i mod perCopy
+        endsAt = (i \ perCopy) * copyLength + m.copyEdges[slice + 1] * texel
+        ' within half a texel of the end is the end
+        if endsAt >= total - texel / 2
+          columns = cint((total - startsAt) / texel)
+          if columns < 1
+            columns = 1
+          end if
+          if columns < m.copyEdges[slice + 1] - m.copyEdges[slice]
+            m.slices.push(m.cutColumns(m.copyEdges[slice], columns))
+          else
+            m.slices.push(m.copySlices[slice])
+          end if
+          endsAt = total
+        else
+          m.slices.push(m.copySlices[slice])
+        end if
+        distances.push(endsAt)
+        startsAt = endsAt
+        i++
+      end while
+      return BGE.Math.pointsAtDistances(curve, distances)
+    end function
+
+    ' Cuts one whole copy into `count` slices, unless it already is
+    private sub cutCopy(count as integer)
+      if m.copySlices.count() = count
+        return
+      end if
+      m.copySlices = []
+      m.copyEdges = [0]
+      texelsLong = m.region.GetWidth()
+      for i = 1 to count
+        edge = (i * texelsLong) \ count
+        previous = m.copyEdges[i - 1]
+        m.copySlices.push(m.cutColumns(previous, edge - previous))
+        m.copyEdges.push(edge)
+      end for
+    end sub
+
+    private function cutColumns(start as integer, columns as integer) as roRegion
+      slice = CreateObject("roRegion", m.region.GetBitmap(), m.region.GetX() + start, m.region.GetY(), columns, m.region.GetHeight())
+      ' a new region scales nearest, whatever the image's own does
+      slice.SetScaleMode(m.region.GetScaleMode())
+      return slice
+    end function
+
+    override function addToRenderer(rendererObj as Renderer) as BGE.SceneObject
+      return m.addSceneObjectToRenderer(new SceneObjectSplineImage(m.getSceneObjectName("splineImage"), m), rendererObj)
+    end function
+
+  end class
+
+end namespace
