@@ -239,8 +239,12 @@ buttons and keys as above, and the same `keyboard` and `mouse` maps from the lay
   arrive.
 - Letters, digits and symbols don't type into the game (`TextInput`, `onECPKeyboard()`) until the
   mouse is let go.
-- It takes a player slot at the first capture and keeps it: player 0, unless a controller page
-  connected first.
+- It takes a player slot at the first capture and keeps it, the way a controller page takes one:
+  player 0, unless a controller page connected first or the game called
+  `enableControllerInput(port, false)` (then the next free slot from 1). It isn't counted in
+  `getConnectedControllerCount()`.
+- Mouse look only turns while the mouse is captured, and the click that captures it isn't a
+  press.
 
 
 ## Aim assist
