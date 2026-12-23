@@ -36,8 +36,10 @@ ceiling. All three scale by `unitsPerMetre` like `floor`.
 - error: `floorTo` or `ceilingTo` given without `slopeEdge`;
 - error: `ceilingTo` on a sky room (there `ceiling` is the wall height);
 - error: the ceiling meets or passes the floor at an outline point;
-- warning: a floor or ceiling steeper than 45 degrees;
 - warning: an edge whose opening closes partway along (walled off, below).
+
+`tools/rooms/validate.mjs` alone (the `check` command) also warns of a floor or ceiling steeper
+than 45 degrees; `RoomLevelData` loads such a room without a word.
 
 ### Model (`RoomLevel`)
 
