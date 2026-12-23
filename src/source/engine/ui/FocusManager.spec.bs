@@ -1,3 +1,4 @@
+import "pkg:/source/testing/PixelReadback.spec.bs"
 import "../Game.bs"
 import "FocusManager.bs"
 import "UiContainer.bs"
@@ -15,8 +16,12 @@ namespace tests
   class FocusManagerTests extends rooibos.BaseTestSuite
 
     game as BGE.Game
+    private mouseRegistry as BGE.Controller.ControllerRegistry
+    private mouseControls as BGE.Controller.ControlMap
 
     protected override function beforeEach()
+      m.mouseRegistry = invalid
+      m.mouseControls = invalid
       m.game = new BGE.Game(320, 240)
     end function
 
@@ -131,6 +136,151 @@ namespace tests
       m.assertTrue(target.hovered)
       m.assertTrue(target.focused)
       m.assertFalse(seedTarget.focused)
+    end function
+
+    @describe("updateMouseCursor (#1143)")
+
+    ' Three 40 x 40 widgets in a row, 100 apart, in the game's own focus manager
+    private function mouseMenu() as BGE.UI.UiWidget[]
+      container = new BGE.UI.UiContainer(m.game)
+      widgets = [m.makeWidget(container, 0, 0), m.makeWidget(container, 100, 0), m.makeWidget(container, 200, 0)]
+      m.game.focusManager.mouseMovesCursor = true
+      m.game.focusManager.ensureFocusSeeded()
+      return widgets
+    end function
+
+    ' A frame in which player 0's mouse moved (x right, y up)
+    private sub moveMouse(x as float, y as float)
+      if invalid = m.mouseRegistry
+        m.mouseRegistry = new BGE.Controller.ControllerRegistry()
+        m.mouseControls = new BGE.Controller.ControlMap(m.mouseRegistry)
+        m.mouseRegistry.assignPlayerIndex()
+      end if
+      if x <> 0 or y <> 0
+        m.mouseRegistry.addLookDelta(0, {x: x, y: y})
+      end if
+      m.mouseRegistry.beginLookFrame()
+      m.game.focusManager.updateMouseCursor(m.mouseControls)
+    end sub
+
+    @it("moves the pointer-mode cursor by the scaled movement, and hovers what it lands on")
+    function _()
+      fm = m.game.focusManager
+      fm.navigationMode = BGE.UI.FocusNavigationMode.pointer
+      widgets = m.mouseMenu()
+      fm.cursorMouseSensitivity = 2.0
+      m.moveMouse(50, -5)
+      m.assertEqual(120.0, fm.cursorPosition.x)
+      m.assertEqual(30.0, fm.cursorPosition.y)
+      m.assertTrue(widgets[1].hovered)
+      m.assertTrue(widgets[1].focused)
+      m.assertFalse(widgets[0].hovered)
+    end function
+
+    @it("keeps the cursor on the canvas")
+    function _()
+      m.game.focusManager.navigationMode = BGE.UI.FocusNavigationMode.pointer
+      m.mouseMenu()
+      m.moveMouse(-5000, 5000)
+      m.assertEqual(0.0, m.game.focusManager.cursorPosition.x)
+      m.assertEqual(0.0, m.game.focusManager.cursorPosition.y)
+    end function
+
+    @it("leaves the mouse movement alone when off, or with nothing to focus")
+    function _()
+      fm = m.game.focusManager
+      m.moveMouse(5, 0)
+      m.assertEqual(5.0, m.mouseControls.consumeLookDelta(0).x, "off")
+      fm.mouseMovesCursor = true
+      m.moveMouse(5, 0)
+      m.assertEqual(5.0, m.mouseControls.consumeLookDelta(0).x, "nothing to focus")
+      m.mouseMenu()
+      m.moveMouse(5, 0)
+      m.assertEqual(0.0, m.mouseControls.consumeLookDelta(0).x, "a menu is up: taken")
+    end function
+
+    @it("switches list mode to the cursor, and a direction switches back and steps from there")
+    function _()
+      fm = m.game.focusManager
+      widgets = m.mouseMenu()
+      m.moveMouse(0, 0)
+      m.assertEqual(BGE.UI.FocusNavigationMode.list, fm.navigationMode, "a still mouse changes nothing")
+      m.moveMouse(100, 0)
+      m.assertEqual(BGE.UI.FocusNavigationMode.pointer, fm.navigationMode)
+      m.assertTrue(widgets[1].focused)
+      fm.update(new BGE.GameInput(5, 0)) ' right
+      m.assertEqual(BGE.UI.FocusNavigationMode.list, fm.navigationMode)
+      m.assertFalse(widgets[1].hovered)
+      m.assertFalse(widgets[1].focused)
+      m.assertTrue(widgets[2].focused)
+    end function
+
+    @it("keeps the focused widget's focus as the mouse starts moving over it")
+    function _()
+      widgets = m.mouseMenu()
+      m.moveMouse(3, 0)
+      m.assertTrue(widgets[0].focused)
+      m.assertTrue(widgets[0].hovered)
+      m.assertEqual(23.0, m.game.focusManager.cursorPosition.x)
+    end function
+
+    @it("brings focus back, without stepping, on a direction with the cursor over nothing")
+    function _()
+      fm = m.game.focusManager
+      widgets = m.mouseMenu()
+      fm.focusWidget(widgets[1])
+      m.moveMouse(0, -100)
+      m.assertFalse(widgets[1].focused)
+      fm.update(new BGE.GameInput(5, 0))
+      m.assertTrue(widgets[1].focused)
+      m.assertFalse(widgets[2].focused)
+    end function
+
+    @it("stays in pointer mode on a direction when the game chose pointer mode")
+    function _()
+      fm = m.game.focusManager
+      fm.navigationMode = BGE.UI.FocusNavigationMode.pointer
+      m.mouseMenu()
+      m.moveMouse(3, 0)
+      fm.update(new BGE.GameInput(5, 0))
+      m.assertEqual(BGE.UI.FocusNavigationMode.pointer, fm.navigationMode)
+    end function
+
+    @it("goes back to list mode on a fresh stick push, not one held since before the mouse moved")
+    function _()
+      fm = m.game.focusManager
+      widgets = m.mouseMenu()
+      m.moveMouse(100, 0)
+      m.mouseControls.bindAxis("move", "1", 0)
+      fm.analogAxisName = "move"
+      m.mouseRegistry.updateFromMessage(0, {}, {"1": {x: 1.0, y: 0.0}}, {})
+      fm.updateAnalogCursor(m.mouseControls, 0.016)
+      m.assertEqual(BGE.UI.FocusNavigationMode.pointer, fm.navigationMode, "held since before")
+      m.assertEqual(120.0, fm.cursorPosition.x)
+      m.mouseRegistry.updateFromMessage(0, {}, {"1": {x: 0.0, y: 0.0}}, {})
+      fm.updateAnalogCursor(m.mouseControls, 0.016)
+      m.mouseRegistry.updateFromMessage(0, {}, {"1": {x: 1.0, y: 0.0}}, {})
+      fm.updateAnalogCursor(m.mouseControls, 0.016)
+      fm.updateAnalogList(m.mouseControls, 0.016)
+      m.assertEqual(BGE.UI.FocusNavigationMode.list, fm.navigationMode)
+      m.assertTrue(widgets[2].focused)
+    end function
+
+    @it("draws the theme's cursor image with its top left at the cursor")
+    function _()
+      fm = m.game.focusManager
+      fm.navigationMode = BGE.UI.FocusNavigationMode.pointer
+      m.mouseMenu()
+      image = CreateObject("roBitmap", {width: 10, height: 10, alphaEnable: true})
+      image.Clear(BGE.Colors.Red)
+      image.Finish()
+      theme = new BGE.UI.Theme()
+      theme.cursorRegion = CreateObject("roRegion", image, 0, 0, 10, 10)
+      m.game.uiCanvas.clear(0)
+      fm.draw(m.game.uiCanvas, theme)
+      ' the cursor is on the first widget's centre
+      m.assertEqual(255, tests.readPixels(m.game.uiCanvas.bitmap as roBitmap, 29, 29, 1, 1)[0])
+      m.assertEqual(0, tests.readPixels(m.game.uiCanvas.bitmap as roBitmap, 18, 18, 1, 1)[0])
     end function
 
     @describe("updateAnalogList")
