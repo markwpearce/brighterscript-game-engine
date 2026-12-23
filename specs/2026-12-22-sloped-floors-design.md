@@ -231,3 +231,49 @@ Device, at the end: rendererTest `room-level bench=1` on the Express against the
 table, reading out `clipped`, and a look at a sloped ceiling. The Ultra only when it's free.
 
 `npm run check` after each engine change; `npm run check:all` once examples change.
+
+## Device results (2026-12-22)
+
+rendererTest `room-level bench=1 passes=2`, pass 1, µs a frame. Configs: `ramp=slope`;
+`ramp=flat general=1` ("flat-gen": the flat room on the general walk path); `ramp=flat`; and
+`ramp=slope ceiling=slope` (last column). Legs as in the spike: 2 walks up the ramp facing up
+it, 5 walks down it, 8 and 9 turn across it mid-ramp.
+
+### Roku Ultra (192.168.41.102)
+
+## Medium
+| leg | surfaces slope / flat (µs) | ratio | walk slope / flat-gen / flat | slope/gen | slope/flat | render slope / flat (ms) | render ratio | slope+ceiling surfaces / render |
+|---|---|---|---|---|---|---|---|---|
+| 2 | 1767 / 1047 | 1.69 | 10220 / 10650 / 9215 | 0.96 | 1.11 | 19.0 / 22.7 | 0.84 | 1839 / 19.3 |
+| 5 | 6624 / 6017 | 1.10 | 20206 / 20490 / 17756 | 0.99 | 1.14 | 46.2 / 48.1 | 0.96 | 5680 / 35.8 |
+| 8 | 3326 / 2893 | 1.15 | 6035 / 6381 / 5793 | 0.95 | 1.04 | 18.9 / 23.0 | 0.82 | 3334 / 16.7 |
+| 9 | 1433 / 1319 | 1.09 | 3798 / 3817 / 3457 | 1.00 | 1.10 | 11.8 / 14.0 | 0.84 | 1974 / 11.6 |
+| total | 4336 / 3077 | 1.41 | 10674 / 10963 / 9530 | 0.97 | 1.12 | 25.8 / 27.5 | 0.94 | 4205 / 23.9 |
+## High
+| leg | surfaces slope / flat (µs) | ratio | walk slope / flat-gen / flat | slope/gen | slope/flat | render slope / flat (ms) | render ratio | slope+ceiling surfaces / render |
+|---|---|---|---|---|---|---|---|---|
+| 2 | 2431 / 1318 | 1.84 | 13259 / 13897 / 11720 | 0.95 | 1.13 | 24.1 / 28.6 | 0.84 | 2481 / 24.2 |
+| 5 | 8926 / 7670 | 1.16 | 25608 / 25586 / 21702 | 1.00 | 1.18 | 56.8 / 58.3 | 0.97 | 7657 / 43.8 |
+| 8 | 4238 / 3285 | 1.29 | 12461 / 12053 / 11039 | 1.03 | 1.13 | 30.7 / 37.1 | 0.83 | 4280 / 25.7 |
+| 9 | 1922 / 1805 | 1.06 | 7693 / 7804 / 8330 | 0.99 | 0.92 | 18.6 / 27.7 | 0.67 | 2500 / 18.1 |
+| total | 5645 / 3880 | 1.45 | 15799 / 16342 / 13966 | 0.97 | 1.13 | 34.5 / 37.9 | 0.91 | 5436 / 31.9 |
+
+Against the spike (Ultra, surfaces slope/flat, legs 2/5/8/9): Medium 1.58/1.08/1.32/1.22 then,
+1.69/1.10/1.15/1.09 now; High 1.57/1.16/1.28/1.15 then, 1.84/1.16/1.29/1.06 now. Walking up
+costs a little more than the spike's ramp: spans now reach a strip width past side walls and
+lead past a far corner, to close the gaps the spike left. The general walk path costs the same
+with a slope as without (slope/flat-gen 0.95-1.03), and about 12% more than the fast path. The
+frame came out 3-33% cheaper than the flat comparison's in every leg (it has 2 m risers the ramp
+doesn't). A sloped ceiling costs about what a flat one does.
+
+Screenshots with `ceiling=slope` at Medium (views 0, 1, 4, 8) look right: the sloped ceiling
+draws, side walls' bricks keep one size up the ramp, no gaps along the walls or overdraw past
+the low edge were visible. `clip=1` (spans clipped through a region over the canvas) drew view 8
+identically to the unclipped default; `clipsToBox` stays off by default.
+
+### Roku Express (192.168.41.118)
+
+Not measured: the Express's debug console (port 8085) was held by another client throughout, so
+the bench lines couldn't be read. The spike's Express numbers (1.6x walking up at Low, 1.0-1.2x
+otherwise) stand until it's rerun with `room-level bench=1 passes=2 runid=<id>
+level=1|2` with each config above, reading `ROOMSBENCH` lines after `ROOMS start <id>`.

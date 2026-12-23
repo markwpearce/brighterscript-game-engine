@@ -175,9 +175,12 @@ pools. While a sloped room is among the rooms being drawn, the renderer takes it
 path, held half a second after the last one so a doorway doesn't flicker the cost. Levels without
 slopes, and views that don't see one, keep the fast path.
 
-The numbers from the spike that proved it, on a Roku Express (to be re-measured; update here):
-the general path was about 13-15% of the walk, and the ramp floor itself cost 1.0 to 1.7 times a
-flat floor.
+What it costs (rendererTest `room-level ramp=slope bench=1`, a 22-degree ramp against the same
+room with a flat floor): on a Roku Ultra the ramp's floor costs about 1.7 times a flat floor's
+walking up it, where it fills most of the screen, and 1.1 to 1.3 times otherwise. The general
+path costs about 12% more walk than the fast path, and the frame still came out cheaper than the
+flat comparison's (which has risers to draw). A Roku Express measured the same shape in the
+prototype: 1.6 times walking up, 1.0 to 1.2 otherwise.
 
 Not yet: slopes in plain (non-room) wall levels, the camera pitching to follow a slope (a game's
 choice), sliding on steep slopes, depth mips on sloped surfaces (far, long ramps can alias), and
@@ -272,7 +275,7 @@ module.exports = ({ room, area, stairs, ramp, poly, deco, sides, object, propert
 | `room(name, rect, opts)` | One rectangular room. `opts`: `floor`, `ceiling`, `wall`, `floorTex`, `ceilingTex`, `sky`, `tile` (`[w, h]`), `deco`, `sides`, `properties` |
 | `area(name, rect, opts)` | A room with blocks in it, cut into as few rectangles as the blocks allow. A block with `top` is a room of its own (a crate's top is its floor), its `properties` merged over the area's; without, it's solid (a pillar) |
 | `stairs(name, rect, dir, floor0, steps, opts)` | A flight of rooms rising `rise` (default 0.5) each towards `dir` (`'n'`, `'s'`, `'e'`, `'w'`) |
-| `ramp(name, rect, dir, floor0, floorTo, opts)` | One room with a sloped floor, rising from `floor0` to `floorTo` towards `dir` (`'n'`, `'s'`, `'e'`, `'w'`, the side it rises toward). It works out `slopeEdge` for you. `opts` as `room`, plus `headroom`: the ceiling follows the floor, `headroom` over it |
+| `ramp(name, rect, dir, floor0, floorTo, opts)` | One room with a sloped floor, rising from `floor0` to `floorTo` towards `dir` (`'n'`, `'s'`, `'e'`, `'w'`, the side it rises toward). It works out `slopeEdge` for you. `opts` as `room`, plus `headroom` (default 3): the ceiling follows the floor, `headroom` over it |
 | `poly(name, points, opts)` | A room from `[x, z]` points (at least 3, enclosing some area). A concave outline, or one with `opts.holes`, is split into convex rooms: `name`, `name 2`, ... It takes no `deco` or `sides`: on a convex poly without holes, give `edges` (edge `index` i runs from point i to point i + 1, as written) |
 | `deco(side, from, to, opts)` | A stretch of a side with its own texture (`tex`, `w`, `h`) and edge options (`openingBottom`, `openingTop`, `wallTop`, `solid`, `glassTexture`) |
 | `sides(map)` | Edge options for whole sides: `{n: {openingBottom, openingTop, wallTop, solid, glassTexture}, ...}` |
@@ -281,7 +284,7 @@ module.exports = ({ room, area, stairs, ramp, poly, deco, sides, object, propert
 
 An object's `room` names one room: for a split polygon, that's its first piece only.
 
-`room`, `area` and `poly` also pass `slopeEdge`, `floorTo` and `ceilingTo` through. For `poly`, `slopeEdge` counts the points as you wrote them.
+`room` and `poly` also pass `slopeEdge`, `floorTo` and `ceilingTo` through. For `poly`, `slopeEdge` counts the points as you wrote them.
 
 Rooms get ids in the order they're made. `area`, `stairs` and split polygons record what they
 made in `editor.groups`, so an editor can treat them as one thing.
@@ -305,11 +308,12 @@ if you like) and polygons, on object layers:
 | A point | An object: Class is `type`; `y` (metres, default the layer's floor), `heading` (radians, default the rotation) and `room` from custom properties, the rest its `properties` |
 
 A room's floor defaults to 0 and its ceiling to 3 m over its floor. For a sloped room, `slopeEdge`
-counts the polygon's points in the order Tiled lists them: select the polygon and read its points
-in the Properties panel, or follow its outline from the first point you clicked. Edge `i` runs from
+counts the polygon's points in the order you clicked them, following its outline from the
+first. A rectangle's points run top left, top right, bottom right, bottom left. Edge `i` runs from
 point `i` to point `i + 1`, so `slopeEdge` 0 is the edge between the first two points you
 clicked. (The importer turns a polygon into the engine's winding, reversing the points if it has
-to, and remaps `slopeEdge` to match.) Concave polygons are split,
+to, and remaps `slopeEdge` to match.) A sloped room must be convex with no holes: the importer
+stops with an error otherwise. Concave polygons without a slope are split,
 as `poly` splits them. Ellipses, text, tile and template objects are skipped with a warning (the map doesn't hold a template object's shape: detach it in Tiled). Texture paths
 are rewritten relative to the output file.
 
