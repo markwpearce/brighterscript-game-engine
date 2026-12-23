@@ -1,0 +1,237 @@
+import "ControlMap.bs"
+import "ControllerRegistry.bs"
+import "SimulatorMouse.bs"
+
+namespace tests
+
+  ' Stands in for brs-engine's roRemoteInfo
+  class FakeMouseSource
+    supported = true
+    captured = false
+    x = 0.0
+    y = 0.0
+
+    function HasFeature(name as string, _remoteIndex as integer) as boolean
+      return m.supported and name = "mouse_controls"
+    end function
+
+    function GetMouseMovement() as roAssociativeArray
+      move = {x: m.x, y: m.y, wheel: 0.0, captured: m.captured}
+      m.x = 0.0
+      m.y = 0.0
+      return move
+    end function
+  end class
+
+  @suite("BGE.Controller.SimulatorMouse")
+  class SimulatorMouseTests extends rooibos.BaseTestSuite
+    private registry as BGE.Controller.ControllerRegistry
+    private controls as BGE.Controller.ControlMap
+    private source as tests.FakeMouseSource
+    private mouse as BGE.Controller.SimulatorMouse
+
+    protected override function beforeEach()
+      m.registry = new BGE.Controller.ControllerRegistry()
+      m.controls = new BGE.Controller.ControlMap(m.registry)
+      m.source = new tests.FakeMouseSource()
+      m.mouse = new BGE.Controller.SimulatorMouse(m.registry, m.controls, m.source)
+    end function
+
+    private sub capture()
+      m.source.captured = true
+      m.mouse.update()
+    end sub
+
+    private sub key(text as string, isDown as boolean)
+      m.mouse.takeCharacter(Asc(text), isDown)
+    end sub
+
+    private sub assertStick(x as float, y as float)
+      stick = m.registry.getStick(0, "1")
+      m.assertTrue(Abs(stick.x - x) < 0.001 and Abs(stick.y - y) < 0.001, `stick is ${stick.x}, ${stick.y}`)
+    end sub
+
+    @describe("support")
+
+    @it("does nothing where the feature is missing, e.g. on a Roku")
+    function _()
+      m.source.supported = false
+      m.source.captured = true
+      mouse = new BGE.Controller.SimulatorMouse(m.registry, m.controls, m.source)
+      m.assertFalse(mouse.isSupported())
+      m.assertFalse(mouse.takeCharacter(Asc("w"), true))
+      m.assertEqual(0, mouse.update().Count())
+      m.assertEqual(-1, mouse.getPlayerIndex())
+    end function
+
+    @it("takes a player slot only once the mouse is captured, and keeps it")
+    function _()
+      m.assertTrue(m.mouse.isSupported())
+      m.mouse.update()
+      m.assertEqual(-1, m.mouse.getPlayerIndex())
+      m.capture()
+      m.assertEqual(0, m.mouse.getPlayerIndex())
+      m.source.captured = false
+      m.mouse.update()
+      m.capture()
+      m.assertEqual(0, m.mouse.getPlayerIndex())
+    end function
+
+    @describe("mouse")
+
+    @it("passes movement on as mouse look, +y up")
+    function _()
+      m.capture()
+      m.source.x = 12.0
+      m.source.y = 5.0
+      m.mouse.update()
+      m.controls.beginFrame()
+      look = m.controls.consumeLookDelta(0)
+      m.assertEqual(12.0, look.x)
+      m.assertEqual(-5.0, look.y)
+    end function
+
+    @it("takes only the mouse remote's events")
+    function _()
+      m.assertFalse(m.mouse.takeMouseEvent("WD:0", 6))
+      m.assertFalse(m.mouse.takeMouseEvent("BT:1", 17))
+      m.assertTrue(m.mouse.takeMouseEvent("MS:1", 1114300))
+      ' the back and forward buttons do nothing, but still aren't a remote's
+      m.assertTrue(m.mouse.takeMouseEvent("MS:1", 1114304))
+    end function
+
+    @it("sends left and right clicks as r2 and l2 until let go")
+    function _()
+      m.capture()
+      m.mouse.takeMouseEvent("MS:1", 1114300)
+      m.mouse.takeMouseEvent("MS:1", 1114302)
+      m.assertEqual(2, m.mouse.update().Count())
+      m.assertTrue(m.registry.isButtonHeld(0, "r2"))
+      m.assertTrue(m.registry.isButtonHeld(0, "l2"))
+      m.assertEqual(0, m.mouse.update().Count())
+      m.mouse.takeMouseEvent("MS:1", 1114400)
+      changed = m.mouse.update()
+      m.assertEqual(1, changed.Count())
+      m.assertEqual("r2", changed[0])
+      m.assertFalse(m.registry.isButtonHeld(0, "r2"))
+      m.assertTrue(m.registry.isButtonHeld(0, "l2"))
+    end function
+
+    @it("doesn't lose a click pressed and let go within one frame")
+    function _()
+      m.capture()
+      m.mouse.takeMouseEvent("MS:1", 1114300)
+      m.mouse.takeMouseEvent("MS:1", 1114400)
+      m.assertEqual(1, m.mouse.update().Count())
+      m.assertTrue(m.registry.isButtonHeld(0, "r2"))
+      m.assertEqual(1, m.mouse.update().Count())
+      m.assertFalse(m.registry.isButtonHeld(0, "r2"))
+    end function
+
+    @it("keeps a button down when it's let go and pressed again within one frame")
+    function _()
+      m.capture()
+      m.mouse.takeMouseEvent("MS:1", 1114300)
+      m.mouse.takeMouseEvent("MS:1", 1114400)
+      m.mouse.takeMouseEvent("MS:1", 1114300)
+      m.mouse.update()
+      m.mouse.update()
+      m.assertTrue(m.registry.isButtonHeld(0, "r2"))
+    end function
+
+    @describe("keyboard")
+
+    @it("drives stick 1 with WASD, diagonals at length 1")
+    function _()
+      m.capture()
+      m.key("w", true)
+      m.mouse.update()
+      m.assertStick(0, 1)
+      m.key("d", true)
+      m.mouse.update()
+      m.assertStick(0.7071, 0.7071)
+      m.key("w", false)
+      m.key("s", true)
+      m.key("a", true)
+      m.mouse.update()
+      m.assertStick(0, -1)
+    end function
+
+    @it("sends the controller page's default keys")
+    function _()
+      m.capture()
+      expected = {" ": "ok", "r": "x", "e": "y", "q": "b", "p": "back"}
+      for each text in expected
+        m.key(text, true)
+        m.mouse.update()
+        m.assertTrue(m.registry.isButtonHeld(0, expected[text]), text)
+      end for
+    end function
+
+    @it("takes the layout's keys over the defaults, an empty name unbinding one")
+    function _()
+      m.controls.setControllerLayout({keyboard: {"KeyQ": "l1", "Digit1": "w1", "KeyR": "", "KeyW": "y"}})
+      m.capture()
+      for each text in ["q", "1", "r", "w"]
+        m.key(text, true)
+      end for
+      m.mouse.update()
+      m.assertTrue(m.registry.isButtonHeld(0, "l1"))
+      m.assertTrue(m.registry.isButtonHeld(0, "w1"))
+      m.assertTrue(m.registry.isButtonHeld(0, "y"))
+      m.assertFalse(m.registry.isButtonHeld(0, "b"))
+      m.assertFalse(m.registry.isButtonHeld(0, "x"))
+      m.assertStick(0, 0)
+    end function
+
+    @it("lets go of a key released with Shift down")
+    function _()
+      m.controls.setControllerLayout({keyboard: {"Digit1": "w1"}})
+      m.capture()
+      m.key("w", true)
+      m.key("1", true)
+      m.mouse.update()
+      m.key("W", false)
+      m.key("!", false)
+      m.mouse.update()
+      m.assertStick(0, 0)
+      m.assertFalse(m.registry.isButtonHeld(0, "w1"))
+    end function
+
+    @it("types characters only while the mouse isn't captured")
+    function _()
+      m.assertFalse(m.mouse.takeCharacter(Asc("w"), true))
+      m.capture()
+      m.assertTrue(m.mouse.takeCharacter(Asc("w"), true))
+    end function
+
+    @it("doesn't press a key that was typed before the mouse was captured")
+    function _()
+      m.key("r", true)
+      m.key("r", false)
+      m.mouse.update()
+      m.capture()
+      m.assertFalse(m.registry.isButtonHeld(0, "x"))
+    end function
+
+    @describe("losing the capture")
+
+    @it("lets go of everything, and it stays let go on the next capture")
+    function _()
+      m.capture()
+      m.key("w", true)
+      m.mouse.takeMouseEvent("MS:1", 1114300)
+      m.mouse.update()
+      m.source.captured = false
+      changed = m.mouse.update()
+      m.assertEqual(1, changed.Count())
+      m.assertEqual("r2", changed[0])
+      m.assertStick(0, 0)
+      m.capture()
+      m.assertStick(0, 0)
+      m.assertFalse(m.registry.isButtonHeld(0, "r2"))
+    end function
+
+  end class
+
+end namespace

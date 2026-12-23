@@ -1,0 +1,237 @@
+import "../../math/vector.bs"
+import "ControlMap.bs"
+import "ControllerRegistry.bs"
+
+namespace BGE.Controller
+
+  ' GetRemoteID() prefix of brs-engine's mouse remote (its RemoteType.MS)
+  const MOUSE_REMOTE_ID_PREFIX = "MS:"
+
+  ' brs-engine's mouse button codes start here (left, middle, right, back, forward); a release
+  ' adds 100, as a remote button's does
+  const MOUSE_BUTTON_CODE_BASE = 1114300
+
+  ' Mouse and keyboard play in the simulator's own window: brs-engine only, for apps with
+  ' `mouse_controls=1` in the manifest. While the display has the mouse captured, this acts as
+  ' one more browser controller page: the same default keys and mouse buttons, the same layout
+  ' overrides (ControlMap.setControllerLayout()) and the same mouse look
+  ' (ControlMap.consumeLookDelta()). Game owns one; on a Roku it does nothing.
+  class SimulatorMouse
+    private registry as BGE.Controller.ControllerRegistry
+    private controls as BGE.Controller.ControlMap
+    ' roRemoteInfo, or invalid on a device or a simulator with no mouse support
+    private mouseSource as dynamic = invalid
+    private playerIndex = -1
+    private captured = false
+    private changed = false
+    ' What's down: a KeyboardEvent.code lowercased, or a mouse button as "mouse:left"
+    private down = {}
+    ' Pressed since the last update(), and of those, let go again already
+    private pressedNow = {}
+    private releaseNext = {}
+
+    ' As the controller page's DEFAULT_KEYS and stick keys (controller-web/index.html). Its Enter,
+    ' Tab and arrows aren't here: the simulator sends those as remote buttons, or not at all.
+    private defaultKeys = {"space": "ok", "keyr": "x", "keye": "y", "keyq": "b", "keyp": "back"}
+    private stickKeys = {
+      "keyw": {x: 0, y: 1},
+      "keys": {x: 0, y: -1},
+      "keya": {x: -1, y: 0},
+      "keyd": {x: 1, y: 0}
+    }
+    private mouseButtonNames = ["left", "middle", "right"]
+
+    ' @param {BGE.Controller.ControllerRegistry} registry
+    ' @param {BGE.Controller.ControlMap} controls
+    ' @param {dynamic} [mouseSource=invalid] - stands in for roRemoteInfo in tests
+    sub new(registry as BGE.Controller.ControllerRegistry, controls as BGE.Controller.ControlMap, mouseSource = invalid as dynamic)
+      m.registry = registry
+      m.controls = controls
+      if mouseSource = invalid
+        mouseSource = CreateObject("roRemoteInfo")
+      end if
+      if mouseSource.HasFeature("mouse_controls", 0)
+        m.mouseSource = mouseSource
+      end if
+    end sub
+
+    ' @return {boolean} true on a simulator that can capture the mouse
+    function isSupported() as boolean
+      return m.mouseSource <> invalid
+    end function
+
+    ' @return {integer} the player this drives, or -1 until the mouse is first captured
+    function getPlayerIndex() as integer
+      return m.playerIndex
+    end function
+
+    ' Takes a mouse button event. Check it before anything else reads the event: its codes aren't
+    ' ones GameInput knows.
+    '
+    ' @param {string} remoteId - the event's GetRemoteID()
+    ' @param {integer} code - the event's GetInt()
+    ' @return {boolean} true if it was the mouse's
+    function takeMouseEvent(remoteId as string, code as integer) as boolean
+      if Left(remoteId, Len(BGE.Controller.MOUSE_REMOTE_ID_PREFIX)) <> BGE.Controller.MOUSE_REMOTE_ID_PREFIX
+        return false
+      end if
+      offset = code - BGE.Controller.MOUSE_BUTTON_CODE_BASE
+      isDown = offset < 100
+      if not isDown
+        offset -= 100
+      end if
+      if offset >= 0 and offset < m.mouseButtonNames.Count()
+        m.setDown("mouse:" + m.mouseButtonNames[offset], isDown)
+      end if
+      return true
+    end function
+
+    ' Takes a typed character's press or release. While the mouse is captured the keyboard is a
+    ' controller, so its characters aren't also typed into the game.
+    '
+    ' @param {integer} char - the event's GetChar()
+    ' @param {boolean} isDown
+    ' @return {boolean} true if the character shouldn't be typed
+    function takeCharacter(char as integer, isDown as boolean) as boolean
+      code = keyCodeForCharacter(char)
+      if code <> ""
+        m.setDown(code, isDown)
+      end if
+      return m.captured
+    end function
+
+    ' Passes this frame's mouse and keys on to the registry. Call once a frame, after the
+    ' frame's events.
+    '
+    ' @return {string[]} names of the buttons pressed or released since the last call
+    function update() as string[]
+      if m.mouseSource = invalid
+        return []
+      end if
+      move = m.mouseSource.GetMouseMovement()
+      if move.captured <> m.captured
+        m.setCaptured(move.captured)
+      end if
+      if m.playerIndex < 0
+        ' nothing is played yet: a tap mustn't wait for the capture
+        m.finishTaps()
+        return []
+      end if
+      if move.x <> 0 or move.y <> 0
+        ' the mouse's y is down, the look's is up
+        m.registry.addLookDelta(m.playerIndex, {x: move.x, y: -move.y})
+      end if
+      if not m.changed
+        return []
+      end if
+      m.changed = false
+      buttons = {}
+      stick = BGE.Math.VectorOps.create()
+      if m.captured
+        m.readControls(buttons, stick)
+      end if
+      m.finishTaps()
+      return m.registry.updateFromMessage(m.playerIndex, buttons, {"1": stick}, {})
+    end function
+
+    private sub setCaptured(captured as boolean)
+      m.captured = captured
+      m.changed = true
+      if captured
+        if m.playerIndex < 0
+          m.playerIndex = m.registry.assignPlayerIndex()
+        end if
+      else
+        m.down = {}
+        m.pressedNow = {}
+        m.releaseNext = {}
+      end if
+    end sub
+
+    private sub setDown(id as string, isDown as boolean)
+      if m.mouseSource = invalid
+        return
+      end if
+      if isDown
+        m.down[id] = true
+        m.pressedNow[id] = true
+        m.releaseNext.Delete(id)
+      else if m.pressedNow.DoesExist(id)
+        ' pressed and let go within one frame: the game still gets a frame of it
+        m.releaseNext[id] = true
+      else
+        m.down.Delete(id)
+      end if
+      m.changed = true
+    end sub
+
+    ' Lets go of what was pressed and released within the frame just read; the next update()
+    ' sends the release.
+    private sub finishTaps()
+      for each id in m.releaseNext
+        m.down.Delete(id)
+        m.changed = true
+      end for
+      m.releaseNext = {}
+      m.pressedNow = {}
+    end sub
+
+    private sub readControls(buttons as roAssociativeArray, stick as BGE.Math.Vector)
+      layoutKeys = m.controls.getControllerKeyboard()
+      for each id in m.down
+        if Left(id, 6) = "mouse:"
+          name = m.controls.getControllerMouseButton(Mid(id, 7))
+        else
+          name = layoutKeys[id]
+          if name = invalid
+            direction = m.stickKeys[id]
+            if direction <> invalid
+              stick.x += direction.x
+              stick.y += direction.y
+            end if
+            name = m.defaultKeys[id]
+          end if
+        end if
+        if name <> invalid and name <> ""
+          buttons[name] = true
+        end if
+      end for
+      if stick.x <> 0 and stick.y <> 0
+        ' a diagonal is length 1, as the page's is
+        stick.x *= 0.70710678
+        stick.y *= 0.70710678
+      end if
+    end sub
+
+  end class
+
+  ' The KeyboardEvent.code (lowercased) of the US keyboard key that types a character, shifted or
+  ' not: a key let go after Shift is still the same key.
+  '
+  ' @param {integer} char
+  ' @return {string} e.g. "keyw", "digit1", "space"; "" if it isn't a letter, digit, space or `
+  function keyCodeForCharacter(char as integer) as string
+    text = LCase(Chr(char))
+    if Len(text) <> 1
+      return ""
+    end if
+    if text >= "a" and text <= "z"
+      return "key" + text
+    end if
+    if text >= "0" and text <= "9"
+      return "digit" + text
+    end if
+    if text = " "
+      return "space"
+    end if
+    if text = "`" or text = "~"
+      return "backquote"
+    end if
+    shiftedDigit = Instr(1, ")!@#$%^&*(", text)
+    if shiftedDigit > 0
+      return "digit" + (shiftedDigit - 1).ToStr()
+    end if
+    return ""
+  end function
+
+end namespace

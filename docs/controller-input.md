@@ -216,6 +216,33 @@ Caveats:
   with the page's `?lag=1` probe (see [Measuring input lag](#measuring-input-lag)).
 - Each tab is one connection, so a mouse and keyboard player takes a player slot like a phone.
 
+### In the simulator window
+
+A brs-engine simulator that supports mouse capture can take the mouse and keyboard in its own
+window, with no controller page and no `enableControllerInput()` call. Turn it on in the manifest:
+
+```
+mouse_controls=1
+multi_key_events=1
+```
+
+`multi_key_events` lets more than one key or button be held at once; without it a click stops you
+walking. A Roku ignores both.
+
+Click the game to capture the mouse and Esc to let it go; a second Esc is Back. While it's
+captured, the mouse and keyboard act as one more controller page: the same mouse look, mouse
+buttons and keys as above, and the same `keyboard` and `mouse` maps from the layout. What differs:
+
+- The arrows and Enter stay the remote's d-pad and OK, so in `FirstPersonControls` the arrows turn
+  instead of strafing. Tab isn't sent: P is `"back"`.
+- A layout's `keyboard` map can use letters, digits, `Space` and `Backquote`; other keys never
+  arrive.
+- Letters, digits and symbols don't type into the game (`TextInput`, `onECPKeyboard()`) until the
+  mouse is let go.
+- It takes a player slot at the first capture and keeps it: player 0, unless a controller page
+  connected first.
+
+
 ## Aim assist
 
 Aiming with a thumbstick is harder than with a mouse: the stick sets turn *speed*, so small

@@ -44,6 +44,7 @@ Callbacks can delete entities or change scene mid-frame: re-check `isValidEntity
 - Fires on press **and** release — guard one-shots with `input.press and input.isButton(...)`.
 - `GetRemoteID()` returns `"BT:1"`/`"IR:1"`; only trust `GetValue(axis)` analog data for `"BT:"`.
 - Typed keyboard chars arrive as their own events (`GetChar() <> 0`) whose codes collide with buttons; `BGE.getControlEventKind()` routes them to `onECPKeyboard()` only. Backspace/Enter arrive as buttons.
+- `BGE.Controller.SimulatorMouse` (brs-engine only, manifest `mouse_controls=1`) turns the simulator window's captured mouse and typed keys into one more controller-page connection; its default keys mirror `controller-web/index.html`, so change both together. Mouse events (`"MS:"` remote) must be taken before `getControlEventKind()`.
 
 ## Debug (`engine/debug/`)
 Everything is opt-in (`enableDebugToggle()`, `debugPrintPerfStats()` options; usage in `docs/game-engine-overview.md`). brs-cli's `SortBy()` ignores a camelCase key written in an AA literal (dot-assigned keys are fine), so tests should dot-assign sort keys (#230).
