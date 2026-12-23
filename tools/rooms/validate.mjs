@@ -507,6 +507,14 @@ function checkSlope(src, label, points, start, errors) {
     if (!(isNumber(e) && e === Math.trunc(e) && e >= 0 && e < points.length)) {
       errors.push(`${label}: slopeEdge must be an edge index (0 to ${points.length - 1})`);
       hasEdge = false;
+    } else {
+      const a = points[e];
+      const b = points[(e + 1) % points.length];
+      // the slope runs square to it: a repeated point has no direction
+      if (a[0] === b[0] && a[1] === b[1]) {
+        errors.push(`${label}: slopeEdge names an edge with no length`);
+        hasEdge = false;
+      }
     }
   } else if (hasExact(src, 'floorTo') || hasExact(src, 'ceilingTo')) {
     errors.push(`${label}: floorTo and ceilingTo need a slopeEdge`);
