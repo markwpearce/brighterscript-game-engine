@@ -3,6 +3,7 @@
 // open cells into as few rectangular rooms as it can: the walls and floors CryptScene draws (#984).
 // Rerun it after editing a layout: movement and enemies still use the grid.
 // node tools/crypt-rooms.js (crypt<n>c: with ceilings)
+// node tools/crypt-rooms.js --check: exits 1 if the committed files don't match the layouts (#1119)
 const fs = require('fs');
 const path = require('path');
 
@@ -81,13 +82,40 @@ function level(rows, n, ceiling) {
 }
 
 const out = path.join(__dirname, '../src/levels');
-fs.mkdirSync(out, { recursive: true });
+const check = process.argv.includes('--check');
+const expected = new Map();
 readLayouts().forEach((rows, n) => {
   if (!rows) return;
   for (const ceiling of [false, true]) {
-    const data = level(rows, n, ceiling);
-    const file = path.join(out, `crypt${n}${ceiling ? 'c' : ''}.rooms.json`);
+    expected.set(`crypt${n}${ceiling ? 'c' : ''}.rooms.json`, level(rows, n, ceiling));
+  }
+});
+
+if (check) {
+  const stale = [];
+  for (const [name, data] of expected) {
+    const file = path.join(out, name);
+    if (!fs.existsSync(file)) {
+      stale.push(`${name} (missing)`);
+    } else if (fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n') !== JSON.stringify(data, null, 1) + '\n') {
+      stale.push(name);
+    }
+  }
+  const committed = fs.existsSync(out) ? fs.readdirSync(out) : [];
+  for (const name of committed) {
+    if (/^crypt\d+c?\.rooms\.json$/.test(name) && !expected.has(name)) stale.push(`${name} (no layout)`);
+  }
+  if (stale.length > 0) {
+    console.error('Crypt rooms out of date with Crypt/CryptLevels.bs; run node examples/thirdPerson/tools/crypt-rooms.js:');
+    for (const name of stale) console.error(`  ${name}`);
+    process.exit(1);
+  }
+  console.log(`crypt rooms: ${expected.size} files match the layouts`);
+} else {
+  fs.mkdirSync(out, { recursive: true });
+  for (const [name, data] of expected) {
+    const file = path.join(out, name);
     fs.writeFileSync(file, JSON.stringify(data, null, 1) + '\n');
     console.log(`${path.relative(process.cwd(), file)}: ${data.rooms.length} rooms`);
   }
-});
+}
