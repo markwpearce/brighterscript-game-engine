@@ -160,8 +160,7 @@ namespace BGE
     roomCeiling = [] as float[]
     ' Per room, its floor and ceiling planes: floorAt(r, x, z) = roomFloorH0[r] +
     ' roomFloorGx[r] * x + roomFloorGz[r] * z (level rooms: no gradient); the floor normal's
-    ' y; whether either plane slopes; and the slope's low edge as an index into the built
-    ' (clockwise) outline, -1 when level. roomFloor/roomCeiling are the lowest floor and highest
+    ' y; and whether either plane slopes. roomFloor/roomCeiling are the lowest floor and highest
     ' ceiling over the room
     roomFloorH0 = [] as float[]
     roomFloorGx = [] as float[]
@@ -172,7 +171,6 @@ namespace BGE
     roomFloorNy = [] as float[]
     roomCeilingNy = [] as float[]
     roomSloped = [] as boolean[]
-    roomSlopeEdge = [] as integer[]
     hasSlopes as boolean = false
     ' Edges built as a wall because their opening closes partway along (a ramp's side rising
     ' past a neighbour's ceiling), as "room <name or index> edge <index as given>"
@@ -212,6 +210,9 @@ namespace BGE
     ' Room id (as a string) to index
     private roomById as roAssociativeArray = {}
 
+    '****BEGIN - For Internal Use****
+    ' (read by RoomSlopeSurface; not for game code)
+
     ' Per room, its built (clockwise) outline's edges: edgeFirst[r] up to + edgeCount[r], edge
     ' e running from point e to the next (start point and inward normal)
     edgeFirst = [] as integer[]
@@ -220,6 +221,9 @@ namespace BGE
     edgeAz = [] as float[]
     edgeNx = [] as float[]
     edgeNz = [] as float[]
+
+    '****END - For Internal Use****
+
     ' Per room, whether its outline was given anticlockwise (build() reverses it)
     private roomReversed = [] as boolean[]
     ' Per room, the height below which findRoom() can take it as the hint: its ceiling, or for a
@@ -611,7 +615,13 @@ namespace BGE
           for s = first to first + m.roomSegmentCount[r] - 1
             target = m.segmentPortal[s]
             if target >= 0
-              if not near[target] and m.segmentOpenTop[s] - m.segmentOpenBottom[s] >= minOpening
+              ' a sloped opening's gap is its smaller end's
+              gap = m.segmentOpenTop[s] - m.segmentOpenBottom[s]
+              gapB = m.segmentOpenTopB[s] - m.segmentOpenBottomB[s]
+              if gapB < gap
+                gap = gapB
+              end if
+              if not near[target] and gap >= minOpening
                 blocked = false
                 if invalid <> blockedRooms
                   blocked = blockedRooms[target]
@@ -848,6 +858,8 @@ namespace BGE
       ' a straight line leaves each convex room once; the bound is a safety net, and running
       ' out of hops counts as a wall
       hopLimit = m.rooms.count()
+      ' how far along the line it came into this room
+      entryT = 0.0
       for hop = 0 to hopLimit
         if invalid <> passRooms
           if passRooms[room]
@@ -894,9 +906,10 @@ namespace BGE
           if denom < 0
             d = (m.roomFloorH0[room] + gx * ox + gz * oz - oy) / denom
             if d <= exitT
-              ' a start just below the floor is a hit at once
-              if d < 0
-                d = 0.0
+              ' already below the floor where it came in (a start just below it): a hit there, never
+              ' back in the room before
+              if d < entryT
+                d = entryT
               end if
               ny = m.roomFloorNy[room]
               m.traceSurface = BGE.RoomSurfaceKind.floor
@@ -913,8 +926,8 @@ namespace BGE
           if denom > 0 and not m.roomSky[room]
             d = (m.roomCeilingH0[room] + gx * ox + gz * oz - oy) / denom
             if d <= exitT
-              if d < 0
-                d = 0.0
+              if d < entryT
+                d = entryT
               end if
               ny = m.roomCeilingNy[room]
               m.traceSurface = BGE.RoomSurfaceKind.ceiling
@@ -971,22 +984,36 @@ namespace BGE
             if target <> room
               seg = segments[s]
               if dx * seg.normalX + dz * seg.normalZ < 0
-                if y >= m.segmentOpenBottom[s] and y <= m.segmentOpenTop[s]
-                  qx = seg.bx - seg.ax
-                  qz = seg.bz - seg.az
-                  denom = dx * qz - dz * qx
-                  if denom <> 0
-                    wx = seg.ax - ox
-                    wz = seg.az - oz
-                    u = (wx * dz - wz * dx) / denom
-                    t = (wx * qz - wz * qx) / denom
-                    if u >= -0.001 and u <= 1.001 and abs(t - exitT) < tolerance
+                qx = seg.bx - seg.ax
+                qz = seg.bz - seg.az
+                denom = dx * qz - dz * qx
+                if denom <> 0
+                  wx = seg.ax - ox
+                  wz = seg.az - oz
+                  u = (wx * dz - wz * dx) / denom
+                  t = (wx * qz - wz * qx) / denom
+                  if u >= -0.001 and u <= 1.001 and abs(t - exitT) < tolerance
+                    openBottom = m.segmentOpenBottom[s]
+                    openTop = m.segmentOpenTop[s]
+                    if m.hasSlopes
+                      ' a sloped floor or ceiling tilts the opening: its heights where the line crosses
+                      if u < 0
+                        u = 0.0
+                      else if u > 1
+                        u = 1.0
+                      end if
+                      openBottom = openBottom + (m.segmentOpenBottomB[s] - openBottom) * u
+                      if openTop < 1.0e29
+                        openTop = openTop + (m.segmentOpenTopB[s] - openTop) * u
+                      end if
+                    end if
+                    if y >= openBottom and y <= openTop
                       ' a pane stops it within its heights (an uncapped one's reach the taller
                       ' room's walls, as addGlass() builds it); above, the opening is open air
                       paneHolds = false
                       if stopsAtGlass
                         if glazed[s]
-                          paneTop = m.segmentOpenTop[s]
+                          paneTop = openTop
                           if paneTop > 1.0e29
                             paneTop = BGE.Math.Max(m.roomCeiling[room], m.roomCeiling[target])
                           end if
@@ -1042,6 +1069,10 @@ namespace BGE
           return exitT
         end if
         room = nextRoom
+        entryT = exitT
+        if entryT < 0
+          entryT = 0.0
+        end if
       end for
       ' not reached: the last hop is a wall
       return maxDistance
@@ -1260,16 +1291,6 @@ namespace BGE
         edgeOptions.push(options)
         m.roomReversed.push(area < 0)
         m.pushPlanes(room, n)
-        if invalid <> room.slopeEdge
-          ' the low edge's index in the clockwise outline
-          if area < 0
-            m.roomSlopeEdge.push((2 * n - 2 - room.slopeEdge) mod n)
-          else
-            m.roomSlopeEdge.push(room.slopeEdge)
-          end if
-        else
-          m.roomSlopeEdge.push(-1)
-        end if
         m.roomSky.push(room.sky ?? false) ' nullish-ok: level build
         m.roomWallLow.push(room.ceiling)
         m.roomWallHigh.push(room.ceiling)
