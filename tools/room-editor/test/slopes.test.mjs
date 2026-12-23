@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { Doc } from '../app/doc.mjs';
 import * as ops from '../app/ops.mjs';
 import { planesOf, storeyRooms, roomBelow, edgeSide, lowestFloor } from '../app/geometry.mjs';
-import { buildPieces, findOpenings, pickPiece } from '../app/walls.mjs';
+import { buildPieces, findOpenings, pickPiece, wallPieces } from '../app/walls.mjs';
 import { copySelection, pasteClip } from '../app/clipboard.mjs';
 import { validateLevel } from '../../rooms/validate.mjs';
 
@@ -302,4 +302,11 @@ test('a slope or a room beyond needs an edge of the open outline, and a room wit
   const flat = ops.newLevel();
   flat.rooms[0].outline = [[0, 0], [2, 0], [4, 0]];
   assert.throws(() => ops.setSlopeEdge(flat, 0, 0), /no area/);
+});
+
+test('preview: a sky room\'s wallTop crossing a sloped opening\'s top cuts the wall there', () => {
+  // the neighbour's ceiling runs from 4 to 6 along the edge; the wall stops at 5
+  const top = (t) => 4 + t / 2;
+  const pieces = wallPieces([{ from: 0, to: 4, bottom: 0, top, uncapped: true }], 4, 0, 5);
+  assert.deepEqual(pieces, [{ from: 0, to: 2, bottom: 4, top: 5, bottomB: 5, topB: 5 }]);
 });

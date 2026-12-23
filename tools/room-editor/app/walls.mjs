@@ -172,6 +172,28 @@ export function wallPieces(openings, length, floor, wallTop) {
       cuts.add(cut);
     }
   }
+  // where wallTop or one opening's heights cross another's (an uncapped top meets the next
+  // bottom), each run between cuts having straight heights to draw
+  const first = [...cuts].sort((p, q) => p - q);
+  for (let i = 0; i + 1 < first.length; i++) {
+    const [from, to] = [first[i], first[i + 1]];
+    const mid = (from + to) / 2;
+    const lines = [wallTop];
+    for (const o of openings) {
+      if (o.from <= mid && o.to >= mid) {
+        lines.push(o.bottom, o.top);
+      }
+    }
+    for (let j = 0; j < lines.length; j++) {
+      for (let k = j + 1; k < lines.length; k++) {
+        const d0 = at(lines[j], from) - at(lines[k], from);
+        const d1 = at(lines[j], to) - at(lines[k], to);
+        if (d0 * d1 < 0 && Number.isFinite(d0) && Number.isFinite(d1)) {
+          cuts.add(from + ((to - from) * d0) / (d0 - d1));
+        }
+      }
+    }
+  }
   const xs = [...cuts].sort((p, q) => p - q);
   const pieces = [];
   for (let i = 0; i + 1 < xs.length; i++) {
