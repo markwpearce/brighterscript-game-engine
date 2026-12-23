@@ -157,8 +157,9 @@ toward Left or Right doesn't move focus off the widget. The browser controller p
 sends no direction buttons, so the focus manager adjusts the widget for it: a push hands the
 widget one Left or Right press, and holding the push repeats it every `analogListRepeatDelay`
 seconds (0.5 by default). An expanded popup `Select` and the `Keyboard` get Up and Down that
-way too. While the page's d-pad or arrow keys are held, the stick is ignored, since those send
-button presses of their own.
+way too. While the page's d-pad or arrow keys are held, its left stick (`"1"`) is ignored, since
+those send button presses of their own. A stick already pushed when the first widgets appear (say,
+walking as a pause menu opens) does nothing until it's let go.
 
 A custom widget that handles a direction in `handleInput()` should override
 `consumesDirection(horizontal)` to return true for that axis, so a stick push doesn't move focus
