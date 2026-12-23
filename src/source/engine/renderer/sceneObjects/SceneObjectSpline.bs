@@ -16,9 +16,14 @@ namespace BGE
     drawable as DrawableSpline
 
     protected worldCurve as BGE.Math.Vector[] = []
+    ' the drawable's geometryVersion worldCurve was built from
+    private worldCurveVersion as integer = -1
     private worldSphere as BGE.Math.BoundingSphere = invalid
     ' x, y, depth for each curve point; depth is PROJECTED_BEHIND_CAMERA_DEPTH if it won't project
+    ' (filled by projectCanvasCurve(), for subclasses that need every point's depth)
     protected canvasCurve as float[] = []
+    ' x1, y1, x2, y2 for each piece to draw, cut at a Camera3d's near plane
+    private canvasPieces as float[] = []
 
     sub new(name as string, drawableObj as DrawableSpline)
       super(name, drawableObj, BGE.SceneObjectType.Spline)
@@ -29,6 +34,7 @@ namespace BGE
     protected override function updateWorldPosition(drawMode as SceneObjectDrawMode) as boolean
       m.worldPosition = m.drawable.getWorldPosition()
       m.worldSphere = invalid
+      m.worldCurveVersion = m.drawable.geometryVersion
       m.worldCurve = []
       for each point in m.drawable.getCurvePoints()
         m.worldCurve.push(BGE.Math.Matrix44.multVecMatrix(point, m.transformationMatrix))
@@ -68,10 +74,43 @@ namespace BGE
       return BGE.Math.midPointBetweenPoints(bounds[0], bounds[1])
     end function
 
+    ' Rebuilds the world curve if the points changed after update() placed it, e.g. setPoints()
+    ' before draw()
+    protected sub refreshWorldCurve(drawMode as SceneObjectDrawMode)
+      if m.worldCurveVersion <> m.drawable.geometryVersion
+        m.updateWorldPosition(drawMode)
+      end if
+    end sub
+
     protected override function findCanvasPosition(rendererObj as Renderer, drawMode as SceneObjectDrawMode) as boolean
+      m.refreshWorldCurve(drawMode)
+      pieces = m.canvasPieces
+      if rendererObj.camera.isPerspective()
+        ' each piece cut at the near plane, so one reaching behind the eye keeps its visible part
+        (rendererObj.camera as Camera3d).projectPolylineCutAtNear(m.worldCurve, pieces)
+        return true
+      end if
+      pieces.Clear()
+      lastPoint = invalid
+      for each point in m.worldCurve
+        canvasPoint = rendererObj.worldPointToCanvasPoint(point)
+        if invalid <> canvasPoint and invalid <> lastPoint
+          pieces.push(lastPoint.x)
+          pieces.push(lastPoint.y)
+          pieces.push(canvasPoint.x)
+          pieces.push(canvasPoint.y)
+        end if
+        lastPoint = canvasPoint
+      end for
+      return true
+    end function
+
+    ' Fills canvasCurve with x, y, depth for each curve point; depth is
+    ' PROJECTED_BEHIND_CAMERA_DEPTH where a point won't project
+    protected sub projectCanvasCurve(rendererObj as Renderer)
       if rendererObj.camera.isPerspective()
         (rendererObj.camera as Camera3d).projectPointsWithDepth(m.worldCurve, m.canvasCurve, true)
-        return true
+        return
       end if
       m.canvasCurve.Clear()
       for each point in m.worldCurve
@@ -86,18 +125,14 @@ namespace BGE
           m.canvasCurve.push(0)
         end if
       end for
-      return true
-    end function
+    end sub
 
     protected override function performDraw(rendererObj as BGE.Renderer, drawMode as SceneObjectDrawMode) as boolean
       rgba = BGE.RendererHelpers.applyAlphaFade(m.drawable.getFillColorRGBA(), m.distanceFadeAlpha)
-      curve = m.canvasCurve
+      pieces = m.canvasPieces
       didDrawAny = false
-      for i = 3 to curve.count() - 3 step 3
-        ' a piece with an end behind the camera is left out
-        if curve[i - 1] <> BGE.PROJECTED_BEHIND_CAMERA_DEPTH and curve[i + 2] <> BGE.PROJECTED_BEHIND_CAMERA_DEPTH
-          didDrawAny = rendererObj.drawLine(curve[i - 3], curve[i - 2], curve[i], curve[i + 1], rgba) or didDrawAny
-        end if
+      for i = 0 to pieces.count() - 4 step 4
+        didDrawAny = rendererObj.drawLine(pieces[i], pieces[i + 1], pieces[i + 2], pieces[i + 3], rgba) or didDrawAny
       end for
       return didDrawAny
     end function

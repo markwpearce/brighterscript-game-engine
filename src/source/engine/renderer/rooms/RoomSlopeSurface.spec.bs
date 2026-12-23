@@ -1,0 +1,382 @@
+import "RoomLevel.bs"
+import "RoomsView.bs"
+import "RoomSlopeSurface.bs"
+import "../cameras/Camera3d.bs"
+import "../../../math/vector.bs"
+import "pkg:/source/testing/PixelReadback.spec.bs"
+
+namespace tests
+
+  ' Ramps 1000 long under a 600 ceiling; the eye looks down -z, 90 degrees across 1280 x 720.
+  @suite("BGE.RoomSlopeSurface")
+  class RoomSlopeSurfaceTests extends rooibos.BaseTestSuite
+
+    private camera as BGE.Camera3d
+    private target as roBitmap
+    private tile as roRegion
+
+    protected override sub beforeEach()
+      m.camera = new BGE.Camera3d()
+      m.camera.setFrameSize(1280, 720)
+      m.camera.fieldOfViewDegrees = 90
+      m.camera.maxDrawDistance = 2000
+      ' the simulator caps the draw distance at 900, short of the far walls (~1000 ahead)
+      m.camera.capsDrawDistanceForDevice = false
+      m.camera.drawDistanceTransitionSeconds = 0
+      m.camera.drawDistanceFadeFraction = 0
+      m.camera.orientation = BGE.Math.VectorOps.create(0, 0, -1)
+      m.target = CreateObject("roBitmap", {width: 1280, height: 720, alphaEnable: true})
+      bitmap = CreateObject("roBitmap", {width: 16, height: 16, alphaEnable: false})
+      bitmap.Clear(&hFF0000FF)
+      m.tile = CreateObject("roRegion", bitmap, 0, 0, 16, 16)
+    end sub
+
+    protected override sub afterEach()
+      m.target = invalid
+      m.tile = invalid
+    end sub
+
+    ' A ramp from x0 to x1 and z 0 to -1000, rising 200 from edge slopeEdge.
+    private function ramp(x0 as float, x1 as float, slopeEdge as integer) as BGE.Room
+      return {
+        outline: [
+          BGE.Math.VectorOps.create(x0, 0, 0)
+          BGE.Math.VectorOps.create(x1, 0, 0)
+          BGE.Math.VectorOps.create(x1, 0, -1000)
+          BGE.Math.VectorOps.create(x0, 0, -1000)
+        ],
+        floor: 0,
+        ceiling: 600,
+        floorTo: 200,
+        slopeEdge: slopeEdge,
+        wallTexture: "stone",
+        floorTexture: "floor"
+      } as BGE.Room
+    end function
+
+    ' Walks the level from the eye and draws the ramp's (room 0's) first visit, recording spans
+    ' (its ceiling instead with ceiling; in the surface's current frame unless newFrame).
+    private function draw(room as BGE.Room, eye as BGE.Math.Vector, surface = invalid as dynamic, ceiling = false as boolean, newFrame = true as boolean) as BGE.RoomSlopeSurface
+      m.camera.position = eye
+      m.camera.computeWorldToCameraMatrix()
+      level = new BGE.RoomLevel([room])
+      view = new BGE.RoomsView(level)
+      m.assertTrue(view.update(m.camera, 8))
+      m.assertTrue(view.visitCount > 0)
+      if invalid = surface
+        surface = new BGE.RoomSlopeSurface()
+      end if
+      surface.recordSpans = true
+      if newFrame
+        surface.beginFrame()
+      end if
+      draws = surface.drawRoom(m.target, view, 0, 0, m.camera, ceiling, m.tile, 64, &hFFFFFFFF, 1.0e30, 4, true)
+      m.assertTrue(draws > 0)
+      return surface
+    end function
+
+    ' rendererTest's ramp (32 units a metre): 4 m wide, rising 4 m over 10 m north from its foot
+    ' (z = 0), where it opens onto a hall. Draws the ramp's floor's visit (its ceiling, rising
+    ' with the floor, with ceiling) as Medium quality does; with skyHall the hall is open sky
+    private sub drawRampOffHall(ceiling = false as boolean, skyHall = false as boolean)
+      ramp = {
+        outline: [
+          BGE.Math.VectorOps.create(-64, 0, 0)
+          BGE.Math.VectorOps.create(64, 0, 0)
+          BGE.Math.VectorOps.create(64, 0, -320)
+          BGE.Math.VectorOps.create(-64, 0, -320)
+        ],
+        floor: 0,
+        ceiling: 240,
+        floorTo: 128,
+        ceilingTo: 368,
+        slopeEdge: 0,
+        wallTexture: "stone",
+        floorTexture: "floor"
+      } as BGE.Room
+      hall = {
+        outline: [
+          BGE.Math.VectorOps.create(-256, 0, 320)
+          BGE.Math.VectorOps.create(256, 0, 320)
+          BGE.Math.VectorOps.create(256, 0, 0)
+          BGE.Math.VectorOps.create(-256, 0, 0)
+        ],
+        floor: 0,
+        ceiling: 112,
+        sky: skyHall,
+        wallTexture: "stone",
+        floorTexture: "floor"
+      } as BGE.Room
+      level = new BGE.RoomLevel([ramp, hall])
+      view = new BGE.RoomsView(level)
+      m.assertTrue(view.update(m.camera, 8))
+      v = -1
+      for i = 0 to view.visitCount - 1
+        if view.visitRoom[i] = 0
+          v = i
+        end if
+      end for
+      m.assertTrue(v >= 0, "the ramp is visited")
+      surface = new BGE.RoomSlopeSurface()
+      m.target.Clear(&h00000000)
+      m.assertTrue(surface.drawRoom(m.target, view, v, 0, m.camera, ceiling, m.tile, 64, &hFFFFFFFF, 1.0e30, 4, true, 1.06) > 0)
+      m.target.Finish()
+    end sub
+
+    ' Where world point (x, y, z) lands on the canvas: [x, y], or invalid behind the eye.
+    private function project(x as float, y as float, z as float) as dynamic
+      mat = m.camera.worldToCamera
+      focal = m.camera.getFocalLength()
+      cx = x * mat[0][0] + y * mat[1][0] + z * mat[2][0] + mat[3][0]
+      cy = x * mat[0][1] + y * mat[1][1] + z * mat[2][1] + mat[3][1]
+      d = -(x * mat[0][2] + y * mat[1][2] + z * mat[2][2] + mat[3][2])
+      if d <= 1
+        return invalid
+      end if
+      return [cint(640 + focal * cx / d), cint(m.camera.getPrincipalY() - focal * cy / d)]
+    end function
+
+    private sub assertNear(expected as float, actual as float, tolerance as float)
+      m.assertTrue(abs(expected - actual) <= tolerance, `expected ${expected} but got ${actual}`)
+    end sub
+
+    @describe("ramps")
+    @it("draws level spans looking straight up a ramp")
+    function _()
+      surface = m.draw(m.ramp(-200, 200, 0), BGE.Math.VectorOps.create(0, 100, -10))
+      m.assertTrue(surface.spanDraws > 10)
+      for j = 0 to surface.spans.count() - 1 step 9
+        m.assertNear(0, surface.spans[j + 2], 0.01)
+      end for
+      ' the far end's foot: 360 - 640 * (200 - 100) / 990 = 295.35. Its width reaches the ramp's
+      ' 400 at the span's near row (4 px down, 299.35: (360 - 299.35) d / 640 = 0.2 (d + 10) - 100,
+      ' d = 931.3): 2 * 640 * 200 / 931.3 = 274.9, + 4 px each side, + the texels rounding out
+      ' at each end (under a texel, 2.8 px, each)
+      ' The first span starts a strip's width (8 px here) above it, walls meeting there
+      m.assertNear(295.35 - 8, surface.spans[1], 1)
+      m.assertNear(289.1, surface.spans[7] * surface.spans[3], 2)
+    end function
+
+    @it("tilts the spans on a ramp rising across the view")
+    function _()
+      ' rising towards +x from the west edge (edge 3), slope 200 / 1000: one depth runs up and
+      ' right on screen, atan(0.2) = 11.31 degrees
+      surface = m.draw(m.ramp(-500, 500, 3), BGE.Math.VectorOps.create(0, 200, -100))
+      m.assertTrue(surface.spanDraws > 10)
+      for j = 0 to surface.spans.count() - 1 step 9
+        m.assertNear(11.31, surface.spans[j + 2], 0.05)
+        ' every span reads inside the turned bitmap
+        side = surface.turnedSize(0)
+        m.assertTrue(side > 0)
+        m.assertTrue(surface.spans[j + 5] >= 0 and surface.spans[j + 6] >= 0, "region starts inside")
+        m.assertTrue(surface.spans[j + 5] + surface.spans[j + 7] <= side, "region ends inside across")
+        m.assertTrue(surface.spans[j + 6] + surface.spans[j + 8] <= side, "region ends inside down")
+      end for
+    end function
+
+    @it("reads the turned bitmap far rows first, top of the screen down")
+    function _()
+      surface = m.draw(m.ramp(-200, 200, 0), BGE.Math.VectorOps.create(0, 100, -10))
+      spans = surface.spans
+      for j = 9 to spans.count() - 1 step 9
+        m.assertTrue(spans[j + 1] >= spans[j - 9 + 1], "spans go down the screen")
+        m.assertTrue(spans[j + 6] >= spans[j - 9 + 6], "and down the bitmap")
+      end for
+    end function
+
+    @it("paints the foot of a ramp seen through its opening at an angle, up to the opening")
+    function _()
+      ' rendererTest's ramp (32 units a metre): 4 m wide, rising 4 m over 10 m north from its
+      ' foot (z = 0), joined there to a hall. The eye stands in the hall 8 m back, turned 15
+      ' degrees, so the opening's crossing runs nearly along the spans; Medium's bands
+      m.camera.position = BGE.Math.VectorOps.create(-40, 51, 256)
+      look = BGE.Math.VectorOps.create(0.259, -0.052, -0.966)
+      BGE.Math.VectorOps.normalize(look)
+      m.camera.orientation = look
+      m.camera.computeWorldToCameraMatrix()
+      m.drawRampOffHall()
+      ' just in from the foot, all the way across: every point painted
+      pixels = tests.pixelSource(m.target)
+      checked = 0
+      missed = ""
+      for x = -60 to 60 step 2
+        at = m.project(x, 0.4, -1)
+        ' a pixel up the screen: onto the ramp past the foot's row
+        px = at[0]
+        py = at[1] - 1
+        if px >= 0 and px < 1280 and py >= 0 and py < 720
+          bytes = pixels.GetByteArray(px, py, 1, 1)
+          if bytes[3] = 0
+            missed += ` ${x}@${px},${py}`
+          end if
+          checked++
+        end if
+      end for
+      m.assertEqual("", missed, "unpainted (x@px,py)")
+      m.assertTrue(checked > 30, "enough of the foot is on screen")
+    end function
+
+    @it("stops at the foot of a ramp seen from up it, the hall beyond drawn first")
+    function _()
+      ' near the top, looking back down at the foot, turned 15 degrees
+      m.camera.position = BGE.Math.VectorOps.create(20, 179, -280)
+      look = BGE.Math.VectorOps.create(-0.259, -0.3, 0.966)
+      BGE.Math.VectorOps.normalize(look)
+      m.camera.orientation = look
+      m.camera.computeWorldToCameraMatrix()
+      m.drawRampOffHall()
+      ' the hall floor just past the foot, three pixels up the screen from it: left alone
+      pixels = tests.pixelSource(m.target)
+      checked = 0
+      painted = ""
+      for x = -56 to 56 step 2
+        at = m.project(x, 0, 0)
+        px = at[0]
+        py = at[1] - 3
+        if px >= 0 and px < 1280 and py >= 0 and py < 720
+          bytes = pixels.GetByteArray(px, py, 1, 1)
+          if bytes[3] > 0
+            painted += ` ${x}@${px},${py}`
+          end if
+          checked++
+        end if
+      end for
+      m.assertEqual("", painted, "painted past the foot (x@px,py)")
+      m.assertTrue(checked > 30, "enough of the foot is on screen")
+    end function
+
+    @it("stops a ceiling at the foot of a ramp seen from a sky room below, nothing beyond to cover it")
+    function _()
+      ' in the hall, open to the sky with walls lower than the ramp's ceiling, looking up at
+      ' the ceiling's foot edge against the sky, turned 15 degrees
+      m.camera.position = BGE.Math.VectorOps.create(-40, 51, 256)
+      look = BGE.Math.VectorOps.create(0.259, 0.5, -0.83)
+      BGE.Math.VectorOps.normalize(look)
+      m.camera.orientation = look
+      m.camera.computeWorldToCameraMatrix()
+      m.drawRampOffHall(true, true)
+      ' the sky just past the ceiling's foot edge, three pixels up the screen from it: left alone
+      pixels = tests.pixelSource(m.target)
+      checked = 0
+      painted = ""
+      for x = -56 to 56 step 2
+        at = m.project(x, 240, 0)
+        if invalid <> at
+          px = at[0]
+          py = at[1] - 3
+          if px >= 0 and px < 1280 and py >= 0 and py < 720
+            bytes = pixels.GetByteArray(px, py, 1, 1)
+            if bytes[3] > 0
+              painted += ` ${x}@${px},${py}`
+            end if
+            checked++
+          end if
+        end if
+      end for
+      m.assertEqual("", painted, "painted past the foot (x@px,py)")
+      m.assertTrue(checked > 30, "enough of the foot is on screen")
+    end function
+
+    @it("builds the turned bitmap once while the view holds")
+    function _()
+      eye = BGE.Math.VectorOps.create(0, 100, -10)
+      surface = m.draw(m.ramp(-200, 200, 0), eye)
+      m.assertEqual(1, surface.textureBuilds)
+      m.draw(m.ramp(-200, 200, 0), eye, surface)
+      m.assertEqual(0, surface.textureBuilds)
+    end function
+
+    @describe("bitmaps")
+    @it("keeps a surface's bitmaps while it draws within idleFrames")
+    function _()
+      eye = BGE.Math.VectorOps.create(0, 100, -10)
+      surface = new BGE.RoomSlopeSurface()
+      surface.idleFrames = 2
+      m.draw(m.ramp(-200, 200, 0), eye, surface)
+      held = surface.heldBytes
+      m.assertTrue(held > 0)
+      surface.beginFrame()
+      m.draw(m.ramp(-200, 200, 0), eye, surface)
+      m.assertEqual(0, surface.textureBuilds)
+      m.assertEqual(held, surface.heldBytes)
+    end function
+
+    @it("lets go of a surface not drawn for idleFrames, and makes it again on its next draw")
+    function _()
+      eye = BGE.Math.VectorOps.create(0, 100, -10)
+      surface = new BGE.RoomSlopeSurface()
+      surface.idleFrames = 2
+      m.draw(m.ramp(-200, 200, 0), eye, surface)
+      side = surface.turnedSize(0)
+      held = surface.heldBytes
+      surface.beginFrame()
+      surface.beginFrame()
+      m.assertEqual(side, surface.turnedSize(0), "two frames undrawn: kept")
+      surface.beginFrame()
+      m.assertEqual(0, surface.turnedSize(0), "three: let go")
+      m.assertEqual(0, surface.heldBytes)
+      m.draw(m.ramp(-200, 200, 0), eye, surface)
+      m.assertEqual(1, surface.textureBuilds)
+      m.assertEqual(side, surface.turnedSize(0))
+      m.assertEqual(held, surface.heldBytes)
+    end function
+
+    @it("over byteBudget, lets go of the least recently drawn surface, never a recent one")
+    function _()
+      eye = BGE.Math.VectorOps.create(0, 100, -10)
+      room = m.ramp(-200, 200, 0)
+      ' low enough to show: a 600 ceiling is above the frame from here
+      room.ceiling = 300
+      room.ceilingTo = 400
+      surface = new BGE.RoomSlopeSurface()
+      surface.byteBudget = 1
+      surface.budgetGraceFrames = 1
+      ' floor and ceiling in one frame: both kept, though over budget
+      m.draw(room, eye, surface)
+      m.draw(room, eye, surface, true, false)
+      m.assertTrue(surface.turnedSize(0) > 0)
+      m.assertTrue(surface.turnedSize(0, true) > 0)
+      ' the floor drew a frame ago: still kept
+      m.draw(room, eye, surface, true)
+      m.assertTrue(surface.turnedSize(0) > 0)
+      ' two frames ago: let go
+      m.draw(room, eye, surface, true)
+      m.assertEqual(0, surface.turnedSize(0))
+      m.assertTrue(surface.turnedSize(0, true) > 0)
+      ' drawn again: made again, and the ceiling (drawn this frame) kept
+      m.draw(room, eye, surface, false, false)
+      m.assertEqual(1, surface.textureBuilds)
+      m.assertTrue(surface.turnedSize(0) > 0)
+      m.assertTrue(surface.turnedSize(0, true) > 0)
+    end function
+
+    @it("over byteBudget, keeps a surface drawn within budgetGraceFrames")
+    function _()
+      eye = BGE.Math.VectorOps.create(0, 100, -10)
+      room = m.ramp(-200, 200, 0)
+      room.ceiling = 300
+      room.ceilingTo = 400
+      surface = new BGE.RoomSlopeSurface()
+      surface.byteBudget = 1
+      surface.budgetGraceFrames = 3
+      m.draw(room, eye, surface)
+      ' only the ceiling draws from here on: the floor is kept for 3 frames, then let go
+      m.draw(room, eye, surface, true)
+      m.draw(room, eye, surface, true)
+      m.draw(room, eye, surface, true)
+      m.assertTrue(surface.turnedSize(0) > 0, "3 frames undrawn: kept")
+      m.draw(room, eye, surface, true)
+      m.assertEqual(0, surface.turnedSize(0), "4: let go")
+    end function
+
+    @it("clear() lets go of every surface")
+    function _()
+      surface = m.draw(m.ramp(-200, 200, 0), BGE.Math.VectorOps.create(0, 100, -10))
+      surface.clear()
+      m.assertEqual(0, surface.heldBytes)
+      m.assertEqual(0, surface.turnedSize(0))
+    end function
+
+  end class
+
+end namespace

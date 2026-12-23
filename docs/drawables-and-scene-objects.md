@@ -97,6 +97,18 @@ if the name is taken or the rate isn't above 0. `playAnimation(name, restart = f
 to an animation; calling it again with the one already playing keeps its place. Until
 `playAnimation` is called, a sprite shows a still cell (`index`, 0 by default).
 
+Several copies of a sprite animate in step. Set `randomStartFrame` to start each looping animation
+(`Loop` or `PingPong`) at a random point instead:
+
+```brighterscript
+coin = m.addSprite("coin", m.game.getBitmap("coin"), 32, 32, {randomStartFrame: true})
+coin.addAnimation("spin", {startFrame: 0, frameCount: 8}, 10)
+coin.playAnimation("spin")
+```
+
+`Forward` and `Reverse` animations, and `playAnimation(name, true)`, still start from their first
+frame.
+
 ## Rectangles
 
 `DrawableRectangle` is the primitive to reach for when you want a solid block of color - a paddle, a
@@ -487,9 +499,12 @@ If you change `points` or another field in place instead, call `invalidateGeomet
 things along it. `BGE.Math.splinePoints()` does the same with no drawable, and
 `BGE.Math.catmullRomPoint()`/`bezierPoint()` give a single point.
 
-With a `Camera3d`, any piece with an end behind the camera isn't drawn. The curve is depth sorted
-as a whole by its centre, so something passing through a long curve is wholly in front of it or
-behind it.
+With a `Camera3d`, each piece is cut where model faces are, the focal length / 64 in front of the
+eye (10 units at the default 90° field of view on a 1280 wide canvas, more when zoomed). A curve
+running past the camera keeps its visible part and drops only what's nearer than that, so a piece
+wholly that close isn't drawn. A `DrawableLine` is cut the same way. The curve is depth sorted as a
+whole by its centre, so something passing through a long curve is wholly in front of it or behind
+it.
 
 ### An image along a curve (`DrawableSplineImage`)
 
@@ -519,7 +534,8 @@ The other fields, `setPoints()` and `invalidateGeometry()` work as they do for `
 repeat of the image needs at least one, so avoid tiling a very short image along a long curve.
 
 With a `Camera3d` the strip always faces the camera and gets thinner with distance. It can't lie flat
-on the ground like a road. Neighbouring slices overlap a little to hide the gaps at bends, which shows
+on the ground like a road. Its slices aren't cut like a `DrawableSpline`'s pieces: one with an end
+behind the camera, or very close in front of it, isn't drawn. Neighbouring slices overlap a little to hide the gaps at bends, which shows
 if the image or `alpha` is see-through. Bends tighter than the strip is thick look rough.
 
 ## Text
@@ -1655,6 +1671,10 @@ from `outline[i]` to `outline[i + 1]`) you can force a wall (`{solid: true}`) or
 opening to a window (`{openingBottom: 60, openingTop: 140}`, on both sides), glazed with
 `glassTexture` (see [Room Levels](/room-levels#glass)).
 
+**Sloped rooms.** A room may add `slopeEdge`, `floorTo` and `ceilingTo` for a sloped floor and
+ceiling (see [Room Levels](/room-levels#slopes)); `getRoomFloor()`/`getRoomCeiling()` then give its
+lowest floor and highest ceiling, and `getFloorAt()`/`getCeilingAt()` the height at a point.
+
 **Outdoor rooms.** A `sky: true` room draws no ceiling, so a skybox shows, and its `ceiling` is
 the height of the walls round it. That height still decides which rooms it joins (only one
 whose floor is below it; an edge narrowed to a window may still put the window above it), but
@@ -1699,7 +1719,9 @@ ordinary opening, with the building's outside wall drawn above it.
 with the highest floor at or below it; pass last frame's room as the hint, which is taken while
 the point is between its floor and ceiling, or for a sky room above its walls too, up to the
 lowest floor of any room overlapping it in plan), `getRoomFloor(room)`
-and `getRoomCeiling(room)`. Replace the rooms with `setRooms()` (it joins them again, so do it
+and `getRoomCeiling(room)` (the room's lowest floor and highest ceiling), and, for rooms with a
+sloped floor or ceiling, `getFloorAt(room, x, z)`, `getCeilingAt(room, x, z)` and
+`isRoomSloped(room)` (see [Room Levels](/room-levels#slopes)). Replace the rooms with `setRooms()` (it joins them again, so do it
 while loading).
 
 **How it draws.** Each frame the camera moves, `BGE.RoomsView` starts in the camera's room (the

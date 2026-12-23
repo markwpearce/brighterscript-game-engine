@@ -245,6 +245,10 @@ openings that body fits, judged as `moveAndSlide()` judges them:
   body fits, so a big area split into convex pieces isn't full of narrow gaps;
 - rooms in the body's `blockedRooms` are never entered.
 
+Openings are judged at both ends: with sloped floors or ceilings an opening's sill and lintel
+differ along it, and the body fits only if it fits at both ends (an opening that fits at one end
+only counts as closed). A walker's waypoints lie on the floor, slopes included.
+
 ```brighterscript
 path = m.roomNav.findPath(m.body, player.position, {targetRoom: player.room})
 ```

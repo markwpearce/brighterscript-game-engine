@@ -5,6 +5,7 @@ import * as ops from '../app/ops.mjs';
 import { roomAt, edgeAt, vertexAt, insideConvex, storeyRooms, snapValue } from '../app/geometry.mjs';
 import { buildPieces, wallPieces } from '../app/walls.mjs';
 import { validateLevel } from '../../rooms/validate.mjs';
+import { formatLevel } from '../../rooms/format.mjs';
 
 const ok = (data) => assert.deepEqual(validateLevel(data).errors, []);
 
@@ -274,4 +275,19 @@ test('walls: a sky room has no ceiling and two sky rooms open all the way up', (
   const ceilings = buildPieces(data).meshes.some((m) => m.normals.some((n, i) => i % 3 === 1 && n === -1));
   assert.equal(ceilings, false);
   assert.ok(Math.abs(wallArea(data) - 72) < 1e-6);
+});
+
+test('a sloped room keeps slopeEdge, floorTo and ceilingTo through the doc and a save', () => {
+  const data = ops.newLevel();
+  Object.assign(data.rooms[0], { slopeEdge: 0, floorTo: 1, ceilingTo: 4 });
+  ok(data);
+  const doc = new Doc(data);
+  // an edit elsewhere, an undo and a redo
+  doc.apply('add', (d) => ops.addRoom(d, [40, 0, 44, -4]));
+  doc.undo();
+  doc.redo();
+  const saved = JSON.parse(formatLevel(doc.data));
+  const { slopeEdge, floorTo, ceilingTo } = saved.rooms[0];
+  assert.deepEqual({ slopeEdge, floorTo, ceilingTo }, { slopeEdge: 0, floorTo: 1, ceilingTo: 4 });
+  assert.deepEqual(doc.errors, []);
 });

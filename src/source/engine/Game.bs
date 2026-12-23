@@ -17,6 +17,7 @@ import "colliders/RaycastResult.bs"
 import "controller/ControllerRegistry.bs"
 import "controller/ControllerServer.bs"
 import "controller/ControlMap.bs"
+import "controller/SimulatorMouse.bs"
 import "debug/DebugOptions.bs"
 import "debug/DebugToggle.bs"
 import "debug/FpsDisplay.bs"
@@ -190,6 +191,7 @@ namespace BGE
     private controllerPort as roMessagePort = CreateObject("roMessagePort")
     private controllerServer as BGE.Controller.ControllerServer = invalid
     private controllerRegistry as BGE.Controller.ControllerRegistry = new BGE.Controller.ControllerRegistry()
+    private simulatorMouse as BGE.Controller.SimulatorMouse = invalid
     private controllerConnectionPlayers = {} ' connectionId -> playerIndex
     ' connectionId -> ControllerProbe, answered once this frame is on screen (see answerControllerProbes())
     private controllerProbes = {}
@@ -387,6 +389,7 @@ namespace BGE
       ' Set up the input port
       m.ecpInput.SetMessagePort(m.ecpInputPort)
       m.controls = new BGE.Controller.ControlMap(m.controllerRegistry)
+      m.simulatorMouse = new BGE.Controller.SimulatorMouse(m.controllerRegistry, m.controls)
 
       ' Register all fonts in package
       m.setUpFonts()
@@ -566,13 +569,20 @@ namespace BGE
         ecpMsg = m.ecpInputPort.GetMessage()
         while screenMsg <> invalid
           eventKind = BGE.ControlEventKind.button
+          isMouseEvent = false
           if type(screenMsg) = "roUniversalControlEvent"
+            isMouseEvent = m.simulatorMouse.takeMouseEvent(screenMsg.GetRemoteID(), screenMsg.GetInt())
             eventKind = BGE.getControlEventKind(screenMsg.GetInt(), screenMsg.GetChar())
           end if
-          if eventKind = BGE.ControlEventKind.charPress
-            m.keyboardCharsThisFrame.Push(screenMsg.GetChar())
+          if isMouseEvent
+            ' reaches the game through drainControllerInput()
+          else if eventKind = BGE.ControlEventKind.charPress
+            if not m.simulatorMouse.takeCharacter(screenMsg.GetChar(), true)
+              m.keyboardCharsThisFrame.Push(screenMsg.GetChar())
+            end if
           else if eventKind = BGE.ControlEventKind.charRelease
             ' only the press reaches onECPKeyboard()
+            m.simulatorMouse.takeCharacter(screenMsg.GetChar(), false)
           else if type(screenMsg) = "roUniversalControlEvent"
             universalControlEvents.Push(screenMsg as roUniversalControlEvent)
             m.trackRemoteHeldButton((screenMsg as roUniversalControlEvent).GetRemoteID(), screenMsg.GetInt())
@@ -872,11 +882,42 @@ namespace BGE
       return inputs
     end function
 
+    ' Adds a press or release GameInput for each of a controller's changed buttons.
+    private sub pushChangedControllerButtons(inputs as GameInput[], playerIndex as integer, changed as string[])
+      for each buttonName in changed
+        ' Read the sanitized/coerced state back from the registry rather than
+        ' the raw, untrusted `buttons` payload directly.
+        code = BGE.CONTROLLER_BUTTON_CODE_RELEASE_BASE
+        if m.controllerRegistry.isButtonHeld(playerIndex, buttonName)
+          code = BGE.CONTROLLER_BUTTON_CODE_PRESS_BASE
+        end if
+        inputs.Push(new GameInput(code, 0, playerIndex, buttonName))
+      end for
+    end sub
+
+    ' Adds a held GameInput for each button a controller has down.
+    private sub pushHeldControllerButtons(inputs as GameInput[], playerIndex as integer)
+      for each buttonName in m.controllerRegistry.getButtonNames(playerIndex)
+        if m.controllerRegistry.isButtonHeld(playerIndex, buttonName)
+          heldTimeMs = m.controllerRegistry.getHeldTimeMs(playerIndex, buttonName)
+          inputs.Push(new GameInput(BGE.CONTROLLER_BUTTON_CODE_HELD_BASE, heldTimeMs, playerIndex, buttonName))
+        end if
+      end for
+    end sub
+
     ' Drains ControllerServer socket events, updates ControllerRegistry, and
     ' returns the list of GameInput events (press/release for changed
     ' buttons, held for currently-held ones) synthesized this frame.
     private function drainControllerInput() as GameInput[]
       controllerInputs = [] as GameInput[]
+      if m.simulatorMouse.isSupported()
+        changed = m.simulatorMouse.update()
+        playerIndex = m.simulatorMouse.getPlayerIndex()
+        if playerIndex >= 0
+          m.pushChangedControllerButtons(controllerInputs, playerIndex, changed)
+          m.pushHeldControllerButtons(controllerInputs, playerIndex)
+        end if
+      end if
       if m.controllerServer = invalid
         return controllerInputs
       end if
@@ -920,13 +961,7 @@ namespace BGE
                   ' the first this frame: the one that waited longest
                   m.controllerProbes[event.connectionId] = {probe: probe, receivedMs: m.dtTimer.TotalMilliseconds()} as BGE.ControllerProbe
                 end if
-                for each buttonName in changed
-                  ' Read the sanitized/coerced state back from the registry rather than
-                  ' the raw, untrusted `buttons` payload directly.
-                  isPressed = m.controllerRegistry.isButtonHeld(playerIndex, buttonName)
-                  code = isPressed ? BGE.CONTROLLER_BUTTON_CODE_PRESS_BASE : BGE.CONTROLLER_BUTTON_CODE_RELEASE_BASE
-                  controllerInputs.Push(new GameInput(code, 0, playerIndex, buttonName))
-                end for
+                m.pushChangedControllerButtons(controllerInputs, playerIndex, changed)
               end if
             end if
           end if
@@ -934,13 +969,7 @@ namespace BGE
       end for
 
       for each key in m.controllerConnectionPlayers
-        playerIndex = m.controllerConnectionPlayers[key]
-        for each buttonName in m.controllerRegistry.getButtonNames(playerIndex)
-          if m.controllerRegistry.isButtonHeld(playerIndex, buttonName)
-            heldTimeMs = m.controllerRegistry.getHeldTimeMs(playerIndex, buttonName)
-            controllerInputs.Push(new GameInput(BGE.CONTROLLER_BUTTON_CODE_HELD_BASE, heldTimeMs, playerIndex, buttonName))
-          end if
-        end for
+        m.pushHeldControllerButtons(controllerInputs, m.controllerConnectionPlayers[key])
       end for
 
       return controllerInputs

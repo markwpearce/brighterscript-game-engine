@@ -223,6 +223,8 @@ namespace BGE
     private projectionNearFrameWidth as float = -1
     private projectionNearFieldOfView as float = -1
     private projectionNearZoom as float = -1
+    ' projectPolylineCutAtNear()'s per-point scratch, reused: lines call it every frame they move
+    private polylineScratch as float[] = []
 
     protected frustumNormals as CameraFrustumNormals = new CameraFrustumNormals()
 
@@ -960,6 +962,99 @@ namespace BGE
         return false
       end if
       return m.projectPointsWithDepth(cut, out)
+    end function
+
+    ' Projects the pieces of a line through `points` onto the canvas, each cut where it crosses
+    ' camera z BGE.QuadColumnNearZ(), as projectOutlineCutAtNear() cuts outlines: the part in
+    ' front of that z is kept, the rest dropped, so no end projects more than ~64x off center.
+    ' Canvas points match worldPointToCanvasPoint()'s.
+    '
+    ' @param {BGE.Math.Vector[]} points world points along the line
+    ' @param {float[]} out cleared, then filled with x1, y1, x2, y2 for each piece left
+    ' @return {integer} how many pieces are left
+    function projectPolylineCutAtNear(points as BGE.Math.Vector[], out as float[]) as integer
+      out.Clear()
+      n = points.count()
+      if n < 2
+        return 0
+      end if
+      if invalid = m.worldToCamera
+        m.computeWorldToCameraMatrix()
+      end if
+      mat = m.worldToCamera
+      m0 = mat[0]
+      m1 = mat[1]
+      m2 = mat[2]
+      m3 = mat[3]
+      near = m.getProjectionNear()
+      nearZ = BGE.QuadColumnNearZ(near)
+      canvasWidth = m.frameSize.x
+      canvasHeight = m.frameSize.y
+      shiftY = m.pitchShiftY
+      ' camera x, y, z, then canvas x, y (0, 0 when not in front of nearZ), for each point
+      cam = m.polylineScratch
+      cam.Clear()
+      for each point in points
+        srcX = point.x
+        srcY = point.y
+        srcZ = point.z
+        if invalid = srcZ
+          srcZ = 0
+        end if
+        w = srcX * m0[3] + srcY * m1[3] + srcZ * m2[3] + m3[3]
+        cx = (srcX * m0[0] + srcY * m1[0] + srcZ * m2[0] + m3[0]) / w
+        cy = (srcX * m0[1] + srcY * m1[1] + srcZ * m2[1] + m3[1]) / w
+        cz = (srcX * m0[2] + srcY * m1[2] + srcZ * m2[2] + m3[2]) / w
+        cam.push(cx)
+        cam.push(cy)
+        cam.push(cz)
+        if cz <= nearZ
+          ndcX = (near * cx / -cz + canvasWidth * 0.5) / canvasWidth
+          ndcY = (near * cy / -cz + canvasHeight * 0.5) / canvasHeight
+          cam.push(fix(ndcX * canvasWidth))
+          cam.push(cint((1 - ndcY) * canvasHeight + shiftY))
+        else
+          cam.push(0)
+          cam.push(0)
+        end if
+      end for
+      pieces = 0
+      for a = 0 to (n - 2) * 5 step 5
+        b = a + 5
+        za = cam[a + 2]
+        zb = cam[b + 2]
+        aIn = za <= nearZ
+        bIn = zb <= nearZ
+        if aIn and bIn
+          out.push(cam[a + 3])
+          out.push(cam[a + 4])
+          out.push(cam[b + 3])
+          out.push(cam[b + 4])
+          pieces++
+        else if aIn or bIn
+          ' the point on nearZ, lerped in camera space
+          t = (nearZ - za) / (zb - za)
+          cx = cam[a] + (cam[b] - cam[a]) * t
+          cy = cam[a + 1] + (cam[b + 1] - cam[a + 1]) * t
+          ndcX = (near * cx / -nearZ + canvasWidth * 0.5) / canvasWidth
+          ndcY = (near * cy / -nearZ + canvasHeight * 0.5) / canvasHeight
+          cutX = fix(ndcX * canvasWidth)
+          cutY = cint((1 - ndcY) * canvasHeight + shiftY)
+          if aIn
+            out.push(cam[a + 3])
+            out.push(cam[a + 4])
+            out.push(cutX)
+            out.push(cutY)
+          else
+            out.push(cutX)
+            out.push(cutY)
+            out.push(cam[b + 3])
+            out.push(cam[b + 4])
+          end if
+          pieces++
+        end if
+      end for
+      return pieces
     end function
 
     override sub useDefaultCameraTarget()
