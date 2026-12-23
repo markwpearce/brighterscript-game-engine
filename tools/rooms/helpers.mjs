@@ -147,7 +147,9 @@ export function makeLib() {
     const ceilingTo = opts.ceilingTo ?? floorTo + headroom;
     // the low edge is on the side opposite the way it rises
     const slopeSide = { n: 's', s: 'n', e: 'w', w: 'e' }[dir];
-    return room(name, rect, { ...opts, floor: floor0, floorTo, ceiling, ceilingTo, slopeSide });
+    // the low edge is computed from dir, so a caller's slopeEdge is dropped
+    const { slopeEdge: _ignored, ...rest } = opts;
+    return room(name, rect, { ...rest, floor: floor0, floorTo, ceiling, ceilingTo, slopeSide });
   }
 
   // Cuts the area round its blocks into rectangles over the grid of every block edge.

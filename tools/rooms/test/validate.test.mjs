@@ -167,9 +167,30 @@ test('an opening that closes partway along its stretch is a warning: it is built
   const result = validateLevel({ rooms: [ramp, beside(1)] });
   assert.deepEqual(result.errors, []);
   assert.deepEqual(result.warnings, ['room "a" edge 1: its opening closes partway along, so it\'s built as a wall', 'room "b" edge 3: its opening closes partway along, so it\'s built as a wall']);
-  // open all along, or (a sky room's ceiling being a wall height) never capping
+  // open all along
   assert.deepEqual(validateLevel({ rooms: [ramp, beside(2)] }).warnings, []);
-  assert.deepEqual(validateLevel({ rooms: [ramp, beside(1, true)] }).warnings, []);
+  // a sky room's ceiling still decides whether the rooms overlap (it only has no lintel)
+  assert.equal(validateLevel({ rooms: [ramp, beside(1, true)] }).warnings.length, 2);
+  assert.deepEqual(validateLevel({ rooms: [ramp, beside(2, true)] }).warnings, []);
   // closed at both ends is just a wall
   assert.deepEqual(validateLevel({ rooms: [ramp, { ...beside(6), floor: 5 }] }).warnings, []);
+});
+
+test('a solid edge, or one with an openingTop that closes it partway, is judged as the engine does', () => {
+  const ramp = { name: 'a', outline: [[0, 0], [4, 0], [4, -4], [0, -4]], floor: 0, floorTo: 1.5, ceiling: 3, ceilingTo: 4.5, slopeEdge: 0 };
+  const beside = (edges) => ({ name: 'b', outline: [[4, 0], [8, 0], [8, -4], [4, -4]], floor: 0, ceiling: 3, edges });
+  assert.deepEqual(validateLevel({ rooms: [ramp, beside([])] }).warnings, []);
+  assert.deepEqual(validateLevel({ rooms: [ramp, beside([{ index: 3, solid: true }])] }).warnings, []);
+  // an opening topped at 1 is open at the low end (floor 0) and closed at the high one (floor 1.5)
+  assert.deepEqual(validateLevel({ rooms: [ramp, beside([{ index: 3, openingTop: 1 }])] }).warnings.length, 2);
+  // one a ramp's own edge sets counts too
+  const limited = { ...ramp, edges: [{ index: 1, openingBottom: 1 }] };
+  assert.deepEqual(validateLevel({ rooms: [limited, beside([])] }).warnings, []);
+});
+
+test('the engine walls off the same edges this warns about (shared fixture)', () => {
+  for (const { file, edges } of expected.walledOff) {
+    const warnings = validateLevel(load(file)).warnings.filter((w) => w.endsWith(': its opening closes partway along, so it\'s built as a wall'));
+    assert.deepEqual(warnings, edges.map((e) => `${e}: its opening closes partway along, so it's built as a wall`), file);
+  }
 });

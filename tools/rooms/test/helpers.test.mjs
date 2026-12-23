@@ -333,3 +333,12 @@ test('room() and poly() pass slopeEdge, floorTo and ceilingTo through', () => {
   assert.deepEqual([byName(data, 'a').slopeEdge, byName(data, 'a').floorTo, byName(data, 'a').ceilingTo], [0, 1, 4]);
   assert.deepEqual([byName(data, 'b').slopeEdge, byName(data, 'b').floorTo, byName(data, 'b').ceilingTo], [0, 1, undefined]);
 });
+
+test('ramp() ignores a slopeEdge in its options', () => {
+  const { data } = buildFromFunction(({ ramp }) => {
+    ramp('r', [0, 0, 4, 10], 'n', 0, 2, { slopeEdge: 0 });
+    return { textures: {} };
+  });
+  const r = byName(data, 'r');
+  assert.equal(r.outline[r.slopeEdge][1], 10);
+});
