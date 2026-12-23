@@ -154,6 +154,9 @@ test('lists the images it serves, by their path from the level, nearest first', 
   assert.deepEqual(await response.json(), { images: ['textures/a.png', '../art/b.webp'], more: false });
   const { images, more } = await listImages(dir, path.join(dir, 'levels'), { maxImages: 1 });
   assert.deepEqual([images, more], [['textures/a.png'], true]);
+  // cut short in the last folder walked, with no folder left to say so
+  fs.writeFileSync(path.join(dir, 'art', 'c.webp'), 'x');
+  assert.deepEqual(await listImages(path.join(dir, 'art'), path.join(dir, 'art'), { maxImages: 1 }), { images: ['b.webp'], more: true });
   // not to another site's page
   assert.equal((await fetch(`${base}/api/images`, { headers: { origin: 'http://evil.example' } })).status, 403);
 });

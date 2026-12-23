@@ -194,6 +194,7 @@ export async function listImages(root, levelDir, { maxImages = 500, maxFolders =
       if (images.length >= maxImages || seen.size >= maxFolders) {
         return { images, more: true };
       }
+      let skipped = false;
       seen.add(dir);
       const entries = await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => []);
       for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
@@ -204,9 +205,16 @@ export async function listImages(root, levelDir, { maxImages = 500, maxFolders =
         const type = path.extname(entry.name).toLowerCase();
         if (entry.isDirectory()) {
           folders.push(full);
-        } else if (entry.isFile() && type !== '.json' && FILE_TYPES.has(type) && images.length < maxImages) {
-          images.push(path.relative(levelDir, full).split(path.sep).join('/'));
+        } else if (entry.isFile() && type !== '.json' && FILE_TYPES.has(type)) {
+          if (images.length < maxImages) {
+            images.push(path.relative(levelDir, full).split(path.sep).join('/'));
+          } else {
+            skipped = true;
+          }
         }
+      }
+      if (skipped) {
+        return { images, more: true };
       }
     }
   }
