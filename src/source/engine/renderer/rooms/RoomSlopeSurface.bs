@@ -6,7 +6,8 @@ import "RoomsView.bs"
 
 namespace BGE
 
-  ' One sloped surface's drawing state (a room's floor or ceiling), made on first draw.
+  ' One sloped surface's drawing state (a room's floor or ceiling), made when it draws and let
+  ' go once idle (RoomSlopeSurface.idleFrames, byteBudget).
   interface RoomSlopeState extends roAssociativeArray
     ' the plane's origin (3D: the outline point lowest on the plane, for a ceiling too), its
     ' across and up-slope axes and its normal (unit; a ceiling's points down, and its across
@@ -52,6 +53,9 @@ namespace BGE
     ' the outline's points in (a, b) for builtPhi
     ca as float[]
     cb as float[]
+    ' the frame (RoomSlopeSurface.frame) it last drew in, and its bitmaps' bytes
+    lastFrame as integer
+    bytes as integer
   end interface
 
   ' Draws sloped floors and ceilings (RoomLevel.roomSloped) as tilted spans. On a plane, lines
@@ -79,9 +83,24 @@ namespace BGE
     ' (canvas coordinates)
     recordSpans as boolean = false
     spans = [] as float[]
+    ' A surface's bitmaps (~2.4 MB at most) are let go once it hasn't drawn for this many
+    ' frames, and made again the next time it draws
+    idleFrames as integer = 90
+    ' Past this many bytes of surface bitmaps, the least recently drawn surfaces are let go
+    ' early, if they haven't drawn for more than budgetGraceFrames frames
+    byteBudget as integer = 8388608
+    ' Over byteBudget, a surface drawn within this many frames is kept (at least 1), so one
+    ' flickering in and out of view isn't remade every few frames
+    budgetGraceFrames as integer = 15
+    ' bytes of surface bitmaps held now
+    heldBytes as integer = 0
+    ' frames begun (beginFrame())
+    frame as integer = 0
 
     ' by room * 2 (+ 1 for its ceiling): its BGE.RoomSlopeState, or invalid
     private states = [] as dynamic[]
+    ' the keys of the states held, in no order
+    private heldKeys = [] as integer[]
     ' buildTurned()'s scratch: the plane bitmap's corners in (c, s)
     private pcs = [0.0, 0.0, 0.0, 0.0] as float[]
     private pss = [0.0, 0.0, 0.0, 0.0] as float[]
@@ -91,6 +110,20 @@ namespace BGE
       m.textureDraws = 0
       m.textureBuilds = 0
       m.spans.Clear()
+      m.frame++
+      keys = m.heldKeys
+      oldest = m.frame - m.idleFrames
+      i = keys.count() - 1
+      while i >= 0
+        st = m.states[keys[i]]
+        if st.lastFrame < oldest
+          m.release(i)
+        end if
+        i--
+      end while
+      if m.heldBytes > m.byteBudget
+        m.trimTo(m.byteBudget)
+      end if
     end sub
 
     ' Tests: the side of room r's floor's (or ceiling's) turned bitmap (0: none made yet).
@@ -109,6 +142,47 @@ namespace BGE
     ' Lets go of every surface's bitmaps (another level, say).
     sub clear()
       m.states = []
+      m.heldKeys = []
+      m.heldBytes = 0
+    end sub
+
+    ' Lets go of the state at heldKeys[i]: it's made again the next time it draws.
+    private sub release(i as integer)
+      keys = m.heldKeys
+      key = keys[i]
+      st = m.states[key]
+      m.heldBytes -= st.bytes
+      m.states[key] = invalid
+      last = keys.count() - 1
+      keys[i] = keys[last]
+      keys.Pop()
+    end sub
+
+    ' Lets go of the least recently drawn states not drawn within budgetGraceFrames, until at
+    ' most budget bytes are held.
+    private sub trimTo(budget as integer)
+      keys = m.heldKeys
+      ' never one drawn this frame or the last: the device's queued draws may still read it
+      grace = m.budgetGraceFrames
+      if grace < 1
+        grace = 1
+      end if
+      recent = m.frame - grace
+      while m.heldBytes > budget
+        pick = -1
+        pickFrame = recent
+        for i = 0 to keys.count() - 1
+          st = m.states[keys[i]]
+          if st.lastFrame < pickFrame
+            pickFrame = st.lastFrame
+            pick = i
+          end if
+        end for
+        if pick < 0
+          return
+        end if
+        m.release(pick)
+      end while
     end sub
 
     ' Draws sloped room r's floor (or ceiling) for visit v of the view's walk. Returns the
@@ -256,6 +330,8 @@ namespace BGE
         ' seen from its back (a floor from below, a ceiling from above)
         return 0
       end if
+      ' seen from its front: counts as drawn (a surface only seen from its back is let go)
+      st.lastFrame = m.frame
 
       ' the turn from (c, s) to (a, b); rebuilt only when it changes
       wc = wx * st.cx + wz * st.cz
@@ -622,8 +698,8 @@ namespace BGE
       return draws
     end function
 
-    ' Room r's floor (or ceiling) state: its plane basis, outline and plane bitmap, made the
-    ' first time it's drawn and kept under key.
+    ' Room r's floor (or ceiling) state: its plane basis, outline and bitmaps, made when it
+    ' draws with none held and kept under key.
     private function stateFor(key as integer, level as BGE.RoomLevel, r as integer, ceiling as boolean, tile as roRegion, tileSize as float) as dynamic
       if ceiling
         gx = level.roomCeilingGx[r]
@@ -721,6 +797,11 @@ namespace BGE
       pad = 16 / k
       pw = Int(k * (cMax - cMin + 2 * pad)) + 1
       ph = Int(k * (sMax + 2 * pad)) + 1
+      side = Int(k * diag) + 3 + 46
+      bytes = (pw * ph + side * side) * 4
+      if m.heldBytes + bytes > m.byteBudget
+        m.trimTo(m.byteBudget - bytes)
+      end if
       plane = CreateObject("roBitmap", {width: pw, height: ph, AlphaEnable: false})
       if invalid = plane
         return invalid
@@ -741,7 +822,6 @@ namespace BGE
         y -= tilePx
       end while
       plane.Finish()
-      side = Int(k * diag) + 3 + 46
       turned = CreateObject("roBitmap", {width: side, height: side, AlphaEnable: true})
       if invalid = turned
         return invalid
@@ -769,12 +849,16 @@ namespace BGE
         builtPhi: 1.0e30,
         aMin: 0.0, bMax: 0.0,
         ca: ca,
-        cb: cb
+        cb: cb,
+        lastFrame: m.frame,
+        bytes: bytes
       } as BGE.RoomSlopeState
       while m.states.count() <= key
         m.states.push(invalid)
       end while
       m.states[key] = st
+      m.heldKeys.push(key)
+      m.heldBytes += bytes
       return st
     end function
 
