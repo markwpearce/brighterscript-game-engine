@@ -4,7 +4,7 @@
 
 import { makeLib } from '../../rooms/helpers.mjs';
 import { FORMAT, VERSION } from '../../rooms/validate.mjs';
-import { outlineOf, pointOf, boundsOf } from './geometry.mjs';
+import { outlineOf, openOutline, pointOf, boundsOf, planesOf, roomBelow, edgeLength, centreOf, insideConvex, snapValue } from './geometry.mjs';
 
 const SAME = 1e-6;
 
@@ -118,6 +118,13 @@ export function addStairs(data, rect, dir, opts = {}) {
   const rise = opts.rise ?? 0.25;
   const floor0 = opts.floor ?? 0;
   return addFromLib(data, (lib) => lib.stairs(name, rect, dir, floor0, steps, { rise, headroom: opts.headroom ?? 3 }));
+}
+
+// One room whose floor and ceiling slope up by `rise` toward dir ('n', 's', 'e' or 'w')
+export function addRamp(data, rect, dir, opts = {}) {
+  const name = opts.name || freshBase(data, 'ramp');
+  const floor = opts.floor ?? 0;
+  return addFromLib(data, (lib) => lib.ramp(name, rect, dir, floor, floor + (opts.rise ?? 1), { headroom: opts.headroom ?? 3 }));
 }
 
 export function addPoly(data, points, opts = {}) {
@@ -246,16 +253,100 @@ export function moveRoom(data, index, dx, dz) {
   room.outline = outlineOf(room).map(([x, z]) => [round(x + dx), round(z + dz)]);
 }
 
+// The groups whose rooms are all among `indexes`
+function groupsWithin(data, indexes) {
+  const ids = new Set(indexes.map((i) => data.rooms[i].id));
+  return (data.editor?.groups || []).filter((g) => Array.isArray(g.rooms) && g.rooms.every((id) => ids.has(id)));
+}
+
+// Moves every height a room has up by dy: its floor, ceiling and slope, and its edges' openings
+// and wall tops (which are absolute)
+export function shiftHeights(room, dy) {
+  room.floor = round((typeof room.floor === 'number' ? room.floor : 0) + dy);
+  const shift = (target, keys) => {
+    for (const key of keys) {
+      if (target && typeof target[key] === 'number') {
+        target[key] = round(target[key] + dy);
+      }
+    }
+  };
+  shift(room, ['ceiling', 'floorTo', 'ceilingTo']);
+  for (const edge of Array.isArray(room.edges) ? room.edges : []) {
+    shift(edge, ['openingBottom', 'openingTop', 'wallTop']);
+  }
+}
+
+// Moves an area group's own floor and ceiling (what its rooms are rebuilt from) up by dy
+export function shiftGroupHeights(group, dy) {
+  if (group.options && typeof group.options === 'object') {
+    for (const key of ['floor', 'ceiling']) {
+      if (typeof group.options[key] === 'number') {
+        group.options[key] = round(group.options[key] + dy);
+      }
+    }
+  }
+}
+
+// Raises rooms (by index) by dy metres, with an area group whose rooms all go
+export function raiseRooms(data, indexes, dy) {
+  for (const i of indexes) {
+    shiftHeights(data.rooms[i], dy);
+  }
+  for (const group of groupsWithin(data, indexes)) {
+    shiftGroupHeights(group, dy);
+  }
+}
+
+// Makes `edge` the low edge room `index` slopes up from, or the room level again (null). A
+// level room starts with a gentle rise, its ceiling keeping its height over the floor (a sky
+// room's stays: it's the wall height); a sloped one keeps its heights.
+export function setSlopeEdge(data, index, edge) {
+  const room = data.rooms[index];
+  if (edge === null) {
+    delete room.slopeEdge;
+    delete room.floorTo;
+    delete room.ceilingTo;
+    return;
+  }
+  const outline = openOutline(room);
+  if (!(edge < outline.length && edgeLength(outline, edge) > 0)) {
+    throw new Error('that edge has no length to slope from');
+  }
+  const wasLevel = room.slopeEdge === undefined && room.floorTo === undefined && room.ceilingTo === undefined;
+  room.slopeEdge = edge;
+  if (!wasLevel || typeof room.floor !== 'number' || typeof room.ceiling !== 'number') {
+    return;
+  }
+  const { slope } = planesOf(room);
+  if (!slope) {
+    throw new Error('the room has no area to slope over');
+  }
+  let rise = Math.min(1, slope.run / 2);
+  if (room.sky) {
+    rise = Math.min(rise, (room.ceiling - room.floor) / 2);
+  }
+  room.floorTo = round(room.floor + rise);
+  if (!room.sky) {
+    room.ceilingTo = round(room.ceiling + rise);
+  }
+}
+
+// Turns a room's sky on or off. A sky room's ceiling is its flat wall height, so it can't slope
+export function setSky(room, sky) {
+  if (sky) {
+    room.sky = true;
+    delete room.ceilingTo;
+  } else {
+    delete room.sky;
+  }
+}
+
 // Moves rooms (by index); an area group whose rooms all move takes its rect and blocks along
 export function moveRooms(data, indexes, dx, dz) {
   for (const i of indexes) {
     moveRoom(data, i, dx, dz);
   }
-  const ids = new Set(indexes.map((i) => data.rooms[i].id));
-  for (const group of data.editor?.groups || []) {
-    if (!Array.isArray(group.rooms) || !group.rooms.every((id) => ids.has(id))) {
-      continue;
-    }
+  for (const group of groupsWithin(data, indexes)) {
     if (Array.isArray(group.rect)) {
       group.rect = shiftRect(group.rect, dx, dz);
     }
@@ -263,6 +354,102 @@ export function moveRooms(data, indexes, dx, dz) {
       group.blocks = group.blocks.map((b) => (Array.isArray(b.rect) ? { ...b, rect: shiftRect(b.rect, dx, dz) } : b));
     }
   }
+}
+
+// Turns rooms and objects (by index) a quarter turn clockwise on the plan, about the middle of
+// their points (on the grid, so points on it stay on it). An area or stairs whose rooms all turn
+// goes with them.
+export function rotateItems(data, indexes, objectIndexes, grid = 0.1) {
+  const objects = objectIndexes.map((i) => data.objects[i]);
+  const b = boundsOf(indexes.flatMap((i) => outlineOf(data.rooms[i])).concat(objects.map((o) => [o.x ?? 0, o.z ?? 0])));
+  const cx = snapValue((b.minX + b.maxX) / 2, grid);
+  const cz = snapValue((b.minZ + b.maxZ) / 2, grid);
+  const turn = ([x, z]) => [round(cx - (z - cz)), round(cz + (x - cx))];
+  const turnRect = ([x0, z0, x1, z1]) => normRect([...turn([x0, z0]), ...turn([x1, z1])]);
+  // the points keep their order and winding, so edge indexes (slopeEdge too) stay right
+  for (const i of indexes) {
+    data.rooms[i].outline = outlineOf(data.rooms[i]).map(turn);
+  }
+  for (const object of objects) {
+    [object.x, object.z] = turn([object.x ?? 0, object.z ?? 0]);
+    // positive headings turn toward -x: anticlockwise on the plan
+    // In whole thousandths of a degree, so four turns come back to the same heading.
+    const degrees = Math.round(((object.heading || 0) * 180000) / Math.PI) / 1000 - 90;
+    object.heading = Math.round((((degrees <= -180 ? degrees + 360 : degrees) * Math.PI) / 180) * 1e6) / 1e6;
+  }
+  for (const group of groupsWithin(data, indexes)) {
+    if (Array.isArray(group.rect)) {
+      group.rect = turnRect(group.rect);
+    }
+    if (Array.isArray(group.blocks)) {
+      group.blocks = group.blocks.map((block) => (Array.isArray(block.rect) ? { ...block, rect: turnRect(block.rect) } : block));
+    }
+    if (typeof group.dir === 'string') {
+      group.dir = { n: 'e', e: 's', s: 'w', w: 'n' }[group.dir] ?? group.dir;
+    }
+  }
+}
+
+const LOOKS = ['wallTexture', 'floorTexture', 'ceilingTexture', 'wallTileWidth', 'wallTileHeight', 'floorTileSize', 'ceilingTileSize', 'wallTextureFit'];
+
+// Adds a room `depth` metres deep on the far side of edge `edge` of room `index`, open to it all
+// along: its floor and ceiling meet the room's there (off a ramp's side it slopes the same way)
+// and it looks the same. Returns the new room's index.
+export function addRoomBeyond(data, index, edge, depth) {
+  const room = data.rooms[index];
+  const outline = openOutline(room);
+  const a = outline[edge];
+  const b = outline[(edge + 1) % outline.length];
+  const length = edge < outline.length ? edgeLength(outline, edge) : 0;
+  if (!(length > 0) || !(depth > 0)) {
+    throw new Error('the new room needs a length and a depth above 0');
+  }
+  let nx = -(b[1] - a[1]) / length;
+  let nz = (b[0] - a[0]) / length;
+  const [cx, cz] = centreOf(outline);
+  if ((cx - a[0]) * nx + (cz - a[1]) * nz > 0) {
+    nx = -nx;
+    nz = -nz;
+  }
+  const planes = planesOf(room);
+  const heights = (p) => [round(planes.floorAt(...p)), round(planes.ceilingAt(...p))];
+  const [floorA, ceilingA] = heights(a);
+  const [floorB, ceilingB] = heights(b);
+  const beyond = [(a[0] + b[0]) / 2 + nx * 0.02, (a[1] + b[1]) / 2 + nz * 0.02];
+  const taken = data.rooms.some((other, i) => {
+    if (i === index || !insideConvex(outlineOf(other), ...beyond)) {
+      return false;
+    }
+    const there = planesOf(other);
+    return there.floorAt(...beyond) < planes.ceilingAt(...beyond) && there.ceilingAt(...beyond) > planes.floorAt(...beyond);
+  });
+  if (taken) {
+    throw new Error('there\'s already a room beyond that edge');
+  }
+  const out = ([x, z]) => [round(x + nx * depth), round(z + nz * depth)];
+  // the shared edge the other way round, so both outlines wind alike
+  const added = { id: takeId(data, 'room'), name: freshBase(data, 'room'), outline: [b, a, out(a), out(b)] };
+  const fromA = floorA < floorB || (floorA === floorB && ceilingA <= ceilingB);
+  added.floor = fromA ? floorA : floorB;
+  added.ceiling = fromA ? ceilingA : ceilingB;
+  const [floorTo, ceilingTo] = fromA ? [floorB, ceilingB] : [floorA, ceilingA];
+  if (floorTo !== added.floor || ceilingTo !== added.ceiling) {
+    added.slopeEdge = fromA ? 1 : 3;
+    added.floorTo = floorTo;
+    if (!room.sky) {
+      added.ceilingTo = ceilingTo;
+    }
+  }
+  if (room.sky) {
+    added.sky = true;
+  }
+  for (const key of LOOKS) {
+    if (room[key] !== undefined) {
+      added[key] = JSON.parse(JSON.stringify(room[key]));
+    }
+  }
+  data.rooms.push(added);
+  return data.rooms.length - 1;
 }
 
 export const shiftRect = ([a, b, c, d], dx, dz) => [round(a + dx), round(b + dz), round(c + dx), round(d + dz)];
@@ -286,7 +473,7 @@ export function areaIntact(data, groupIndex) {
     return false;
   }
   const built = lib.buildRooms(data.defaults || {});
-  const key = (room) => JSON.stringify([outlineOf(room).map(([x, z]) => [round(x), round(z)]).sort(), room.floor ?? 0, room.ceiling ?? null]);
+  const key = (room) => JSON.stringify([outlineOf(room).map(([x, z]) => [round(x), round(z)]).sort(), room.floor ?? 0, room.ceiling ?? null, room.slopeEdge ?? null, room.floorTo ?? null, room.ceilingTo ?? null]);
   const have = rooms.map(key).sort();
   const want = built.map(key).sort();
   return have.length === want.length && have.every((k, i) => k === want[i]);
@@ -301,6 +488,10 @@ export function splitEdge(data, index, edge, point) {
   const outline = outlineOf(room);
   outline.splice(edge + 1, 0, [round(point[0]), round(point[1])]);
   room.outline = outline;
+  // split, the low edge's first half still names the same line
+  if (typeof room.slopeEdge === 'number' && room.slopeEdge > edge) {
+    room.slopeEdge += 1;
+  }
   if (Array.isArray(room.edges)) {
     const copies = [];
     for (const entry of room.edges) {
@@ -315,6 +506,42 @@ export function splitEdge(data, index, edge, point) {
     room.edges.push(...copies);
     room.edges.sort((a, b) => (a?.index ?? 0) - (b?.index ?? 0));
   }
+}
+
+// Takes vertex `vertex` out of room `index` (that room only), joining the edges either side of it.
+// The joined edge has the longer one's options, and is the slope's low edge if either was.
+// Returns the joined edge's index.
+export function deleteVertex(data, index, vertex) {
+  const room = data.rooms[index];
+  const outline = openOutline(room);
+  const n = outline.length;
+  if (n <= 3) {
+    throw new Error('a room needs at least 3 corners');
+  }
+  const before = (vertex - 1 + n) % n;
+  const dropped = edgeLength(outline, vertex) > edgeLength(outline, before) ? before : vertex;
+  const newIndex = (e) => {
+    const kept = e === vertex ? before : e;
+    return kept > vertex ? kept - 1 : kept;
+  };
+  outline.splice(vertex, 1);
+  room.outline = outline;
+  if (Array.isArray(room.edges)) {
+    room.edges = room.edges.filter((e) => e?.index !== dropped);
+    for (const entry of room.edges) {
+      if (entry && typeof entry.index === 'number') {
+        entry.index = newIndex(entry.index);
+      }
+    }
+    room.edges.sort((a, b) => (a?.index ?? 0) - (b?.index ?? 0));
+    if (!room.edges.length) {
+      delete room.edges;
+    }
+  }
+  if (typeof room.slopeEdge === 'number') {
+    room.slopeEdge = newIndex(room.slopeEdge);
+  }
+  return newIndex(before);
 }
 
 // Sets edge options (undefined, null or '' removes one); an entry left with only its index goes
@@ -339,6 +566,22 @@ export function setEdge(data, index, edge, fields) {
   }
   if (room.edges.length === 0) {
     delete room.edges;
+  }
+}
+
+// Paints a surface of rooms (by index): surface 'floor', 'ceiling' or 'walls' ('' for the default).
+// Painting the walls takes the textures off the rooms' edges, so every wall changes.
+export function paintRooms(data, indexes, surface, texture) {
+  const field = { floor: 'floorTexture', ceiling: 'ceilingTexture', walls: 'wallTexture' }[surface];
+  for (const i of indexes) {
+    setFields(data.rooms[i], { [field]: texture });
+    if (surface === 'walls') {
+      for (const edge of [...(data.rooms[i].edges || [])]) {
+        if (edge && typeof edge.index === 'number' && edge.wallTexture !== undefined) {
+          setEdge(data, i, edge.index, { wallTexture: undefined });
+        }
+      }
+    }
   }
 }
 
@@ -371,6 +614,19 @@ export function moveObject(data, index, x, z) {
   const object = data.objects[index];
   object.x = round(x);
   object.z = round(z);
+}
+
+// Stands an object on the floor under it (the highest at or below it, else the highest there).
+// Returns false when it's over no room.
+export function dropObject(data, index, among) {
+  const object = data.objects[index];
+  const [x, z] = [object.x ?? 0, object.z ?? 0];
+  const under = roomBelow(data, x, typeof object.y === 'number' ? object.y : 0, z, among);
+  if (under < 0) {
+    return false;
+  }
+  object.y = round(planesOf(data.rooms[under]).floorAt(x, z));
+  return true;
 }
 
 export function addStorey(data, name, floor) {

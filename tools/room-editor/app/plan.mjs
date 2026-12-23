@@ -2,15 +2,20 @@
 // editing tools with the mouse.
 
 import * as ops from './ops.mjs';
+import { tileSize } from './walls.mjs';
+import { textureUrl, textureKey } from './paths.mjs';
 import { itemsOf, isMany, contains, selectionOf, toggle, addAll, roomsOf, objectsOf } from './selection.mjs';
-import { outlineOf, snapValue, roomAt, edgeAt, vertexAt, storeyRooms, centreOf, boundsOf, toSegment, insideConvex } from './geometry.mjs';
+import { outlineOf, snapValue, roomAt, edgeAt, vertexAt, storeyRooms, centreOf, boundsOf, toSegment, insideConvex, planesOf, openOutline, edgeLength } from './geometry.mjs';
 
 const SNAP_PX = 8;
 const EDGE_PX = 7;
 const DRAG_PX = 4;
 
 export class PlanView {
-  constructor(canvas, doc, ui) {
+  constructor(canvas, doc, ui, levelUrl) {
+    this.levelUrl = levelUrl;
+    this.images = new Map();
+    this.onPaintTexture = () => {};
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.doc = doc;
@@ -61,8 +66,8 @@ export class PlanView {
     return [e.clientX - rect.left, e.clientY - rect.top];
   }
 
-  fit() {
-    const points = ops.allPoints(this.doc.data);
+  // Fits these points ([x, z]) in the view, or the whole level
+  fit(points = ops.allPoints(this.doc.data)) {
     if (!points.length) {
       return;
     }
@@ -149,7 +154,7 @@ export class PlanView {
     const tool = this.ui.tool;
     if (tool === 'select') {
       this.selectDown(sx, sy, world, point, e);
-    } else if (tool === 'room' || tool === 'area' || tool === 'stairs') {
+    } else if (tool === 'room' || tool === 'area' || tool === 'stairs' || tool === 'ramp') {
       this.drag = { kind: 'rect', start: point, end: point, sx, sy };
     } else if (tool === 'poly') {
       if (this.poly.length >= 3) {
@@ -167,19 +172,24 @@ export class PlanView {
     } else if (tool === 'edge') {
       const hit = this.edgeNear(world);
       if (hit && e.altKey) {
-        const split = toSegment(point[0], point[1], outlineOf(data.rooms[hit.room])[hit.edge], outlineOf(data.rooms[hit.room])[(hit.edge + 1) % outlineOf(data.rooms[hit.room]).length]);
-        if (split.t > 0.001 && split.t < 0.999) {
-          this.apply('split edge', (d) => ops.splitEdge(d, hit.room, hit.edge, split.point));
+        this.editCorner(hit.room, world, point);
+        return;
+      }
+      if (e.shiftKey || this.ui.multi) {
+        if (hit) {
+          this.doc.select(toggle(this.doc.selection, { kind: 'edge', room: hit.room, edge: hit.edge }));
         }
+        return;
       }
       this.doc.select(hit ? { kind: 'edge', room: hit.room, edge: hit.edge } : null);
     } else if (tool === 'object') {
       const room = roomAt(data, world[0], world[1], this.visible());
-      const floor = room >= 0 ? data.rooms[room].floor : this.storeyFloor();
+      const planes = room >= 0 ? planesOf(data.rooms[room]) : null;
+      const floor = planes ? planes.floorAt(...point) : this.storeyFloor();
       const type = this.ui.objectType || 'spawn';
       let y = floor;
       if (type === 'light' || type === 'ambient') {
-        const ceiling = room >= 0 ? data.rooms[room].ceiling : floor + 3;
+        const ceiling = planes ? planes.ceilingAt(...point) : floor + 3;
         y = Math.min(floor + 2.5, ceiling - 0.2);
       }
       let index = -1;
@@ -188,7 +198,37 @@ export class PlanView {
       });
       this.doc.select({ kind: 'object', object: index });
     } else if (tool === 'paint') {
-      this.paint(world);
+      if (e.altKey) {
+        this.sampleAt(world);
+        return;
+      }
+      this.stroke = (this.stroke || 0) + 1;
+      this.drag = { kind: 'paint', sx, sy, painted: new Set() };
+      this.paintAt(world);
+    }
+    this.render();
+  }
+
+  // Alt-click near room `room`'s outline: takes out the corner there, or adds one to the edge
+  editCorner(room, world, point) {
+    const data = this.doc.data;
+    const corner = vertexAt(data, world[0], world[1], [room], SNAP_PX / this.view.scale);
+    const outline = openOutline(data.rooms[room]);
+    let edge = -1;
+    if (corner) {
+      this.apply('delete corner', (d) => {
+        edge = ops.deleteVertex(d, room, corner.index % outline.length);
+      });
+    } else {
+      const hit = edgeAt(data.rooms[room], world[0], world[1], EDGE_PX / this.view.scale);
+      const split = hit && toSegment(point[0], point[1], outline[hit.edge], outline[(hit.edge + 1) % outline.length]);
+      if (split && split.t > 0.001 && split.t < 0.999) {
+        this.apply('split edge', (d) => ops.splitEdge(d, room, hit.edge, split.point));
+        edge = hit.edge;
+      }
+    }
+    if (edge >= 0 && this.ui.tool === 'edge') {
+      this.doc.select({ kind: 'edge', room, edge });
     }
     this.render();
   }
@@ -222,13 +262,17 @@ export class PlanView {
   selectDown(sx, sy, world, point, e) {
     const data = this.doc.data;
     const sel = this.doc.selection;
-    if (e.shiftKey) {
+    if (e.shiftKey || this.ui.multi) {
       // a click adds or removes what's under it, a drag draws a box to add
       this.drag = { kind: 'box', start: world, end: world, sx, sy, add: true, toggle: this.pickAt(world) };
       return;
     }
     // a vertex handle of the selected room (one room only)
     if (sel && sel.kind === 'room' && !isMany(sel) && data.rooms[sel.room]) {
+      if (e.altKey && edgeAt(data.rooms[sel.room], world[0], world[1], SNAP_PX / this.view.scale)) {
+        this.editCorner(sel.room, world, point);
+        return;
+      }
       const vertex = vertexAt(data, world[0], world[1], [sel.room], SNAP_PX / this.view.scale);
       if (vertex) {
         this.startLiveDrag({ kind: 'vertex', joined: ops.verticesAt(data, vertex.point), sx, sy });
@@ -295,6 +339,10 @@ export class PlanView {
       return;
     }
     drag.moved = true;
+    if (drag.kind === 'paint') {
+      this.paintAt(world);
+      return;
+    }
     if (drag.kind === 'box') {
       drag.end = world;
       this.render();
@@ -329,7 +377,7 @@ export class PlanView {
       return;
     }
     this.drag = null;
-    if (drag.kind === 'pan') {
+    if (drag.kind === 'pan' || drag.kind === 'paint') {
       return;
     }
     if (drag.kind === 'box') {
@@ -399,12 +447,13 @@ export class PlanView {
         added = ops.addArea(d, rect, { floor, ceiling: floor + 3 });
       });
     } else if (tool === 'stairs') {
-      const dx = rect[2] - rect[0];
-      const dz = rect[3] - rect[1];
-      // toward where the drag ended; -z is north
-      const dir = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 'e' : 'w') : dz < 0 ? 'n' : 's';
+      const dir = dragDirection(rect);
       this.apply('add stairs', (d) => {
         added = ops.addStairs(d, rect, dir, { floor, steps: this.ui.steps ?? 6, rise: this.ui.rise ?? 0.25 });
+      });
+    } else if (tool === 'ramp') {
+      this.apply('add ramp', (d) => {
+        added = ops.addRamp(d, rect, dragDirection(rect), { floor, rise: this.ui.rampRise ?? 1 });
       });
     }
     if (added.length && data) {
@@ -469,32 +518,116 @@ export class PlanView {
     return false;
   }
 
-  paint(world) {
-    const texture = this.ui.paintTexture;
-    if (!texture) {
-      this.onError?.('Pick a texture to paint with (Paint tool options)');
-      return;
-    }
+  // Paints what's under a point of the plan, as the Paint tool is set
+  paintAt(world) {
     const target = this.ui.paintTarget || 'floor';
     if (target === 'edge') {
       const hit = this.edgeNear(world);
       if (hit) {
-        this.apply('paint edge', (d) => ops.setEdge(d, hit.room, hit.edge, { wallTexture: texture }));
-        this.doc.select({ kind: 'edge', room: hit.room, edge: hit.edge });
+        this.paint({ room: hit.room, edge: hit.edge, surface: 'edge' });
       }
       return;
     }
     const room = roomAt(this.doc.data, world[0], world[1], this.visible());
     if (room >= 0) {
-      const field = { floor: 'floorTexture', ceiling: 'ceilingTexture', walls: 'wallTexture' }[target];
-      this.apply(`paint ${target}`, (d) => ops.setFields(d.rooms[room], { [field]: texture }));
-      this.doc.select({ kind: 'room', room });
+      this.paint({ room, edge: -1, surface: target });
     }
   }
 
-  apply(label, fn) {
+  // Paints a surface ('floor', 'ceiling', 'walls' or 'edge') of a room; of every selected room or
+  // edge when it's one of several selected. One stroke is one undo step.
+  paint({ room, edge, surface }) {
+    const texture = this.ui.paintTexture;
+    if (texture === null) {
+      this.onError?.('Pick a texture to paint with (add some in the level\'s panel: Escape shows it)');
+      return;
+    }
+    const item = surface === 'edge' ? { kind: 'edge', room, edge } : { kind: 'room', room };
+    const key = `${room} ${edge} ${surface}`;
+    if (this.drag?.painted?.has(key)) {
+      return;
+    }
+    this.drag?.painted?.add(key);
+    const sel = this.doc.selection;
+    const items = contains(sel, item) ? itemsOf(sel) : [item];
+    this.apply(`paint ${surface}`, (d) => {
+      if (surface === 'edge') {
+        for (const i of items) {
+          ops.setEdge(d, i.room, i.edge, { wallTexture: texture });
+        }
+      } else {
+        ops.paintRooms(d, items.map((i) => i.room), surface, texture);
+      }
+    }, { merge: this.drag?.painted ? `stroke ${this.stroke}` : undefined, mergeMs: Infinity });
+    if (!contains(sel, item)) {
+      this.doc.select(item);
+    }
+  }
+
+  // Picks up the texture under a point, to paint with
+  sampleAt(world) {
+    const target = this.ui.paintTarget || 'floor';
+    const hit = target === 'edge' ? this.edgeNear(world) : { room: roomAt(this.doc.data, world[0], world[1], this.visible()), edge: -1 };
+    if (hit && hit.room >= 0) {
+      this.sample({ ...hit, surface: target });
+    }
+  }
+
+  sample({ room, edge, surface }) {
+    const source = this.doc.data.rooms[room];
+    const field = { floor: 'floorTexture', ceiling: 'ceilingTexture' }[surface] || 'wallTexture';
+    const own = surface === 'edge' ? (source.edges || []).find((e) => e?.index === edge)?.wallTexture : undefined;
+    const name = own ?? source[field] ?? this.doc.data.defaults?.[field] ?? '';
+    if (!name) {
+      this.onPaintTexture('');
+      return;
+    }
+    // the level's own key: the swatches match names exactly, but rooms may name it in any case
+    const key = textureKey(this.doc.data, name);
+    if (key === undefined) {
+      this.onError?.(`"${name}" isn't one of the level's textures`);
+      return;
+    }
+    this.onPaintTexture(key);
+  }
+
+  // Fills the current path with the room's floor texture (its ceiling's, while painting those),
+  // at its size
+  fillTexture(room) {
+    const which = this.ui.tool === 'paint' && this.ui.paintTarget === 'ceiling' ? 'ceiling' : 'floor';
+    if (which === 'ceiling' && room.sky) {
+      return;
+    }
+    const image = this.imageFor(room[`${which}Texture`] ?? this.doc.data.defaults?.[`${which}Texture`]);
+    if (!image) {
+      return;
+    }
+    const pattern = this.ctx.createPattern(image, 'repeat');
+    const size = tileSize(this.doc.data, room, `${which}TileSize`) * this.view.scale;
+    pattern.setTransform(new DOMMatrix().translate(...this.toScreen([0, 0])).scale(size / image.naturalWidth, size / image.naturalHeight));
+    this.ctx.fillStyle = pattern;
+    this.ctx.fill();
+  }
+
+  // A texture's image once it has loaded (the plan redraws then), else null
+  imageFor(name) {
+    const url = textureUrl(this.doc.data, name, this.levelUrl);
+    if (!url) {
+      return null;
+    }
+    if (!this.images.has(url)) {
+      const image = new Image();
+      this.images.set(url, image);
+      image.onload = () => this.render();
+      image.src = url;
+    }
+    const image = this.images.get(url);
+    return image.complete && image.naturalWidth ? image : null;
+  }
+
+  apply(label, fn, options) {
     try {
-      return this.doc.apply(label, fn);
+      return this.doc.apply(label, fn, options);
     } catch (err) {
       this.onError?.(err.message);
       return false;
@@ -515,7 +648,12 @@ export class PlanView {
 
   status(world) {
     const room = roomAt(this.doc.data, world[0], world[1], this.visible());
-    const name = room >= 0 ? `  ${this.doc.data.rooms[room].name ?? 'room ' + room} (floor ${this.doc.data.rooms[room].floor})` : '';
+    let name = '';
+    if (room >= 0) {
+      const planes = planesOf(this.doc.data.rooms[room]);
+      const height = (v) => String(Math.round(v * 100) / 100);
+      name = `  ${this.doc.data.rooms[room].name ?? 'room ' + room} (floor ${height(planes.floorAt(...world))}, ceiling ${height(planes.ceilingAt(...world))}${planes.slope ? ' here' : ''})`;
+    }
     this.onStatus(`x ${world[0].toFixed(2)}  z ${world[1].toFixed(2)}${name}`);
   }
 
@@ -530,8 +668,14 @@ export class PlanView {
     const visible = new Set(this.visible());
     const sel = this.doc.selection;
     const floors = rooms.map((r) => (typeof r.floor === 'number' ? r.floor : 0));
-    const lo = Math.min(0, ...floors);
-    const hi = Math.max(1, ...floors);
+    const planes = rooms.map(planesOf);
+    const tops = floors.map((f, i) => f + (planes[i].slope?.floorRise ?? 0));
+    const lo = Math.min(0, ...floors, ...tops);
+    const hi = Math.max(1, ...floors, ...tops);
+    const shade = (room, floor) => {
+      const t = (floor - lo) / (hi - lo || 1);
+      return room.sky ? `hsl(200 30% ${22 + t * 25}%)` : `hsl(${30 + t * 160} 25% ${24 + t * 22}%)`;
+    };
     // faint first, then the visible rooms, lowest floor first
     const order = rooms.map((_, i) => i).sort((a, b) => (visible.has(a) - visible.has(b)) || floors[a] - floors[b]);
     for (const i of order) {
@@ -541,7 +685,6 @@ export class PlanView {
         continue;
       }
       const shown = visible.has(i);
-      const t = (floors[i] - lo) / (hi - lo || 1);
       ctx.beginPath();
       outline.forEach((p, k) => {
         const [x, y] = this.toScreen(p);
@@ -553,13 +696,25 @@ export class PlanView {
       });
       ctx.closePath();
       ctx.globalAlpha = shown ? 1 : 0.18;
-      ctx.fillStyle = room.sky ? `hsl(200 30% ${22 + t * 25}%)` : `hsl(${30 + t * 160} 25% ${24 + t * 22}%)`;
+      ctx.fillStyle = shade(room, floors[i]);
+      const slope = planes[i].slope;
+      if (slope?.floorRise) {
+        const [from, to] = this.slopeLine(outline, slope);
+        const gradient = ctx.createLinearGradient(...from, ...to);
+        gradient.addColorStop(0, shade(room, floors[i]));
+        gradient.addColorStop(1, shade(room, tops[i]));
+        ctx.fillStyle = gradient;
+      }
       ctx.fill();
+      if (shown && (this.ui.showTextures || this.ui.tool === 'paint')) {
+        this.fillTexture(room);
+      }
       ctx.lineWidth = 1;
       ctx.strokeStyle = this.doc.errorRooms.has(i) ? '#ff5f56' : '#6b7480';
       ctx.stroke();
       if (shown) {
         this.drawEdgeMarks(room, outline);
+        this.drawSlope(outline, slope);
       }
       ctx.globalAlpha = 1;
     }
@@ -572,7 +727,8 @@ export class PlanView {
         const outline = outlineOf(rooms[i]);
         if (outline.length >= 3) {
           const [x, y] = this.toScreen(centreOf(outline));
-          ctx.fillText(rooms[i].name ?? `room ${i}`, x, y);
+          // clear of a slope's arrow
+          ctx.fillText(rooms[i].name ?? `room ${i}`, x, planes[i].slope ? y - 14 : y);
         }
       }
     }
@@ -586,12 +742,16 @@ export class PlanView {
       ctx.lineWidth = 2;
       ctx.strokeStyle = '#4fa3ff';
       this.strokeOutline(outline);
+      if (item.kind === 'room') {
+        this.drawSlope(outline, planes[item.room].slope);
+      }
       if (item.kind === 'room' && !many) {
         ctx.fillStyle = '#4fa3ff';
         for (const p of outline) {
           const [x, y] = this.toScreen(p);
           ctx.fillRect(x - 3.5, y - 3.5, 7, 7);
         }
+        this.drawEdgeLengths(outline);
       }
       if (item.kind === 'edge' && outline.length) {
         const a = this.toScreen(outline[item.edge % outline.length]);
@@ -615,6 +775,90 @@ export class PlanView {
       ctx.strokeRect(Math.min(ax, bx), Math.min(ay, by), Math.abs(bx - ax), Math.abs(by - ay));
       ctx.setLineDash([]);
     }
+  }
+
+  // Where a room's slope runs on the screen: from the middle of its low edge, square to it, to
+  // level with its farthest point
+  slopeLine(outline, { edge, direction, run }) {
+    const a = outline[edge];
+    const b = outline[(edge + 1) % outline.length];
+    const start = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    return [this.toScreen(start), this.toScreen([start[0] + direction[0] * run, start[1] + direction[1] * run])];
+  }
+
+  // A sloped room's low edge (green) and an arrow pointing uphill with the rise; dashed when
+  // only the ceiling slopes
+  drawSlope(outline, slope) {
+    if (!slope) {
+      return;
+    }
+    const ctx = this.ctx;
+    ctx.strokeStyle = '#7ee787';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(...this.toScreen(outline[slope.edge]));
+    ctx.lineTo(...this.toScreen(outline[(slope.edge + 1) % outline.length]));
+    ctx.stroke();
+    const rise = slope.floorRise || slope.ceilingRise;
+    if (!rise) {
+      return;
+    }
+    // through the room's centre, which the low edge's middle may not be in line with
+    const [cx, cy] = this.toScreen(centreOf(outline));
+    const reach = slope.run * this.view.scale * 0.3 * Math.sign(rise);
+    const [dx, dy] = slope.direction;
+    ctx.setLineDash(slope.floorRise ? [] : [4, 3]);
+    this.drawArrow([cx - dx * reach, cy - dy * reach], [cx + dx * reach, cy + dy * reach], '#7ee787');
+    if (this.view.scale > 18) {
+      ctx.fillStyle = '#7ee787';
+      ctx.font = '10px system-ui';
+      ctx.textAlign = 'left';
+      ctx.fillText(`${slope.floorRise ? '' : 'ceiling '}+${Math.round(Math.abs(rise) * 100) / 100} m`, cx + 8, cy + 14);
+    }
+  }
+
+  drawArrow([x0, y0], [x1, y1], colour) {
+    const ctx = this.ctx;
+    const length = Math.hypot(x1 - x0, y1 - y0);
+    if (length < 6) {
+      ctx.setLineDash([]);
+      return;
+    }
+    const [ux, uy] = [(x1 - x0) / length, (y1 - y0) / length];
+    ctx.strokeStyle = colour;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.moveTo(x1 - ux * 8 - uy * 5, y1 - uy * 8 + ux * 5);
+    ctx.lineTo(x1, y1);
+    ctx.lineTo(x1 - ux * 8 + uy * 5, y1 - uy * 8 - ux * 5);
+    ctx.stroke();
+  }
+
+  // Each edge's number and length, just inside the outline, where there's room
+  drawEdgeLengths(outline) {
+    const ctx = this.ctx;
+    const [cx, cy] = this.toScreen(centreOf(outline));
+    ctx.fillStyle = '#9cc9ff';
+    ctx.font = '10px system-ui';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    outline.forEach((p, i) => {
+      const length = edgeLength(outline, i);
+      if (length * this.view.scale < 55) {
+        return;
+      }
+      const [ax, ay] = this.toScreen(p);
+      const [bx, by] = this.toScreen(outline[(i + 1) % outline.length]);
+      const [mx, my] = [(ax + bx) / 2, (ay + by) / 2];
+      const inward = Math.hypot(cx - mx, cy - my) || 1;
+      ctx.fillText(`${i}: ${Math.round(length * 100) / 100} m`, mx + ((cx - mx) / inward) * 24, my + ((cy - my) / inward) * 12);
+    });
+    ctx.textBaseline = 'alphabetic';
   }
 
   strokeOutline(outline) {
@@ -743,6 +987,12 @@ export class PlanView {
       const h = Math.abs(drag.end[1] - drag.start[1]).toFixed(2);
       ctx.fillStyle = '#4fa3ff';
       ctx.font = '11px system-ui';
+      if (this.ui.tool === 'stairs' || this.ui.tool === 'ramp') {
+        const [dx, dy] = { e: [1, 0], w: [-1, 0], n: [0, -1], s: [0, 1] }[dragDirection([...drag.start, ...drag.end])];
+        const [mx, my] = [(ax + bx) / 2, (ay + by) / 2];
+        const reach = 0.35 * Math.abs(dx ? bx - ax : by - ay);
+        this.drawArrow([mx - dx * reach, my - dy * reach], [mx + dx * reach, my + dy * reach], '#4fa3ff');
+      }
       ctx.fillText(`${w} x ${h} m`, Math.max(ax, bx) + 6, Math.max(ay, by) + 12);
     }
     if (this.ui.tool === 'poly' && this.poly.length) {
@@ -768,6 +1018,13 @@ export class PlanView {
       }
     }
   }
+}
+
+// The way a drag ran along its longer axis: 'n' (-z), 's', 'e' or 'w'
+function dragDirection([x0, z0, x1, z1]) {
+  const dx = x1 - x0;
+  const dz = z1 - z0;
+  return Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 'e' : 'w') : dz < 0 ? 'n' : 's';
 }
 
 const normRect = ([a, b, c, d]) => [Math.min(a, c), Math.min(b, d), Math.max(a, c), Math.max(b, d)];
