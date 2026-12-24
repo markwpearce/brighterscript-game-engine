@@ -4,17 +4,20 @@
 //    yellow keycard).
 // 2. Through the observatory's locked east door, a bent hall to the hydroponics bay (planter
 //    beds under grow lights), the garden walk to the atrium (a garden under a glass roof), and an
-//    L-shaped passage east to the lab (a bench, a specimen tank, the blue keycard).
-// 3. Through the atrium's locked north door, the crew corridor past the crew quarters to the
+//    L-shaped passage east, ramping down to the lab (a bench, a specimen tank, the blue keycard).
+// 3. Through the atrium's locked north door, a ramp up to the crew corridor, past the crew quarters to the
 //    galley, a walk round to the barricaded mess hall, and the service shaft (the exit) off it,
 //    down to the coolant tunnels.
 const { shipLevel, octagon, roundRoom, curvedHall } = require('../ship-objects.js');
 
 module.exports = (lib) => {
-  const { room, area } = lib;
+  const { room, area, ramp } = lib;
+  const labFloor = -1.5;
+  const crewDeck = 1.2;
   const lift = { wall: 'liftWall', floorTex: 'pad', ceilingTex: 'lightCeil', tile: [1.3, 2.8] };
   const door = { wall: 'hazard', floorTex: 'grate', ceilingTex: 'ceilGrid' };
   const hall = { floor: 0, ceiling: 2.8, wall: 'wall', floorTex: 'floor', ceilingTex: 'lightCeil', tile: [2, 2.8] };
+  const deckHall = { ...hall, floor: crewDeck, ceiling: crewDeck + 2.8 };
 
   room('freight lift', [0, 0, 2, 2.6], { floor: 0, ceiling: 2.8, ...lift });
   room('lift door', [0.2, -0.4, 1.8, 0], { floor: 0, ceiling: 2.5, ...door });
@@ -71,12 +74,12 @@ module.exports = (lib) => {
     ]
   });
 
-  // the lab, east down an L-shaped passage
+  // the lab, east round an L-shaped passage and down its ramp
   room('lab door', [15.6, -14, 16, -12.4], { floor: 0, ceiling: 2.6, ...door });
   room('lab passage 1', [16, -14.2, 22, -12], hall);
-  room('lab passage 2', [19.8, -12, 22, -6], { ...hall, wall: 'ribs', tile: [1.2, 2.8] });
+  ramp('lab ramp', [19.8, -12, 22, -6], 'n', labFloor, 0, { ...hall, ceiling: labFloor + 2.8, headroom: 2.8, wall: 'ribs', tile: [1.2, 2.8] });
   area('lab', [18, -6, 24, 1], {
-    floor: 0, ceiling: 3.4, wall: 'wall', floorTex: 'floor', ceilingTex: 'lightCeil', tile: [2, 3.4],
+    floor: labFloor, ceiling: labFloor + 3.4, wall: 'wall', floorTex: 'floor', ceilingTex: 'lightCeil', tile: [2, 3.4],
     blocks: [
       { name: 'bench', rect: [18, -5, 18.8, -1.4], top: 1, wall: 'bench', w: 1.2, topTex: 'benchTop' },
       { name: 'specimen tank', rect: [22.6, -0.4, 24, 1], top: 2.4, wall: 'specimen', w: 1.4, topTex: 'benchTop' }
@@ -87,38 +90,39 @@ module.exports = (lib) => {
     ]
   });
 
-  // locked (blue): north off the atrium, the crew corridor and the quarters off it
+  // locked (blue): north off the atrium, a ramp up to the crew corridor and the quarters off it
   room('north door', [9.6, -20.4, 11.6, -20], { floor: 0, ceiling: 2.6, ...door });
-  room('crew corridor', [9.4, -28, 11.8, -20.4], hall);
-  room('quarters door', [11.8, -26, 12.2, -24.4], { floor: 0, ceiling: 2.5, ...door });
+  ramp('crew ramp', [9.4, -24, 11.8, -20.4], 'n', 0, crewDeck, { ...hall, ceiling: 2.8, headroom: 2.8 });
+  room('crew corridor', [9.4, -28, 11.8, -24], deckHall);
+  room('quarters door', [11.8, -26, 12.2, -24.4], { floor: crewDeck, ceiling: crewDeck + 2.5, ...door });
   area('crew quarters', [12.2, -28, 16.6, -22.4], {
-    floor: 0, ceiling: 2.8, wall: 'trim', floorTex: 'floor', ceilingTex: 'ceilGrid', tile: [2.5, 2.8],
+    floor: crewDeck, ceiling: crewDeck + 2.8, wall: 'trim', floorTex: 'floor', ceilingTex: 'ceilGrid', tile: [2.5, 2.8],
     blocks: [
       { name: 'bunk', rect: [15.4, -28, 16.6, -25.6], top: 0.6, wall: 'bunk', w: 1.2, topTex: 'benchTop' }
     ]
   });
   // the galley, a walk west and north round to the mess hall, the service shaft off it
-  room('galley door', [9.6, -28.4, 11.6, -28], { floor: 0, ceiling: 2.6, ...door });
+  room('galley door', [9.6, -28.4, 11.6, -28], { floor: crewDeck, ceiling: crewDeck + 2.6, ...door });
   area('galley', [6, -35, 15, -28.4], {
-    floor: 0, ceiling: 3.2, wall: 'wall', floorTex: 'floor', ceilingTex: 'ceilGrid', tile: [2, 3.2],
+    floor: crewDeck, ceiling: crewDeck + 3.2, wall: 'wall', floorTex: 'floor', ceilingTex: 'ceilGrid', tile: [2, 3.2],
     blocks: [
       { name: 'counter', rect: [10, -35, 14.4, -34.2], top: 1, wall: 'bench', w: 1.2, topTex: 'benchTop' }
     ],
     deco: [{ side: 'n', from: 6.6, to: 9, tex: 'comp2', h: 3.2 }]
   });
-  room('galley west door', [5.6, -32.6, 6, -31], { floor: 0, ceiling: 2.6, ...door });
-  room('mess walk 1', [2, -32.8, 5.6, -30.6], hall);
-  room('mess walk 2', [-0.2, -36, 2, -30.6], { ...hall, wall: 'ribs', tile: [1.2, 2.8] });
-  room('mess door', [-0.6, -35.8, -0.2, -34.2], { floor: 0, ceiling: 2.6, ...door });
+  room('galley west door', [5.6, -32.6, 6, -31], { floor: crewDeck, ceiling: crewDeck + 2.6, ...door });
+  room('mess walk 1', [2, -32.8, 5.6, -30.6], deckHall);
+  room('mess walk 2', [-0.2, -36, 2, -30.6], { ...deckHall, wall: 'ribs', tile: [1.2, 2.8] });
+  room('mess door', [-0.6, -35.8, -0.2, -34.2], { floor: crewDeck, ceiling: crewDeck + 2.6, ...door });
   area('mess hall', [-8.6, -38, -0.6, -29], {
-    floor: 0, ceiling: 3.4, wall: 'trim', floorTex: 'floor', ceilingTex: 'lightCeil', tile: [2.5, 3.4],
+    floor: crewDeck, ceiling: crewDeck + 3.4, wall: 'trim', floorTex: 'floor', ceilingTex: 'lightCeil', tile: [2.5, 3.4],
     blocks: [
       { name: 'serving line', rect: [-7, -38, -2.6, -37.2], top: 1, wall: 'bench', w: 1.2, topTex: 'benchTop' }
     ],
     deco: [{ side: 's', from: -7, to: -5, tex: 'monitor', h: 3.4 }]
   });
-  room('shaft door', [-9, -34.2, -8.6, -32.6], { floor: 0, ceiling: 2.5, ...door });
-  room('service shaft', [-11.4, -34.8, -9, -32], { floor: 0, ceiling: 2.8, ...lift });
+  room('shaft door', [-9, -34.2, -8.6, -32.6], { floor: crewDeck, ceiling: crewDeck + 2.5, ...door });
+  room('service shaft', [-11.4, -34.8, -9, -32], { floor: crewDeck, ceiling: crewDeck + 2.8, ...lift });
 
   return shipLevel(lib, {
     title: 'HABITAT RING',
@@ -144,17 +148,17 @@ module.exports = (lib) => {
       { x: 2.5, y: 2.5, z: -11, radius: 7, color: 'E0F0FF', intensity: 1.0 },
       { x: 10.6, y: 5, z: -15.5, radius: 13, color: 'D0FFE0', intensity: 1.25 },
       { x: 20.4, y: 2.5, z: -11, radius: 7, color: 'C0E0FF', intensity: 1.0 },
-      { x: 21, y: 2.9, z: -2.5, radius: 9, color: 'C0E0FF', intensity: 1.25 },
-      { x: 10.6, y: 2.5, z: -24, radius: 8, color: 'E0F0FF', intensity: 1.0 },
-      { x: 14.4, y: 2.5, z: -25.2, radius: 7, color: 'FFD8A0', intensity: 1.1 },
-      { x: 10.5, y: 2.9, z: -31.5, radius: 9, color: 'FFD8A0', intensity: 1.15 },
-      { x: 1.6, y: 2.5, z: -32.6, radius: 7, color: 'E0F0FF', intensity: 1.0 },
-      { x: -4.6, y: 3.1, z: -33.5, radius: 10, color: 'FFB090', intensity: 1.2 },
-      { x: -10.2, y: 2.5, z: -33.4, radius: 6, color: '60FFB0', intensity: 1.4 }
+      { x: 21, y: 1.4, z: -2.5, radius: 9, color: 'C0E0FF', intensity: 1.25 },
+      { x: 10.6, y: 3.6, z: -24.4, radius: 8, color: 'E0F0FF', intensity: 1.0 },
+      { x: 14.4, y: 3.7, z: -25.2, radius: 7, color: 'FFD8A0', intensity: 1.1 },
+      { x: 10.5, y: 4.1, z: -31.5, radius: 9, color: 'FFD8A0', intensity: 1.15 },
+      { x: 1.6, y: 3.7, z: -32.6, radius: 7, color: 'E0F0FF', intensity: 1.0 },
+      { x: -4.6, y: 4.3, z: -33.5, radius: 10, color: 'FFB090', intensity: 1.2 },
+      { x: -10.2, y: 3.7, z: -33.4, radius: 6, color: '60FFB0', intensity: 1.4 }
     ],
     pickups: [
       // the level's crew log (src/source/Comms/CrewLogs.bs)
-      { type: 'log', x: 14.6, z: -27.2 },
+      { type: 'log', x: 14.6, z: -27.2, floor: 1.2 },
       // 1: concourse, commons, ring walk (the machine gun, past the commons' fight), observatory
       { type: 'weapon', weapon: 'machinegun', x: -20.4, z: -6 },
       { type: 'ammo', weapon: 'shotgun', x: -9.2, z: -4.2 },
@@ -166,15 +170,15 @@ module.exports = (lib) => {
       { type: 'health', x: -4, z: -10 },
       { type: 'ammo', x: -8, z: -10.5 },
       { type: 'ammo', x: 6.2, z: -19.4 },
-      { type: 'regen', x: 21.8, z: -9 },
+      { type: 'regen', x: 21.8, z: -13.1 },
       { type: 'ammo', weapon: 'rifle', x: 21, z: -3 },
       { type: 'key', color: 'blue', x: 23.4, z: -3 },
       // 3: crew deck (a breather), galley, mess hall
-      { type: 'health', x: 10.6, z: -22.5 },
-      { type: 'ammo', x: 13.6, z: -23 },
-      { type: 'ammo', weapon: 'shotgun', x: 14, z: -24 },
-      { type: 'regen', x: 1.8, z: -33.6 },
-      { type: 'ammo', x: 0.9, z: -31.4 }
+      { type: 'health', x: 10.6, z: -22.5, floor: 0.7 },
+      { type: 'ammo', x: 13.6, z: -23, floor: 1.2 },
+      { type: 'ammo', weapon: 'shotgun', x: 14, z: -24, floor: 1.2 },
+      { type: 'regen', x: 1.8, z: -33.6, floor: 1.2 },
+      { type: 'ammo', x: 0.9, z: -31.4, floor: 1.2 }
     ],
     // the yellow keycard (observatory) opens the way to hydroponics; the blue (lab) the crew deck
     doors: [{ room: 'observatory door', key: 'yellow' }, { room: 'north door', key: 'blue' }],
@@ -191,17 +195,17 @@ module.exports = (lib) => {
       { x: -6, y: 2.2, z: -9.5 },
       { x: 8, y: 2.5, z: -13, type: 'bobber' },
       { x: 13.5, y: 2.5, z: -18, type: 'bobber' },
-      { x: 20.9, y: 1.8, z: -9 },
-      { x: 21, y: 2, z: -2.5, type: 'bobber' },
-      { x: 22.5, y: 1.6, z: -4.5, type: 'rammer' },
-      { x: 20, y: 0.75, z: -1, type: 'heavy' },
+      { x: 20.9, y: 1, z: -9 },
+      { x: 21, y: 0.5, z: -2.5, type: 'bobber' },
+      { x: 22.5, y: 0.1, z: -4.5, type: 'rammer' },
+      { x: 20, y: -0.75, z: -1, type: 'heavy' },
       // 3: a drone in the quarters, the galley, then the mess hall's barricade
-      { x: 14, y: 1.8, z: -24 },
-      { x: 8, y: 2, z: -31, type: 'bobber' },
-      { x: 12.5, y: 1.6, z: -30, type: 'rammer' },
-      { x: -4.6, y: 2, z: -35, type: 'gunner' },
-      { x: -6.5, y: 0.75, z: -31.5, type: 'heavy' },
-      { x: -3, y: 0.75, z: -32, type: 'heavy' }
+      { x: 14, y: 3, z: -24 },
+      { x: 8, y: 3.2, z: -31, type: 'bobber' },
+      { x: 12.5, y: 2.8, z: -30, type: 'rammer' },
+      { x: -4.6, y: 3.2, z: -35, type: 'gunner' },
+      { x: -6.5, y: 1.95, z: -31.5, type: 'heavy' },
+      { x: -3, y: 1.95, z: -32, type: 'heavy' }
     ],
     tour: [
       [1, 1.6, 0, 0], [1, -1.6, 0, 2], [1, -1.6, 90, 1], [-4.5, -1.6, 90, 2], [-11.8, -1.6, 90, 3],

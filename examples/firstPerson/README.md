@@ -68,7 +68,7 @@ on an Express at Low, about 12 fps in the hangar and 10 in the command deck and 
 | Next / previous gun | Fast-forward / rewind | R1 / L1 | E / Q, or 1-4 to pick one |
 | Pause menu | Back or `*` | Back | Tab or P |
 | Debug info (next level) | Play | Select | `` ` `` |
-| Menus | D-pad, OK | Left stick, A | WASD (A / D step an option like left / right), Enter |
+| Menus | D-pad, OK | Left stick, A | Mouse and left click, or WASD (A / D step an option like left / right), Enter |
 
 Pause offers Resume, Options (the title screen's), Quit to Title and Quit. Options shows the
 phone/browser controller's address, `http://<roku ip>:8888`. Open that page in a browser on
@@ -79,6 +79,12 @@ plain `http://` page hasn't been checked yet. In a simulator with mouse capture 
 `mouse_controls`), click the game itself instead: the same keys work, except that Tab isn't sent
 and the arrows turn. On the win and death screens OK restarts and Back
 goes to the title screen.
+
+While the mouse is captured it works every menu too, the pause menu and crew logs included: moving
+it brings up an arrow (`src/source/Menus/ShipCursor.bs`), whatever it's over takes focus, and a left
+click presses it. Click an option's left half to step it back, its right half to step it on
+(`ShipOptionRow.bs`). A click also moves a briefing on. The next d-pad press or WASD step hides the
+arrow, and with no menu up the mouse looks round as before.
 
 Play (or a gamepad's Select) steps through the debug views (`src/source/ShipDebug.bs`), then
 back to Off: FPS and memory panels; + the input panel (raw stick values); + the aim assist's
@@ -132,12 +138,19 @@ docking bay, so nothing walks through the model); `"sky": true` leaves a room's 
 All seven are built by the engine's `bge-rooms` tool: `npm run levels` runs
 `node ../../tools/rooms/cli.mjs build tools/levels/<id>.js -o src/levels/<id>.rooms.json` for each.
 `tools/levels/<id>.js` describes each with the tool's level-script helpers (rooms,
-areas with crates, consoles and pillars cut out of them, flights of stairs, windows and wall
+areas with crates, consoles and pillars cut out of them, flights of stairs, ramps, windows and wall
 decals, polygons) and `tools/ship-objects.js`' shapes (`octagon()`, `roundRoom()` with flat sides
 facing the compass points for doors, and `curvedHall()`, a ring's slice in a few rooms), and ends
 with `shipLevel()` (`tools/ship-objects.js`), which turns the level's player
 start, lights, drones, pickups, doors and tour into the file's objects and properties.
-`npm run validate` checks each file is what its script builds. Props sit against walls where
+`npm run validate` checks each file is what its script builds.
+Each level has two ramps (`ramp()`, one room with a sloped floor each): the ship's up to the crew deck and
+the bridge, the hangar's to the gantry and the freight lift, the habitat's down to the lab and up
+to the crew deck, the coolant tunnels' down to the settling chamber and the turbine door, the
+reactor's down to the steam duct and up the control platform, the command deck's up to and down
+from the officers' rooms, and Central Processing's down to the backup array and up to the
+fabrication floor. `shipLevel()` stands pickups on a ramp's slope; enemies' and lights' `y` are
+heights over the ship's base, so raise them with a raised room. Props sit against walls where
 they can: one in the middle of a room cuts it into four rooms, and the walls stage pays for each
 room in view. Their textures are mutantleg's CC0 Zortch packs, converted by
 `ZORTCH_DIR=<folder> node tools/prepare-level-textures.js` (see [CREDITS.md](CREDITS.md)).

@@ -4,9 +4,9 @@
 // - aft along the lower deck: from the pad into the cargo bay, east through the airlock, down the
 //   service hall to the stores, the engine room (the shotgun's in its hall) and the octagonal
 //   aft hold
-// - up a flight from the hold to the crew deck: the aft hall, round a curve to the med bay, then
+// - up a ramp from the hold to the crew deck: the aft hall, round a curve to the med bay, then
 //   forward through the rec room and the officers' quarters to the upper hall (bunks, mess, and
-//   up a flight to the bridge over the cargo bay, its window looking out over the launch pad).
+//   up a ramp to the bridge over the cargo bay, its window looking out over the launch pad).
 //   The red keycard's in the mess.
 // - down from the upper hall to the lower hall, west through the crane store and round a curved
 //   hall to the round cargo silo, then along the silo hall and through its red-locked door back
@@ -19,7 +19,7 @@
 const { shipLevel, curvedHall, octagon, roundRoom } = require('../ship-objects.js');
 
 module.exports = (lib) => {
-  const { room, area, stairs, poly } = lib;
+  const { room, area, stairs, ramp, poly } = lib;
   const door = { wall: 'hazard', floorTex: 'grate', ceilingTex: 'ceilGrid' };
   const hall = { wall: 'wall', floorTex: 'floor', ceilingTex: 'lightCeil' };
   const crew = 3.5;
@@ -103,7 +103,7 @@ module.exports = (lib) => {
     ]
   });
 
-  // the aft hold, an octagon at the end of the hold hall, and a flight up from it to the crew deck
+  // the aft hold, an octagon at the end of the hold hall, and a ramp up from it to the crew deck
   room('hold door', [43.4, 2, 43.8, 3.6], { floor: 0, ceiling: 2.8, ...door });
   room('hold hall', [43.8, 1.6, 50.8, 4], { floor: 0, ceiling: 3, ...hall,
     deco: [{ side: 'n', from: 46, to: 48, tex: 'monitor', h: 3 }] });
@@ -112,12 +112,12 @@ module.exports = (lib) => {
     floor: 0, ceiling: 6, wall: 'wall', floorTex: 'deck', ceilingTex: 'ceilGrid', tile: [2.5, 3],
     sides: { e: { tex: 'hatch', w: 5, h: 5 }, n: { tex: 'pipes', h: 2.5 }, ne: { tex: 'crateG', w: 2.4, h: 2.4 } }
   });
-  stairs('stair3', [57, 8, 59.4, 11.6], 's', 0, 6, { wall: 'stairSide', floorTex: 'grate', ceilingTex: 'ceilGrid', headroom: 3 });
+  ramp('hold ramp', [57, 8, 59.4, 14.8], 's', 0, crew, { wall: 'stairSide', floorTex: 'grate', ceilingTex: 'ceilGrid', headroom: 3 });
 
-  // stretch 2, forward along the crew deck: from the top of stair3 west along the aft hall, round
+  // stretch 2, forward along the crew deck: from the top of the hold ramp west along the aft hall, round
   // a curve to the med bay's south side, then the med hall, the rec room, the crew hall and the
   // officers' quarters to the upper hall
-  room('stair3 head', [57, 11.6, 59.4, 16.8], { floor: crew, ceiling: crew + 3, wall: 'stairSide', floorTex: 'grate', ceilingTex: 'ceilGrid' });
+  room('hold ramp head', [57, 14.8, 59.4, 16.8], { floor: crew, ceiling: crew + 3, wall: 'stairSide', floorTex: 'grate', ceilingTex: 'ceilGrid' });
   room('aft hall', [49.6, 14.8, 57, 16.8], { floor: crew, ceiling: crew + 3, ...hall,
     deco: [
       { side: 'n', from: 51.6, to: 53.6, tex: 'locker', h: 3 },
@@ -167,7 +167,7 @@ module.exports = (lib) => {
   room('crew hall west', [6, 9.6, 13.6, 12], { floor: crew, ceiling: crew + 3, ...hall,
     deco: [{ side: 's', from: 8.5, to: 10.5, tex: 'locker', h: 3 }] });
 
-  // the upper hall: bunks off its north side, the mess off its south, a flight up to the bridge
+  // the upper hall: bunks off its north side, the mess off its south, a ramp up to the bridge
   // at its east end and one down to the lower hall at its west
   stairs('stair1', [-6, 6, -3.6, 9.6], 's', 0, 6, { wall: 'stairSide', floorTex: 'grate', ceilingTex: 'ceilGrid', headroom: 3 });
   room('upper hall', [-6, 9.6, 6, 12], { floor: crew, ceiling: crew + 3, ...hall,
@@ -202,10 +202,9 @@ module.exports = (lib) => {
   });
 
   // up to the bridge, over the cargo bay
-  room('stair2 foot', [2.8, 7.2, 5.2, 9.6], { floor: crew, ceiling: crew + 3, wall: 'stairSide', floorTex: 'grate', ceilingTex: 'ceilGrid' });
-  stairs('stair2', [2.8, 3.6, 5.2, 7.2], 'n', crew, 6, { wall: 'stairSide', floorTex: 'grate', ceilingTex: 'ceilGrid', headroom: 3 });
-  room('bridge hall', [2.8, -1.6, 5.2, 3.6], { floor: bridgeFloor, ceiling: bridgeFloor + 3, ...hall,
-    deco: [{ side: 'w', from: 0, to: 2, tex: 'comp1', h: 3 }] });
+  room('bridge ramp foot', [2.8, 7.2, 5.2, 9.6], { floor: crew, ceiling: crew + 3, wall: 'stairSide', floorTex: 'grate', ceilingTex: 'ceilGrid' });
+  ramp('bridge ramp', [2.8, 0.4, 5.2, 7.2], 'n', crew, bridgeFloor, { wall: 'stairSide', floorTex: 'grate', ceilingTex: 'ceilGrid', headroom: 3 });
+  room('bridge hall', [2.8, -1.6, 5.2, 0.4], { floor: bridgeFloor, ceiling: bridgeFloor + 3, ...hall });
   room('bridge door', [3.2, -2, 4.8, -1.6], { floor: bridgeFloor, ceiling: bridgeFloor + 2.5, ...door });
   // edges from the back wall clockwise: 1 and 5 the sides (banks of displays, two high), 2 and 4
   // the angled consoles, 3 the window
@@ -298,7 +297,7 @@ module.exports = (lib) => {
       { x: 40.4, y: 3, z: 0, radius: 7, color: '60E0FF', intensity: 1.3 },
       { x: 47.3, y: 2.5, z: 2.8, radius: 6, color: 'B0C8FF', intensity: 0.8 },
       { x: 57.2, y: 4.5, z: 2.5, radius: 11, color: '90E0C0', intensity: 0.9 },
-      // stretch 2: stair3, the aft hall, the med bend and bay, the med hall, the rec room, the
+      // stretch 2: the hold ramp, the aft hall, the med bend and bay, the med hall, the rec room, the
       // crew hall, the quarters and the crew hall west
       { x: 58.2, y: 4.5, z: 12.5, radius: 7, color: 'B0C8FF', intensity: 0.8 },
       { x: 53, y: 6, z: 15.8, radius: 7, color: 'B0C8FF', intensity: 0.9 },
@@ -309,7 +308,7 @@ module.exports = (lib) => {
       { x: 23.6, y: 6, z: 13.2, radius: 6, color: 'B0C8FF', intensity: 0.8 },
       { x: 16.8, y: 6, z: 11.4, radius: 8, color: 'FFD8A0', intensity: 0.8 },
       { x: 9.8, y: 6, z: 10.8, radius: 6, color: 'B0C8FF', intensity: 0.8 },
-      // the upper hall, bunks, mess, stairs and bridge
+      // the upper hall, bunks, mess, stairs, ramp and bridge
       { x: -4.8, y: 4, z: 8, radius: 8, color: 'B0C8FF', intensity: 0.8 },
       { x: 0, y: 6, z: 10.8, radius: 10, color: 'B0C8FF', intensity: 0.9 },
       { x: -0.5, y: 6, z: 7.3, radius: 7, color: 'FFD8A0', intensity: 0.8 },
@@ -332,9 +331,9 @@ module.exports = (lib) => {
       { type: 'health', x: 34.4, z: 5.2 },
       { type: 'ammo', weapon: 'shotgun', x: 37.4, z: -1.4 },
       { type: 'ammo', weapon: 'shotgun', x: 61.2, z: 2.5 },
-      // stretch 2: a breather at the top of stair3, a regen station in the med bay
+      // stretch 2: a breather at the top of the hold ramp, a regen station in the med bay
       { type: 'health', x: 58.2, z: 15.8, floor: 3.5 },
-      { type: 'ammo', x: 58.2, z: 13, floor: 3.5 },
+      { type: 'ammo', x: 55.8, z: 15.4, floor: 3.5 },
       { type: 'regen', x: 46, z: 7.8, floor: 3.5 },
       { type: 'ammo', weapon: 'shotgun', x: 14.4, z: 9.2, floor: 3.5 },
       { type: 'health', x: -3, z: 14.5, floor: 3.5 },
@@ -385,7 +384,7 @@ module.exports = (lib) => {
       [8, -5, 180, 1.5], [8, -2.6, 180, 1.5], [8, 3, 180, 2.5], [8, 3, -90, 1],
       [15.4, 3, -90, 3], [20.6, 3, -90, 2], [24, 0.4, -90, 1.5], [33.2, 0.4, -90, 3.5], [37, 0.8, -90, 1.5],
       [38, 2.8, -90, 1], [43.6, 2.8, -90, 2], [51, 2.8, -90, 3], [57.2, 2.8, -90, 2.5], [57.2, 2.8, 0, 1.5],
-      // up stair3, the aft hall, round the med bend into the med bay
+      // up the hold ramp, the aft hall, round the med bend into the med bay
       [58.2, 5, 180, 2], [58.2, 11.6, 180, 2.5], [58.2, 15.8, 180, 1.5], [58.2, 15.8, 90, 1],
       [49.6, 15.8, 90, 3], [47.5, 14.9, 45, 1.2], [46.6, 12.8, 0, 1.2], [46.6, 8.8, 0, 1.5], [46.6, 8.8, 90, 1],
       // the med hall, the rec room, the crew hall, the quarters
