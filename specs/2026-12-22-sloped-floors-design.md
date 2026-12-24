@@ -148,6 +148,11 @@ Not in v1: sliding down steep slopes, slope-dependent speed. Games can read
   crossing left each band's slant unpainted along a ramp's foot seen from below at an angle:
   sky in teeth (#1148). A ceiling's opening into a sky room counts as leading away from every
   eye: the sky room draws no ceiling to cover the margin, which would show against the sky.
+  With the eye exactly on an opening's line, only the room listed before the one beyond stops
+  there, so two side-by-side ramps leave no seam (#1157).
+- A band thins where an opening's crossing moves out more than a strip's width across it, and
+  splits at a corner where its side turns from opening to wall, so a square end kept inside an
+  opening leaves no wedge unpainted at a ramp's top corners (#1153).
 - No depth mips in v1: the spike's sharp look was liked. Far aliasing on long ramps is a
   follow-up if it shows.
 
