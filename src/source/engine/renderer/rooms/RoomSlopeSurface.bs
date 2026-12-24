@@ -40,6 +40,9 @@ namespace BGE
     edgeNx as float[]
     edgeNz as float[]
     edgeHolds as boolean[]
+    ' per edge, whether it holds with the eye on its line (its room's index below the room
+    ' beyond, or a zero normal), so of two rooms sharing it, exactly one stops there
+    edgeTie as boolean[]
     ' bitmap pixels per world unit
     k as float
     ' texture beyond the outline's extent (plane units), so a span's square end never reads past it
@@ -363,8 +366,10 @@ namespace BGE
       edgeNz = st.edgeNz
       eyeX = camera.position.x
       eyeZ = camera.position.z
+      edgeTie = st.edgeTie
       for e = 0 to n - 1
-        holds[e] = edgeOpen[e] and (eyeX - edgeX[e]) * edgeNx[e] + (eyeZ - edgeZ[e]) * edgeNz[e] >= 0
+        eyeSide = (eyeX - edgeX[e]) * edgeNx[e] + (eyeZ - edgeZ[e]) * edgeNz[e]
+        holds[e] = edgeOpen[e] and (eyeSide > 0 or (eyeSide = 0 and edgeTie[e]))
       end for
       edgeOpen = holds
       k = st.k
@@ -392,8 +397,10 @@ namespace BGE
       end if
       ' whether walls meet at the far point (the spans then start a little past it, below)
       farWalls = false
+      farOutline = false
       if bMaxC < bHi
         bHi = bMaxC
+        farOutline = true
         farWalls = not edgeOpen[farPoint] and not edgeOpen[(farPoint + n - 1) mod n]
       end if
       if bHi <= bLo
@@ -428,6 +435,18 @@ namespace BGE
         qBoxMax = qc
       end if
       qFar = qStart
+      if farOutline and not farWalls
+        ' or a wall level with it, its other end under a row nearer: the far row runs along
+        ' it, under its strips' level feet, as at a far corner (with an opening at one end,
+        ' squarely facing the eye)
+        prev = (farPoint + n - 1) mod n
+        nxt = (farPoint + 1) mod n
+        if not edgeOpen[farPoint] and cq + (alpha + beta * cb[nxt]) / (dQ + kd * cb[nxt]) < qFar + 1
+          farWalls = true
+        else if not edgeOpen[prev] and cq + (alpha + beta * cb[prev]) / (dQ + kd * cb[prev]) < qFar + 1
+          farWalls = true
+        end if
+      end if
       if qBoxMin > qStart
         qStart = qBoxMin
       end if
@@ -490,7 +509,13 @@ namespace BGE
       q0 = qStart
       qq = q0 - cq
       bFar = (alpha - qq * dQ) / (qq * kd - beta)
-      ' the far row's crossings (a) and whether each one's edge is open
+      ' the far row's crossings (a) and whether each one's edge is open: read just inside the
+      ' outline's far point when the row starts there, so each side takes the edge leading
+      ' down from it, not whichever of the two meeting there comes first
+      bCross = bFar
+      if bCross > bMaxC - 0.001
+        bCross = bMaxC - 0.001
+      end if
       farLo = 1.0e30
       farHi = -1.0e30
       farLoOpen = false
@@ -500,8 +525,8 @@ namespace BGE
         if f = n
           f = 0
         end if
-        if (cb[e] - bFar) * (cb[f] - bFar) <= 0 and cb[e] <> cb[f]
-          a = ca[e] + (bFar - cb[e]) * (ca[f] - ca[e]) / (cb[f] - cb[e])
+        if (cb[e] - bCross) * (cb[f] - bCross) <= 0 and cb[e] <> cb[f]
+          a = ca[e] + (bCross - cb[e]) * (ca[f] - ca[e]) / (cb[f] - cb[e])
           if a < farLo
             farLo = a
             farLoOpen = edgeOpen[e]
@@ -518,6 +543,19 @@ namespace BGE
       edgePad = edgePadPx / (focal * wl)
       openPad = 1 / (focal * wl)
       grows = bandRatio > 1
+      ' (set in each band's inner loop below; seeded for bslint, which can't see it always runs)
+      qm = 0.0
+      bc = 0.0
+      bNear = 0.0
+      d = 0.0
+      nearLo = 1.0e30
+      nearHi = -1.0e30
+      nearLoOpen = false
+      nearHiOpen = false
+      mid = 0.0
+      rf = 1.0
+      rr = 1.0
+      mixed = false
       while q0 < qEnd
         q1 = q0 + rowStep
         if grows
@@ -531,41 +569,123 @@ namespace BGE
         if q1 > qEnd
           q1 = qEnd
         end if
-        qm = (q0 + q1) * 0.5
-        qq = qm - cq
-        bc = (alpha - qq * dQ) / (qq * kd - beta)
-        qq = q1 - cq
-        bNear = (alpha - qq * dQ) / (qq * kd - beta)
-        d = dQ + kd * bc
-        ' the outline across this span: its edges crossing the near row, joined with the far
-        ' row's (the previous span's near ones) so a slanted edge leaves no sliver
-        nearLo = 1.0e30
-        nearHi = -1.0e30
-        nearLoOpen = false
-        nearHiOpen = false
-        for e = 0 to n - 1
-          f = e + 1
-          if f = n
-            f = 0
-          end if
-          if (cb[e] - bNear) * (cb[f] - bNear) <= 0 and cb[e] <> cb[f]
-            a = ca[e] + (bNear - cb[e]) * (ca[f] - ca[e]) / (cb[f] - cb[e])
-            if a < nearLo
-              nearLo = a
-              nearLoOpen = edgeOpen[e]
+        ' an opening's crossing moving out more than a strip's width across the band (one
+        ' running nearly with the spans) makes it thinner: its square end, kept inside at the far
+        ' row's crossing, would leave a wedge of the band unpainted, with only the farther room
+        ' beyond drawn under it. (Moving in, the band's rows past the near one would overrun it
+        ' on every thin band)
+        tries = 0
+        while true
+          qm = (q0 + q1) * 0.5
+          qq = qm - cq
+          bc = (alpha - qq * dQ) / (qq * kd - beta)
+          qq = q1 - cq
+          bNear = (alpha - qq * dQ) / (qq * kd - beta)
+          d = dQ + kd * bc
+          ' the outline across this span: its edges crossing the near row, joined with the far
+          ' row's (the previous span's near ones) so a slanted edge leaves no sliver
+          nearLo = 1.0e30
+          nearHi = -1.0e30
+          nearLoOpen = false
+          nearHiOpen = false
+          for e = 0 to n - 1
+            f = e + 1
+            if f = n
+              f = 0
             end if
-            if a > nearHi
-              nearHi = a
-              nearHiOpen = edgeOpen[e]
+            if (cb[e] - bNear) * (cb[f] - bNear) <= 0 and cb[e] <> cb[f]
+              a = ca[e] + (bNear - cb[e]) * (ca[f] - ca[e]) / (cb[f] - cb[e])
+              if a < nearLo
+                nearLo = a
+                nearLoOpen = edgeOpen[e]
+              end if
+              if a > nearHi
+                nearHi = a
+                nearHiOpen = edgeOpen[e]
+              end if
+            end if
+          end for
+          ' the span is drawn at the middle row's scale, but perspective moves the edges across its
+          ' rows: cover both rows' crossings, as the a that lands on the same screen spot in the
+          ' middle row (pW + a + b vW is the crossing's offset along the span, times d / focal wl)
+          mid = pW + bc * vW
+          rf = d / (dQ + kd * bFar)
+          rr = d / (dQ + kd * bNear)
+          runLo = 0.0
+          runHi = 0.0
+          mixed = false
+          if nearLo <= nearHi and farLo <= farHi
+            px = focal * wl / d
+            if farLoOpen or nearLoOpen
+              runLo = ((pW + farLo + bFar * vW) * rf - (pW + nearLo + bNear * vW) * rr) * px
+            end if
+            if farHiOpen or nearHiOpen
+              runHi = ((pW + nearHi + bNear * vW) * rr - (pW + farHi + bFar * vW) * rf) * px
+            end if
+            mixed = farLoOpen <> nearLoOpen or farHiOpen <> nearHiOpen
+          end if
+          if tries > 3
+            exit while
+          end if
+          ' a side turning from an opening to a wall (or back) in the band: it ends at the corner
+          ' (if a row or more down), so each band's side is one or the other
+          split = false
+          if mixed
+            bV = -1.0e30
+            for e = 0 to n - 1
+              if cb[e] > bNear + 0.001 and cb[e] < bFar - 0.001 and cb[e] > bV
+                bV = cb[e]
+              end if
+            end for
+            if bV > -1.0e30
+              qV = cq + (alpha + beta * bV) / (dQ + kd * bV)
+              if qV >= q0 + 1 and qV < q1
+                q1 = qV
+                split = true
+              end if
             end if
           end if
-        end for
-        ' the span is drawn at the middle row's scale, but perspective moves the edges across its
-        ' rows: cover both rows' crossings, as the a that lands on the same screen spot in the
-        ' middle row (pW + a + b vW is the crossing's offset along the span, times d / focal wl)
-        mid = pW + bc * vW
-        rf = d / (dQ + kd * bFar)
-        rr = d / (dQ + kd * bNear)
+          if not split
+            slant = runLo
+            if runHi > slant
+              slant = runHi
+            end if
+            if slant <= edgePadPx or q1 - q0 <= 1
+              exit while
+            end if
+            rows = Int((q1 - q0) * edgePadPx / slant)
+            if rows < 1
+              rows = 1
+            end if
+            q1 = q0 + rows
+          end if
+          tries++
+        end while
+        ' a side still turning in the band (its corner under a row down) is the edge crossing
+        ' its middle row
+        loEither = farLoOpen or nearLoOpen
+        hiEither = farHiOpen or nearHiOpen
+        if mixed
+          midLo = 1.0e30
+          midHi = -1.0e30
+          for e = 0 to n - 1
+            f = e + 1
+            if f = n
+              f = 0
+            end if
+            if (cb[e] - bc) * (cb[f] - bc) <= 0 and cb[e] <> cb[f]
+              a = ca[e] + (bc - cb[e]) * (ca[f] - ca[e]) / (cb[f] - cb[e])
+              if a < midLo
+                midLo = a
+                loEither = edgeOpen[e]
+              end if
+              if a > midHi
+                midHi = a
+                hiEither = edgeOpen[e]
+              end if
+            end if
+          end for
+        end if
         if nearLo > nearHi
           ' the near row is off the outline: only the far row's crossings count
           aLo = (pW + farLo + bFar * vW) * rf - mid
@@ -585,20 +705,20 @@ namespace BGE
           ' the outer of the two past a wall; past an opening the inner, so the band's square
           ' end never crosses it (leaving at most a sliver of its slant)
           a = (pW + nearLo + bNear * vW) * rr - mid
-          if loOpen or nearLoOpen
+          loOpen = loEither
+          if loOpen
             if a > aLo
               aLo = a
             end if
-            loOpen = true
           else if a < aLo
             aLo = a
           end if
           a = (pW + nearHi + bNear * vW) * rr - mid
-          if hiOpen or nearHiOpen
+          hiOpen = hiEither
+          if hiOpen
             if a < aHi
               aHi = a
             end if
-            hiOpen = true
           else if a > aHi
             aHi = a
           end if
@@ -793,7 +913,9 @@ namespace BGE
       edgeNx = [] as float[]
       edgeNz = [] as float[]
       edgeHolds = [] as boolean[]
+      edgeTie = [] as boolean[]
       for e = 0 to n - 1
+        edgeTie.push(false)
         edgeOpen.push(false)
         edgeX.push(level.edgeAx[first + e])
         edgeZ.push(level.edgeAz[first + e])
@@ -812,11 +934,13 @@ namespace BGE
           for e = 0 to n - 1
             if Abs((midX - level.edgeAx[first + e]) * level.edgeNx[first + e] + (midZ - level.edgeAz[first + e]) * level.edgeNz[first + e]) <= tolerance
               edgeOpen[e] = true
+              edgeTie[e] = r < level.segmentPortal[i]
               ' a sky room draws no ceiling to cover a ceiling's overrun past it: a zero normal
               ' counts it as leading away from every eye
               if ceiling and level.roomSky[level.segmentPortal[i]]
                 edgeNx[e] = 0.0
                 edgeNz[e] = 0.0
+                edgeTie[e] = true
               end if
             end if
           end for
@@ -883,6 +1007,7 @@ namespace BGE
         edgeNx: edgeNx,
         edgeNz: edgeNz,
         edgeHolds: edgeHolds,
+        edgeTie: edgeTie,
         k: k,
         pad: pad,
         plane: plane,
