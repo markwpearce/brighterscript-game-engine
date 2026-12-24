@@ -2,8 +2,9 @@
 // change is one undoable edit.
 
 import * as ops from './ops.mjs';
-import { outlineOf } from './geometry.mjs';
-import { isMany, itemsOf, roomsOf, objectsOf } from './selection.mjs';
+import { outlineOf, openOutline, planesOf, edgeSide, edgeLength, storeyRooms } from './geometry.mjs';
+import { textureUrl } from './paths.mjs';
+import { isMany, itemsOf, itemNamed, roomsOf, objectsOf, selectionOf } from './selection.mjs';
 
 // The value every one of `values` has, or MIXED
 const MIXED = Symbol('mixed');
@@ -12,16 +13,110 @@ const shared = (values) => (values.every((v) => v === values[0]) ? values[0] : M
 const ROOM_TEXTURES = ['wallTexture', 'floorTexture', 'ceilingTexture'];
 
 export class Panel {
-  constructor(element, doc, ui) {
+  constructor(element, doc, ui, levelUrl) {
+    this.levelUrl = levelUrl;
+    this.onBrowse = () => {};
     this.el = element;
     this.doc = doc;
     this.ui = ui;
     this.onError = () => {};
     this.onDuplicate = () => {};
     this.onDelete = () => {};
+    this.onRotate = () => {};
+    this.onRoomBeyond = () => {};
+    this.onLeave = () => {};
+    this.cornersOpen = false;
+    this.held = false;
+    this.stale = false;
+    this.shownFor = '';
+    this.keepFocus();
+  }
+
+  // A change redraws the form, which would drop the focus as you Tab from field to field, and
+  // eat a click on a button straight after typing: Tab moves over the redrawn form, and a redraw
+  // waits for the mouse button to come up.
+  keepFocus() {
+    this.el.addEventListener('pointerdown', () => {
+      this.held = true;
+    }, true);
+    const letGo = () => {
+      this.held = false;
+      if (this.stale) {
+        this.render();
+      }
+    };
+    // after the click this ends
+    const release = () => {
+      if (this.held) {
+        setTimeout(letGo, 0);
+      }
+    };
+    window.addEventListener('pointerup', release, true);
+    window.addEventListener('pointercancel', release, true);
+    // a select's list can swallow the pointerup
+    window.addEventListener('pointermove', (e) => {
+      if (e.buttons === 0) {
+        release();
+      }
+    }, true);
+    this.el.addEventListener('keydown', (e) => {
+      if (this.held) {
+        letGo();
+      }
+      if (e.key === 'Tab') {
+        const to = this.fields().indexOf(document.activeElement) + (e.shiftKey ? -1 : 1);
+        if (to < 0 || to >= this.fields().length) {
+          return;
+        }
+        e.preventDefault();
+        // commits the value, which may redraw the form
+        document.activeElement.blur();
+        const field = this.fields()[to];
+        field?.focus();
+        field?.select?.();
+      } else if (e.key === 'Escape') {
+        // back to the plan, dropping what was typed
+        e.stopPropagation();
+        if (e.target.dataset.shown !== undefined) {
+          e.target.value = e.target.dataset.shown;
+        }
+        e.target.blur();
+        this.onLeave();
+      }
+    });
+  }
+
+  fields() {
+    return [...this.el.querySelectorAll('input, select, textarea, button, summary')].filter((f) => !f.disabled && f.offsetParent !== null);
+  }
+
+  // Whether a field of the panel shows the level's value, with nothing typed over it
+  isUnedited(field) {
+    return this.el.contains(field) && (field.dataset.shown === undefined || field.value === field.dataset.shown);
   }
 
   render() {
+    if (this.held) {
+      this.stale = true;
+      return;
+    }
+    this.stale = false;
+    const key = JSON.stringify(this.doc.selection);
+    const same = key === this.shownFor;
+    this.shownFor = key;
+    const focused = same ? this.fields().indexOf(document.activeElement) : -1;
+    const scroll = same ? this.el.scrollTop : 0;
+    this.build();
+    for (const field of this.el.querySelectorAll('input:not([type="checkbox"]), textarea')) {
+      field.dataset.shown = field.value;
+    }
+    this.el.scrollTop = scroll;
+    if (focused >= 0) {
+      this.fields()[focused]?.focus({ preventScroll: true });
+    }
+  }
+
+  build() {
     const doc = this.doc;
     const sel = doc.selection;
     const data = doc.data;
@@ -59,11 +154,14 @@ export class Panel {
     });
   }
 
+  // false when the edit failed (its error shown)
   edit(label, fn) {
     try {
       this.doc.apply(label, fn);
+      return true;
     } catch (e) {
       this.onError(e.message);
+      return false;
     }
   }
 
@@ -100,12 +198,12 @@ export class Panel {
 
   // A number field: blank removes the value (when optional)
   // (value MIXED: the items differ; blank shows "mixed")
-  number(label, value, set, { optional = true, step = 0.1 } = {}) {
+  number(label, value, set, { optional = true, step = 0.1, blank = 'default' } = {}) {
     const input = document.createElement('input');
     input.type = 'number';
     input.step = String(step);
     input.value = typeof value === 'number' ? String(value) : '';
-    input.placeholder = value === MIXED ? 'mixed' : optional ? 'default' : '';
+    input.placeholder = value === MIXED ? 'mixed' : optional ? blank : '';
     input.addEventListener('change', () => {
       if (input.value === '' && optional) {
         set(undefined);
@@ -149,7 +247,8 @@ export class Panel {
   }
 
   // A texture name picker: the level's textures, plus "(default)"
-  texture(label, value, set, defaultText = '(default)') {
+  // (fallback: the texture used when it's unset, for the thumbnail)
+  texture(label, value, set, { defaultText = '(default)', fallback } = {}) {
     const select = document.createElement('select');
     const names = Object.keys(this.doc.data.textures || {});
     const options = [['', defaultText], ...names.map((n) => [n, n])];
@@ -172,7 +271,9 @@ export class Panel {
         set(select.value === '' ? undefined : select.value);
       }
     });
-    return this.row(label, select);
+    this.row(label, select);
+    select.after(thumbnail(value === MIXED ? null : textureUrl(this.doc.data, value || fallback, this.levelUrl)));
+    return select;
   }
 
   // A JSON object field (properties): invalid JSON is marked, not saved
@@ -241,10 +342,13 @@ export class Panel {
         delete d.textures[name];
       }));
       removeCell.append(remove);
-      tr.append(nameCell, pathCell, removeCell);
+      const imageCell = document.createElement('td');
+      imageCell.append(thumbnail(textureUrl(data, name, this.levelUrl)));
+      tr.append(imageCell, nameCell, pathCell, removeCell);
       table.append(tr);
     }
     const addRow = document.createElement('tr');
+    addRow.append(document.createElement('td'));
     const newName = document.createElement('input');
     newName.placeholder = 'name';
     const newPath = document.createElement('input');
@@ -267,6 +371,7 @@ export class Panel {
     }
     table.append(addRow);
     this.el.append(table);
+    this.button('Browse images...', () => this.onBrowse()).title = 'Add textures from the images near the level';
 
     this.section('Defaults');
     const defaults = data.defaults || {};
@@ -278,7 +383,7 @@ export class Panel {
       }
     });
     for (const field of ROOM_TEXTURES) {
-      this.texture(field, defaults[field], setDefault(field), '(none)');
+      this.texture(field, defaults[field], setDefault(field), { defaultText: '(none)' });
     }
     this.number('wallTileWidth', defaults.wallTileWidth, setDefault('wallTileWidth'));
     this.number('wallTileHeight', defaults.wallTileHeight, setDefault('wallTileHeight'));
@@ -330,20 +435,26 @@ export class Panel {
     this.text('name', room.name, set('name'));
     this.number('floor', room.floor, set('floor'), { optional: false });
     this.number('ceiling', room.ceiling, set('ceiling'), { optional: false });
-    this.check('sky', room.sky, (v) => set('sky')(v || undefined));
+    this.check('sky', room.sky, (v) => this.edit('room sky', (d) => ops.setSky(d.rooms[index], v)));
+    this.slopeSection(index);
+    this.section('Look');
     for (const field of ROOM_TEXTURES) {
-      this.texture(field, room[field], set(field));
+      this.texture(field, room[field], set(field), { fallback: data.defaults?.[field] });
     }
     this.number('wallTileWidth', room.wallTileWidth, set('wallTileWidth'));
     this.number('wallTileHeight', room.wallTileHeight, set('wallTileHeight'));
     this.number('floorTileSize', room.floorTileSize, set('floorTileSize'));
     this.number('ceilingTileSize', room.ceilingTileSize, set('ceilingTileSize'));
+    this.cornersSection(index);
     this.json('Room properties', room.properties, set('properties'));
     const group = ops.groupOf(data, room.id);
     if (group >= 0) {
       const g = data.editor.groups[group];
       this.section('Group');
       this.note(`${g.kind} "${g.name}": ${g.rooms.length} rooms`);
+      if (g.rooms.length > 1) {
+        this.button('Select all its rooms', () => this.doc.select(selectionOf(g.rooms.map((id) => ({ kind: 'room', room: data.rooms.findIndex((r) => r.id === id) })).filter((i) => i.room >= 0))));
+      }
       if (g.kind === 'area') {
         if (!ops.areaIntact(data, group)) {
           this.note('Its rooms were changed one by one, so blocks can\'t be added or removed.');
@@ -359,10 +470,96 @@ export class Panel {
     }
     this.section('');
     this.button(group >= 0 ? 'Duplicate group' : 'Duplicate', () => this.onDuplicate()).title = 'Ctrl+D; Ctrl+C / Ctrl+V paste under the pointer, into this level or another';
+    this.rotateButton();
     this.button('Delete room', () => {
       this.edit('delete room', (d) => ops.deleteRoom(d, index));
       this.doc.select(null);
     });
+  }
+
+  // The low edge, and how high the floor and ceiling get at the point farthest from it
+  slopeSection(index) {
+    const room = this.doc.data.rooms[index];
+    const outline = openOutline(room);
+    const set = (field) => (v) => this.edit(`room ${field}`, (d) => ops.setFields(d.rooms[index], { [field]: v }));
+    this.section('Slope');
+    const select = document.createElement('select');
+    const known = Number.isInteger(room.slopeEdge) && room.slopeEdge >= 0 && room.slopeEdge < outline.length;
+    const options = [['', 'level'], ...outline.map((_, e) => [String(e), `edge ${e} (${edgeSide(outline, e)}, ${metres(edgeLength(outline, e))})`])];
+    if (room.slopeEdge !== undefined && !known) {
+      options.push([String(room.slopeEdge), `${room.slopeEdge} (no such edge)`]);
+    }
+    for (const [value, textContent] of options) {
+      select.append(Object.assign(document.createElement('option'), { value, textContent }));
+    }
+    select.value = room.slopeEdge === undefined ? '' : String(room.slopeEdge);
+    select.addEventListener('change', () => this.edit(select.value === '' ? 'make level' : 'set low edge', (d) => ops.setSlopeEdge(d, index, select.value === '' ? null : Number(select.value))));
+    this.row('low edge', select);
+    if (room.slopeEdge === undefined && room.floorTo === undefined && room.ceilingTo === undefined) {
+      this.note('Pick the edge the floor and ceiling slope from (floor and ceiling are the heights along it).');
+      return;
+    }
+    this.number('floorTo', room.floorTo, set('floorTo'), { blank: 'level' });
+    if (!room.sky) {
+      this.number('ceilingTo', room.ceilingTo, set('ceilingTo'), { blank: 'level' });
+    }
+    const { slope } = planesOf(room);
+    if (!slope) {
+      return;
+    }
+    const steep = (rise) => `${Math.round((Math.atan2(Math.abs(rise), slope.run) * 180) / Math.PI)} degrees`;
+    const parts = [];
+    if (slope.floorRise) {
+      parts.push(`floor ${slope.floorRise > 0 ? 'rises' : 'falls'} ${metres(Math.abs(slope.floorRise))} (${steep(slope.floorRise)})`);
+    }
+    if (slope.ceilingRise) {
+      parts.push(`ceiling ${slope.ceilingRise > 0 ? 'rises' : 'falls'} ${metres(Math.abs(slope.ceilingRise))} (${steep(slope.ceilingRise)})`);
+    }
+    this.note(parts.length ? `Over ${metres(slope.run)}: ${parts.join(', ')}.` : 'Level until floorTo or ceilingTo is set: the heights at the point farthest from the low edge.');
+    if (!room.sky && slope.ceilingRise !== slope.floorRise) {
+      this.button('Ceiling follows floor', () => this.edit('ceiling follows floor', (d) => {
+        // the level as it is now: a height typed just before the click counts
+        const live = d.rooms[index];
+        live.ceilingTo = tidy(live.ceiling + (planesOf(live).slope?.floorRise ?? 0));
+      })).title = 'Keep the same headroom all the way up';
+    }
+  }
+
+  // Each corner's position, to type exactly; a corner shared with other rooms moves in them too
+  cornersSection(index) {
+    const outline = openOutline(this.doc.data.rooms[index]);
+    const details = document.createElement('details');
+    details.open = this.cornersOpen;
+    details.addEventListener('toggle', () => {
+      this.cornersOpen = details.open;
+    });
+    details.append(Object.assign(document.createElement('summary'), { textContent: `Corners (${outline.length})` }));
+    outline.forEach((point, k) => {
+      const row = document.createElement('div');
+      row.className = 'row corner';
+      row.append(Object.assign(document.createElement('label'), { textContent: String(k), title: `Edge ${k} starts here` }));
+      [0, 1].forEach((axis) => {
+        const input = Object.assign(document.createElement('input'), { type: 'number', step: '0.1', value: String(point[axis]), title: axis ? 'z' : 'x' });
+        input.addEventListener('change', () => {
+          const value = Number(input.value);
+          if (input.value === '' || !Number.isFinite(value)) {
+            input.classList.add('bad');
+            return;
+          }
+          this.edit('move corner', (d) => ops.moveVertex(d, point, axis ? [point[0], value] : [value, point[1]]));
+        });
+        row.append(input);
+      });
+      const remove = Object.assign(document.createElement('button'), { textContent: 'x', title: 'Delete this corner', disabled: outline.length <= 3 });
+      remove.addEventListener('click', () => this.edit('delete corner', (d) => ops.deleteVertex(d, index, k)));
+      row.append(remove);
+      details.append(row);
+    });
+    this.el.append(details);
+  }
+
+  rotateButton() {
+    this.button('Rotate', () => this.onRotate()).title = 'A quarter turn clockwise (.)';
   }
 
   edgeForm(index, edge) {
@@ -371,16 +568,36 @@ export class Panel {
     const entry = (room.edges || []).find((e) => e && e.index === edge) || {};
     const set = (field) => (v) => this.edit(`edge ${field}`, (d) => ops.setEdge(d, index, edge, { [field]: v }));
     this.heading(`Edge ${edge} of ${room.name ?? 'room ' + index}`);
+    const open = openOutline(room);
+    if (edge < open.length) {
+      this.note(`${edgeSide(open, edge)} side, ${metres(edgeLength(open, edge))} long`);
+    }
     this.check('solid', entry.solid, set('solid'));
     this.number('openingBottom', entry.openingBottom, set('openingBottom'));
     this.number('openingTop', entry.openingTop, set('openingTop'));
     this.note('A window: openingBottom and openingTop (absolute heights) narrow the opening into the room beyond.');
     this.number('wallTop', entry.wallTop, set('wallTop'));
     this.note('A sky room\'s wall height along this edge (absolute), over its ceiling: a building\'s face beside a railed terrace. Rooms still join by the ceiling.');
-    this.texture('glassTexture', entry.glassTexture, set('glassTexture'), '(none)');
-    this.texture('wallTexture', entry.wallTexture, set('wallTexture'));
+    this.texture('glassTexture', entry.glassTexture, set('glassTexture'), { defaultText: '(none)' });
+    this.texture('wallTexture', entry.wallTexture, set('wallTexture'), { fallback: room.wallTexture ?? data.defaults?.wallTexture });
     this.number('wallTileWidth', entry.wallTileWidth, set('wallTileWidth'));
     this.number('wallTileHeight', entry.wallTileHeight, set('wallTileHeight'));
+    this.section('Slope');
+    if (room.slopeEdge === edge) {
+      this.note('The room slopes from this edge.');
+      this.button('Make the room level', () => this.edit('make level', (d) => ops.setSlopeEdge(d, index, null)));
+    } else {
+      this.button('Slope the room up from this edge', () => {
+        if (this.edit('set low edge', (d) => ops.setSlopeEdge(d, index, edge))) {
+          this.doc.select({ kind: 'room', room: index });
+        }
+      });
+    }
+    this.section('Room beyond');
+    this.number('depth (m)', this.ui.beyondDepth, (v) => {
+      this.ui.beyondDepth = v;
+    }, { optional: false });
+    this.button('Add a room beyond', () => this.onRoomBeyond()).title = 'Open to this one along the edge, at its heights (N)';
     this.section('');
     this.button('Split at middle', () => {
       const outline = outlineOf(room);
@@ -409,13 +626,24 @@ export class Panel {
       const asId = v !== undefined && /^\d+$/.test(v) ? Number(v) : v;
       set('room')(asId);
     }, { list: names });
+    this.floorButton([index]);
     this.json('Object properties', object.properties, set('properties'));
     this.section('');
     this.button('Duplicate', () => this.onDuplicate()).title = 'Ctrl+D; Ctrl+C / Ctrl+V paste under the pointer, into this level or another';
+    this.rotateButton();
     this.button('Delete object', () => {
       this.edit('delete object', (d) => ops.deleteObject(d, index));
       this.doc.select(null);
     });
+  }
+
+  floorButton(indexes) {
+    this.button('Put on the floor', () => this.edit('put on the floor', (d) => {
+      const among = storeyRooms(d, this.ui.storey);
+      for (const i of indexes) {
+        ops.dropObject(d, i, among);
+      }
+    })).title = 'Sets y to the floor under it (sloped or not)';
   }
 
   // --- several items: the fields they can share; a change sets it on every one
@@ -433,9 +661,19 @@ export class Panel {
     this.note(names(rooms.map((r, k) => r.name ?? `room ${indexes[k]}`)));
     this.number('floor', value('floor'), set('floor'), { optional: false });
     this.number('ceiling', value('ceiling'), set('ceiling'), { optional: false });
-    this.check('sky', shared(rooms.map((r) => !!r.sky)), (v) => set('sky')(v || undefined));
+    this.check('sky', shared(rooms.map((r) => !!r.sky)), (v) => this.edit(`room sky (${indexes.length} rooms)`, (d) => {
+      for (const i of indexes) {
+        ops.setSky(d.rooms[i], v);
+      }
+    }));
+    if (rooms.every((r) => r.slopeEdge !== undefined)) {
+      this.number('floorTo', value('floorTo'), set('floorTo'), { blank: 'level' });
+      if (!rooms.some((r) => r.sky)) {
+        this.number('ceilingTo', value('ceilingTo'), set('ceilingTo'), { blank: 'level' });
+      }
+    }
     for (const field of ROOM_TEXTURES) {
-      this.texture(field, value(field), set(field));
+      this.texture(field, value(field), set(field), { fallback: data.defaults?.[field] });
     }
     for (const field of ['wallTileWidth', 'wallTileHeight', 'floorTileSize', 'ceilingTileSize']) {
       this.number(field, value(field), set(field));
@@ -458,7 +696,7 @@ export class Panel {
     this.number('openingBottom', value('openingBottom'), set('openingBottom'));
     this.number('openingTop', value('openingTop'), set('openingTop'));
     this.number('wallTop', value('wallTop'), set('wallTop'));
-    this.texture('glassTexture', value('glassTexture'), set('glassTexture'), '(none)');
+    this.texture('glassTexture', value('glassTexture'), set('glassTexture'), { defaultText: '(none)' });
     this.texture('wallTexture', value('wallTexture'), set('wallTexture'));
     this.number('wallTileWidth', value('wallTileWidth'), set('wallTileWidth'));
     this.number('wallTileHeight', value('wallTileHeight'), set('wallTileHeight'));
@@ -481,12 +719,14 @@ export class Panel {
     const heading = value('heading');
     const degrees = typeof heading === 'number' ? Math.round((heading * 180) / Math.PI * 100) / 100 : heading;
     this.number('heading (deg)', degrees, (v) => set('heading')(v === undefined ? undefined : Math.round((v * Math.PI) / 180 * 1e6) / 1e6), { step: 15 });
+    this.floorButton(indexes);
     this.manyButtons('objects');
   }
 
   manyButtons(what) {
     this.section('');
     this.button('Duplicate', () => this.onDuplicate()).title = 'Ctrl+D; Ctrl+C / Ctrl+V paste under the pointer, into this level or another';
+    this.rotateButton();
     this.button(`Delete ${what}`, () => this.onDelete());
     this.note('Shift-click to add or remove one; Shift-drag a box to add more.');
   }
@@ -496,30 +736,44 @@ export class Panel {
     const box = document.createElement('div');
     box.id = 'errors';
     if (!doc.errors.length) {
-      box.innerHTML = '<div class="note">No problems: the engine will load this level.</div>';
-      this.el.append(box);
-      return;
+      box.append(Object.assign(document.createElement('div'), { className: 'note', textContent: 'No problems: the engine will load this level.' }));
     }
-    const title = document.createElement('h3');
-    title.textContent = `${doc.errors.length} problem${doc.errors.length === 1 ? '' : 's'}`;
-    const list = document.createElement('ul');
-    for (const message of doc.errors) {
-      const li = document.createElement('li');
-      li.textContent = message;
-      li.addEventListener('click', () => {
-        const named = /^room "([^"]*)"/.exec(message);
-        const numbered = /^room (\d+)\b/.exec(message);
-        const index = named ? doc.data.rooms.findIndex((r) => r.name === named[1]) : numbered ? Number(numbered[1]) : -1;
-        if (index >= 0) {
-          doc.select({ kind: 'room', room: index });
-        }
-      });
-      list.append(li);
+    for (const [messages, word, kind] of [[doc.errors, 'problem', 'error'], [doc.warnings, 'warning', 'warning']]) {
+      if (!messages.length) {
+        continue;
+      }
+      const list = document.createElement('ul');
+      list.className = kind;
+      for (const message of messages) {
+        const li = document.createElement('li');
+        li.textContent = message;
+        li.addEventListener('click', () => {
+          const item = itemNamed(doc.data, message);
+          if (item) {
+            doc.select(item);
+          }
+        });
+        list.append(li);
+      }
+      box.append(Object.assign(document.createElement('h3'), { textContent: `${messages.length} ${word}${messages.length === 1 ? '' : 's'}` }), list);
     }
-    box.append(title, list);
     this.el.append(box);
   }
 }
+
+// A small picture of a texture; a cross-hatched box when it has none or doesn't load
+export function thumbnail(url) {
+  const box = Object.assign(document.createElement('span'), { className: 'thumb' });
+  if (url) {
+    const image = Object.assign(new Image(), { src: url, alt: '' });
+    image.addEventListener('error', () => image.remove());
+    box.append(image);
+  }
+  return box;
+}
+
+const tidy = (v) => Math.round(v * 1000) / 1000;
+const metres = (v) => `${Math.round(v * 100) / 100} m`;
 
 // A list of names for a note, cut short past a few
 function names(list) {

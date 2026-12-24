@@ -55,9 +55,11 @@ widget, and whatever it's over takes focus. The next press of the d-pad (or push
 that press just brings focus back. With `navigationMode` set to `pointer` the cursor is always
 there, and the d-pad moves it too.
 
-While any focusable widget is on screen the cursor takes the mouse movement, so
+While any focusable widget is registered the cursor takes the mouse movement, so
 `FirstPersonControls` doesn't turn the view behind a menu. With none, the movement goes to the game
-as usual. `mousePlayerIndex` picks whose mouse it is (default player 0).
+as usual, so build a menu when it opens and tear it down when it closes, rather than hiding it.
+Tearing down the menu the mouse was used on also hides the cursor, so the next menu starts as a
+d-pad list. `mousePlayerIndex` picks whose mouse it is (default player 0).
 
 The cursor is a small square. For an arrow, give the theme an image whose top left is the tip:
 
