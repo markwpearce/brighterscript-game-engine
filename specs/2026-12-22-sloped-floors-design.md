@@ -141,9 +141,13 @@ Not in v1: sliding down steep slopes, slope-dependent speed. Games can read
 - Level surfaces, including a sloped room's level floor or ceiling, stay with `RoomSurfaces`
   as today.
 - Spans keep the spike's growth by `roomSurfaceBandRatio` and reach both their rows' edges.
-- The 4 px margin past the edges applies only past wall edges (the walls, drawn after, cover
-  it). Past an opening a span ends at the exact crossing, so it can't paint over the
-  neighbour's floor (the spike's unhandled overdraw).
+- The 4 px margin past the edges applies past wall edges (the walls, drawn after, cover it)
+  and past openings facing the eye (the nearer room beyond draws after too). Past an opening
+  leading away a span ends at the exact crossing, so it can't paint over the farther
+  neighbour's floor, drawn first (the spike's unhandled overdraw). Ending at every opening's
+  crossing left each band's slant unpainted along a ramp's foot seen from below at an angle:
+  sky in teeth (#1148). A ceiling's opening into a sky room counts as leading away from every
+  eye: the sky room draws no ceiling to cover the margin, which would show against the sky.
 - No depth mips in v1: the spike's sharp look was liked. Far aliasing on long ramps is a
   follow-up if it shows.
 
@@ -300,5 +304,6 @@ configs).
 after a `ramp=flat` one: 4 more bitmaps, about 2.8 MB, the largest a 558x558 turned bitmap
 (1.3 MB). These were kept until the level was unloaded; since #1140 a surface's bitmaps are let
 go once it hasn't drawn for `RoomSlopeSurface.idleFrames` (90) frames, or earlier, least
-recently drawn first, past `byteBudget` (8 MB; never one drawn within `budgetGraceFrames`, 15), and made again when it next draws. Screenshots at views 2 and 5 drew the
+recently drawn first, past `byteBudget` (8 MB; never one drawn within `budgetGraceFrames`, 15), and made again when it next draws. If its bitmaps can't be made
+(texture memory short, #1149), it isn't drawn or tried again until `retryFrames` (30) frames later. Screenshots at views 2 and 5 drew the
 ramp with no gaps along the walls.

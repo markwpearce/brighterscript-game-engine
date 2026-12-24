@@ -1,9 +1,12 @@
 // The 3D preview: the level's rooms as walls.mjs builds them, in WebGL2. Orbit (drag, wheel,
-// right-drag pans) or walk (Tab: WASD / arrows, drag to look).
+// right-drag pans) or walk (Tab: WASD / arrows, drag to look). Faces show from inside their room
+// only, so an orbit sees into the rooms. A click selects a room, or a selected room's wall.
 
-import { buildPieces } from './walls.mjs';
-import { outlineOf, insideConvex, boundsOf } from './geometry.mjs';
+import { buildPieces, pickPiece } from './walls.mjs';
+import { outlineOf, insideConvex, boundsOf, planesOf } from './geometry.mjs';
 import { allPoints } from './ops.mjs';
+import { textureUrl } from './paths.mjs';
+import { itemsOf } from './selection.mjs';
 
 const VERTEX = `#version 300 es
 in vec3 position;
@@ -11,9 +14,12 @@ in vec2 uv;
 in vec3 normal;
 uniform mat4 viewProjection;
 out vec2 vUv;
+uniform vec3 eye;
 out float vShade;
+out float vFacing;
 void main() {
   vUv = uv;
+  vFacing = dot(normal, eye - position);
   vec3 light = normalize(vec3(0.35, 0.8, 0.5));
   vShade = 0.55 + 0.45 * abs(dot(normal, light));
   gl_Position = viewProjection * vec4(position, 1.0);
@@ -23,14 +29,25 @@ const FRAGMENT = `#version 300 es
 precision mediump float;
 in vec2 vUv;
 in float vShade;
+in float vFacing;
 uniform sampler2D image;
+uniform float highlight;
 out vec4 colour;
 void main() {
+  if (vFacing <= 0.0) {
+    discard;
+  }
+  if (highlight > 0.0) {
+    colour = vec4(0.31, 0.64, 1.0, highlight);
+    return;
+  }
   vec4 c = texture(image, vUv);
   colour = vec4(c.rgb * vShade, 1.0);
 }`;
 
 const EYE = 1.6;
+const FOV = 1.0;
+const CLICK_PX = 4;
 
 export class Preview {
   constructor(canvas, doc, levelUrl) {
@@ -45,6 +62,10 @@ export class Preview {
     this.orbit = { yaw: 0.7, pitch: 0.7, distance: 20, target: [0, 1, 0] };
     this.walker = { x: 0, z: 0, yaw: 0, pitch: 0 };
     this.framed = false;
+    // called with ({room, edge, surface, distance} or null, the mouse event) when the preview is clicked
+    this.onPick = () => {};
+    // off while painting, to show the textures as they are
+    this.tintSelection = true;
     if (!this.gl) {
       canvas.replaceWith(Object.assign(document.createElement('div'), { textContent: 'WebGL2 is not available here, so there is no 3D preview.', className: 'note' }));
       return;
@@ -75,9 +96,14 @@ export class Preview {
       position: gl.getAttribLocation(program, 'position'),
       uv: gl.getAttribLocation(program, 'uv'),
       normal: gl.getAttribLocation(program, 'normal'),
-      viewProjection: gl.getUniformLocation(program, 'viewProjection')
+      viewProjection: gl.getUniformLocation(program, 'viewProjection'),
+      eye: gl.getUniformLocation(program, 'eye'),
+      highlight: gl.getUniformLocation(program, 'highlight')
     };
     gl.enable(gl.DEPTH_TEST);
+    // the highlight redraws faces at their own depth
+    gl.depthFunc(gl.LEQUAL);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     this.checker = this.makeChecker();
   }
 
@@ -101,12 +127,7 @@ export class Preview {
 
   // The texture for a level texture name (a checker until, or unless, its image loads)
   textureFor(name) {
-    const paths = this.doc.data.textures || {};
-    const path = typeof paths[name] === 'string' ? paths[name] : null;
-    if (!path) {
-      return this.checker;
-    }
-    const url = /^https?:/i.test(path) ? path : /^[a-z][a-z0-9+.-]*:/i.test(path) ? null : new URL(path, this.levelUrl).href;
+    const url = textureUrl(this.doc.data, name, this.levelUrl);
     if (!url) {
       return this.checker;
     }
@@ -142,7 +163,8 @@ export class Preview {
       mesh.buffers.forEach((b) => gl.deleteBuffer(b));
     }
     const { meshes } = buildPieces(this.doc.data);
-    this.meshes = meshes.filter((m) => m.positions.length).map((m) => {
+    this.pieces = meshes;
+    this.meshes = [...meshes, this.selectedPieces(meshes)].filter((m) => m.positions.length).map((m) => {
       const vao = gl.createVertexArray();
       gl.bindVertexArray(vao);
       const buffers = [
@@ -158,7 +180,7 @@ export class Preview {
         return buffer;
       });
       gl.bindVertexArray(null);
-      return { vao, buffers, count: m.positions.length / 3, texture: m.texture };
+      return { vao, buffers, count: m.positions.length / 3, texture: m.texture, highlight: !!m.highlight };
     });
     if (!this.framed) {
       this.frame();
@@ -166,14 +188,29 @@ export class Preview {
     this.requestDraw();
   }
 
-  // Points the orbit at the whole level
-  frame() {
-    const points = allPoints(this.doc.data);
+  // The faces of the selected rooms and edges, to draw tinted over the rest
+  selectedPieces(meshes) {
+    const items = this.tintSelection ? itemsOf(this.doc.selection).filter((i) => i.kind !== 'object') : [];
+    const out = { highlight: true, positions: [], uvs: [], normals: [] };
+    for (const m of items.length ? meshes : []) {
+      m.owners.forEach((owner, k) => {
+        if (items.some((i) => i.room === owner.room && (i.kind === 'room' || i.edge === owner.edge))) {
+          out.positions.push(...m.positions.slice(k * 9, k * 9 + 9));
+          out.uvs.push(...m.uvs.slice(k * 6, k * 6 + 6));
+          out.normals.push(...m.normals.slice(k * 9, k * 9 + 9));
+        }
+      });
+    }
+    return out;
+  }
+
+  // Points the orbit at these points ([x, z], at height y), or the whole level
+  frame(points = allPoints(this.doc.data), y = 0) {
     if (!points.length) {
       return;
     }
     const b = boundsOf(points);
-    this.orbit.target = [(b.minX + b.maxX) / 2, 1, (b.minZ + b.maxZ) / 2];
+    this.orbit.target = [(b.minX + b.maxX) / 2, y + 1, (b.minZ + b.maxZ) / 2];
     this.orbit.distance = Math.max(6, Math.hypot(b.maxX - b.minX, b.maxZ - b.minZ) * 0.9);
     this.walker.x = this.orbit.target[0];
     this.walker.z = this.orbit.target[2];
@@ -186,7 +223,7 @@ export class Preview {
     let lowest = Infinity;
     for (const room of this.doc.data.rooms || []) {
       if (insideConvex(outlineOf(room), x, z)) {
-        const floor = typeof room.floor === 'number' ? room.floor : 0;
+        const floor = planesOf(room).floorAt(x, z);
         lowest = Math.min(lowest, floor);
         if (floor <= y + 0.6 && floor > best) {
           best = floor;
@@ -201,16 +238,23 @@ export class Preview {
     let drag = null;
     canvas.addEventListener('mousedown', (e) => {
       canvas.focus();
-      drag = { x: e.clientX, y: e.clientY, button: e.button };
+      drag = { x: e.clientX, y: e.clientY, button: e.button, startX: e.clientX, startY: e.clientY, moved: false };
       e.preventDefault();
     });
-    window.addEventListener('mouseup', () => {
+    window.addEventListener('mouseup', (e) => {
+      if (drag && !drag.moved && drag.button === 0) {
+        this.onPick(this.pick(e.clientX, e.clientY), e);
+      }
       drag = null;
     });
     window.addEventListener('mousemove', (e) => {
       if (!drag) {
         return;
       }
+      if (!drag.moved && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < CLICK_PX) {
+        return;
+      }
+      drag.moved = true;
       const dx = e.clientX - drag.x;
       const dy = e.clientY - drag.y;
       drag.x = e.clientX;
@@ -289,28 +333,25 @@ export class Preview {
     gl.clearColor(0.42, 0.55, 0.68, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.useProgram(this.program);
-    const projection = perspective(1.0, width / height, 0.05, 2000);
-    let eye;
-    let target;
+    const projection = perspective(FOV, width / height, 0.05, 2000);
     if (this.walking) {
-      const w = this.walker;
-      const y = this.floorAt(w.x, w.z, this.walkY ?? Infinity) + EYE;
-      this.walkY = y - EYE;
-      eye = [w.x, y, w.z];
-      target = [w.x - Math.sin(w.yaw) * Math.cos(w.pitch), y + Math.sin(w.pitch), w.z - Math.cos(w.yaw) * Math.cos(w.pitch)];
-    } else {
-      const o = this.orbit;
-      target = o.target;
-      eye = [target[0] + Math.sin(o.yaw) * Math.cos(o.pitch) * o.distance, target[1] + Math.sin(o.pitch) * o.distance, target[2] + Math.cos(o.yaw) * Math.cos(o.pitch) * o.distance];
+      this.walkY = this.floorAt(this.walker.x, this.walker.z, this.walkY ?? Infinity);
     }
+    const { eye, target } = this.camera();
     gl.uniformMatrix4fv(this.locations.viewProjection, false, multiply(projection, lookAt(eye, target, [0, 1, 0])));
+    gl.uniform3fv(this.locations.eye, eye);
     gl.activeTexture(gl.TEXTURE0);
     for (const mesh of this.meshes) {
-      gl.bindTexture(gl.TEXTURE_2D, this.textureFor(mesh.texture));
+      if (mesh.highlight) {
+        gl.enable(gl.BLEND);
+      }
+      gl.uniform1f(this.locations.highlight, mesh.highlight ? 0.3 : 0);
+      gl.bindTexture(gl.TEXTURE_2D, mesh.highlight ? this.checker : this.textureFor(mesh.texture));
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
       gl.bindVertexArray(mesh.vao);
       gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+      gl.disable(gl.BLEND);
     }
     gl.bindVertexArray(null);
     if (this.walking && this.keys.size) {
@@ -318,6 +359,38 @@ export class Preview {
     } else {
       this.lastTime = 0;
     }
+  }
+
+  // Where the view is from and looks to
+  camera() {
+    if (this.walking) {
+      const w = this.walker;
+      const y = (this.walkY ?? this.floorAt(w.x, w.z)) + EYE;
+      return {
+        eye: [w.x, y, w.z],
+        target: [w.x - Math.sin(w.yaw) * Math.cos(w.pitch), y + Math.sin(w.pitch), w.z - Math.cos(w.yaw) * Math.cos(w.pitch)]
+      };
+    }
+    const o = this.orbit;
+    const target = o.target;
+    return {
+      eye: [target[0] + Math.sin(o.yaw) * Math.cos(o.pitch) * o.distance, target[1] + Math.sin(o.pitch) * o.distance, target[2] + Math.cos(o.yaw) * Math.cos(o.pitch) * o.distance],
+      target
+    };
+  }
+
+  // The room and edge drawn at a point of the page (see pickPiece()), or null
+  pick(clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    const { eye, target } = this.camera();
+    const unit = (v) => v.map((c) => c / (Math.hypot(...v) || 1));
+    const forward = unit([target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]]);
+    const right = unit([-forward[2], 0, forward[0]]);
+    const up = [right[1] * forward[2] - right[2] * forward[1], right[2] * forward[0] - right[0] * forward[2], right[0] * forward[1] - right[1] * forward[0]];
+    const tan = Math.tan(FOV / 2);
+    const sx = (((clientX - rect.left) / rect.width) * 2 - 1) * tan * (rect.width / rect.height);
+    const sy = (1 - ((clientY - rect.top) / rect.height) * 2) * tan;
+    return pickPiece(this.pieces || [], eye, forward.map((f, i) => f + right[i] * sx + up[i] * sy));
   }
 
   walk(dt) {

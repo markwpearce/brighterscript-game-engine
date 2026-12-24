@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { createEditorServer, listen, lanAddress } from '../server.mjs';
+import { createEditorServer, listen, lanAddress, listImages } from '../server.mjs';
 
 async function start(t, options = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'room-editor-'));
@@ -143,4 +143,20 @@ test('the address for the Roku is the one on its network', () => {
   assert.equal(lanAddress('172.16.1.1', interfaces), '10.0.5.2');
   assert.equal(lanAddress('my-roku.local', interfaces), '10.0.5.2');
   assert.equal(lanAddress(null, interfaces), '10.0.5.2');
+});
+
+test('lists the images it serves, by their path from the level, nearest first', async (t) => {
+  const { base, dir } = await start(t);
+  fs.mkdirSync(path.join(dir, 'art'));
+  fs.writeFileSync(path.join(dir, 'art', 'b.webp'), 'x');
+  fs.writeFileSync(path.join(dir, '.git', 'c.png'), 'x');
+  const response = await fetch(`${base}/api/images`);
+  assert.deepEqual(await response.json(), { images: ['textures/a.png', '../art/b.webp'], more: false });
+  const { images, more } = await listImages(dir, path.join(dir, 'levels'), { maxImages: 1 });
+  assert.deepEqual([images, more], [['textures/a.png'], true]);
+  // cut short in the last folder walked, with no folder left to say so
+  fs.writeFileSync(path.join(dir, 'art', 'c.webp'), 'x');
+  assert.deepEqual(await listImages(path.join(dir, 'art'), path.join(dir, 'art'), { maxImages: 1 }), { images: ['b.webp'], more: true });
+  // not to another site's page
+  assert.equal((await fetch(`${base}/api/images`, { headers: { origin: 'http://evil.example' } })).status, 403);
 });

@@ -188,15 +188,17 @@ const signedAreaOf = (points) => points.reduce((sum, p, i) => {
 }, 0);
 
 // The room's floor and ceiling heights at (x, z): the plane the engine builds from slopeEdge
-// (see RoomLevelData.buildRoom). A sky room's ceiling is its flat wall height.
-function planeAt(room) {
+// (see RoomLevelData.buildRoom). A sky room's ceiling is its flat wall height. `slope` is null for
+// a level room, else the unit direction the planes run in (away from the low edge), and how far.
+// `room`: {points: [[x, z], ...] without a repeated closing point, src: the file's room}, checked.
+export function planeAt(room) {
   const { points, src } = room;
   const flat = (v) => () => v;
   const floor = get(src, 'floor');
   const ceiling = get(src, 'ceiling');
   const sky = get(src, 'sky') === true;
   if (!hasExact(src, 'slopeEdge')) {
-    return { floorAt: flat(floor), ceilingAt: flat(ceiling), sky };
+    return { floorAt: flat(floor), ceilingAt: flat(ceiling), sky, slope: null };
   }
   const e = get(src, 'slopeEdge');
   const a = points[e];
@@ -215,7 +217,7 @@ function planeAt(room) {
     const h0 = get(src, base) - g * (a[0] * dx + a[1] * dz);
     return (x, z) => h0 + g * (dx * x + dz * z);
   };
-  return { floorAt: plane('floor', 'floorTo'), ceilingAt: sky ? flat(ceiling) : plane('ceiling', 'ceilingTo'), sky };
+  return { floorAt: plane('floor', 'floorTo'), ceilingAt: sky ? flat(ceiling) : plane('ceiling', 'ceilingTo'), sky, slope: { direction: [dx, dz], run } };
 }
 
 // Edges whose join with another room is open at one end of the stretch they share and closed at
