@@ -66,3 +66,22 @@ export function roomsOf(selection) {
 export function objectsOf(selection) {
   return itemsOf(selection).filter((i) => i.kind === 'object').map((i) => i.object);
 }
+
+// What a validator message is about ('room "hall" edge 2: ...', 'object 3 (start): ...'), as a
+// selection, or null
+export function itemNamed(data, message) {
+  const object = /^object (\d+)\b/.exec(message);
+  if (object) {
+    return data.objects?.[Number(object[1])] ? { kind: 'object', object: Number(object[1]) } : null;
+  }
+  const match = /^room (?:"([^"]*)"|(\d+))(?: edge (\d+))?/.exec(message);
+  if (!match) {
+    return null;
+  }
+  const room = match[1] !== undefined ? (data.rooms || []).findIndex((r) => r?.name === match[1]) : Number(match[2]);
+  if (!data.rooms?.[room]) {
+    return null;
+  }
+  const edge = match[3] === undefined ? -1 : Number(match[3]);
+  return edge >= 0 && edge < (data.rooms[room].outline?.length ?? 0) ? { kind: 'edge', room, edge } : { kind: 'room', room };
+}

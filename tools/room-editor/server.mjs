@@ -131,6 +131,10 @@ export function createEditorServer(options) {
         state.version++;
         return send(res, 200, JSON.stringify({ version: state.version }), TYPES['.json']);
       }
+      if (route === '/api/images' && req.method === 'GET') {
+        // names of files, so only for this computer's editor page
+        return local ? send(res, 200, JSON.stringify(await listImages(root, path.dirname(file))), TYPES['.json']) : send(res, 403, 'only from this computer');
+      }
       if (route === '/api/version' && req.method === 'GET') {
         return send(res, 200, String(state.version), 'text/plain');
       }
@@ -165,6 +169,56 @@ export function createEditorServer(options) {
     state.port = server.address().port;
   });
   return { server, state, levelUrl };
+}
+
+// The images /files/ serves, as paths relative to the level's folder with forward slashes, those
+// nearest the level first: {images, more (whether the limits cut the list short)}
+export async function listImages(root, levelDir, { maxImages = 500, maxFolders = 2000 } = {}) {
+  const images = [];
+  const seen = new Set();
+  // the level's folder, then each folder over it up to the root, each with what's in it
+  const queue = [];
+  for (let dir = levelDir; inside(root, dir); dir = path.dirname(dir)) {
+    queue.push(dir);
+    if (dir === root) {
+      break;
+    }
+  }
+  for (const start of queue) {
+    const folders = [start];
+    while (folders.length) {
+      const dir = folders.shift();
+      if (seen.has(dir)) {
+        continue;
+      }
+      if (images.length >= maxImages || seen.size >= maxFolders) {
+        return { images, more: true };
+      }
+      let skipped = false;
+      seen.add(dir);
+      const entries = await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => []);
+      for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+        if (entry.name.startsWith('.') || entry.name === 'node_modules') {
+          continue;
+        }
+        const full = path.join(dir, entry.name);
+        const type = path.extname(entry.name).toLowerCase();
+        if (entry.isDirectory()) {
+          folders.push(full);
+        } else if (entry.isFile() && type !== '.json' && FILE_TYPES.has(type)) {
+          if (images.length < maxImages) {
+            images.push(path.relative(levelDir, full).split(path.sep).join('/'));
+          } else {
+            skipped = true;
+          }
+        }
+      }
+      if (skipped) {
+        return { images, more: true };
+      }
+    }
+  }
+  return { images, more: false };
 }
 
 function send(res, status, body, type = 'text/plain; charset=utf-8') {
