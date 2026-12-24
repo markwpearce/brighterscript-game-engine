@@ -20,9 +20,25 @@ const SLOPES = {
   n: [0, -1], s: [0, 1], w: [-1, 0], e: [1, 0],
 };
 const STEPS = 'nswe';
-// Things with a solid round them, or an exit, which act on every storey at once
-const FIXED = 'EDSCAB';
+// Things with a solid round them, or an exit, which act on every storey at once (bonfires too,
+// placed from Bonfires.bs rather than the layouts)
+const FIXED = 'EDSCA';
 const FLOOR_TEXTURES = { 4: ['../sprites/keep_wall.webp', '../sprites/keep_floor.webp'] };
+
+// The crypt's bonfire cells by level ({c, r} each), from Bonfires.bs: CryptScene puts them on
+// the lowest storey
+function readBonfires() {
+  const src = fs.readFileSync(path.join(__dirname, '../src/source/Bonfires.bs'), 'utf8');
+  const byLevel = [];
+  const re = /scene: "CryptScene", level: (\d+), col: (\d+), row: (\d+)/g;
+  let match;
+  while ((match = re.exec(src))) {
+    const n = Number(match[1]);
+    byLevel[n] = byLevel[n] || [];
+    byLevel[n].push({ c: Number(match[2]), r: Number(match[3]) });
+  }
+  return byLevel;
+}
 
 function readGrids() {
   const src = fs.readFileSync(path.join(__dirname, '../src/source/Crypt/CryptLevels.bs'), 'utf8');
@@ -43,7 +59,7 @@ const height = (ch) => (/^[0-9A-F]$/.test(ch || '') ? parseInt(ch, 16) : null);
 const isSlope = (ch) => ch !== undefined && ch in SLOPES;
 
 // Every open cell of a level: {storey, c, r, kind, slope, low, high, top, sky}
-function solveCells(storeys, n) {
+function solveCells(storeys, n, bonfires = []) {
   const fail = (message) => {
     throw new Error(`crypt level ${n}: ${message}`);
   };
@@ -110,11 +126,18 @@ function solveCells(storeys, n) {
     return { low, high: low + perCell };
   }
 
+  for (const { c, r } of bonfires) {
+    const cell = cells.find((each) => each.storey === 0 && each.c === c && each.r === r);
+    if (!cell) fail(`the bonfire at ${c},${r} isn't on a floor of the lowest storey`);
+    cell.bonfire = true;
+  }
+  const fixed = (cell) => FIXED.includes(cell.kind) || cell.bonfire;
+
   // A storey over a cell gives it a ceiling
   for (const cell of cells) {
     for (const over of cells) {
       if (over.storey <= cell.storey || over.c !== cell.c || over.r !== cell.r) continue;
-      if (FIXED.includes(cell.kind) || FIXED.includes(over.kind)) fail(`cell ${cell.c},${cell.r}: a '${cell.kind}' and a '${over.kind}' over each other`);
+      if (fixed(cell) || fixed(over)) fail(`cell ${cell.c},${cell.r}: a ${cell.bonfire ? 'bonfire' : `'${cell.kind}'`} and a '${over.kind}' over each other`);
       cell.top = Math.min(cell.top, over.low - SLAB);
       cell.sky = false;
       if (cell.top < cell.high + 3) fail(`storey ${cell.storey} cell ${cell.c},${cell.r}: too low under the storey above`);
@@ -192,8 +215,8 @@ function rectangles(cells) {
 
 const round = (v) => Math.round(v * 1000) / 1000;
 
-function level(storeys, n, ceiling) {
-  const cells = solveCells(storeys, n);
+function level(storeys, n, ceiling, bonfires) {
+  const cells = solveCells(storeys, n, bonfires);
   checkReachable(cells, n);
   const rows = storeys[0].layout;
   const x0 = (-rows[0].length * CELL) / 2;
@@ -258,9 +281,10 @@ const out = path.join(__dirname, '../src/levels');
 const check = process.argv.includes('--check');
 const expected = new Map();
 try {
+  const bonfires = readBonfires();
   readGrids().forEach((storeys, n) => {
     for (const ceiling of [false, true]) {
-      expected.set(`crypt${n}${ceiling ? 'c' : ''}.rooms.json`, level(storeys, n, ceiling));
+      expected.set(`crypt${n}${ceiling ? 'c' : ''}.rooms.json`, level(storeys, n, ceiling, bonfires[n]));
     }
   });
 } catch (error) {
