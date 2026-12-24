@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { itemsOf, isMany, contains, selectionOf, toggle, addAll, roomsOf, objectsOf } from '../app/selection.mjs';
+import { itemsOf, isMany, contains, selectionOf, toggle, addAll, roomsOf, objectsOf, itemNamed } from '../app/selection.mjs';
 
 const room = (r) => ({ kind: 'room', room: r });
 
@@ -33,4 +33,14 @@ test('a box adds to a selection of its kind and replaces another', () => {
   assert.equal(addAll(sel, []), sel);
   assert.equal(contains(sel, room(3)), true);
   assert.equal(contains(sel, { kind: 'edge', room: 3, edge: 0 }), false);
+});
+
+test('a checker message names the room, edge or object to select', () => {
+  const outline = [[0, 0], [1, 0], [1, -1]];
+  const data = { rooms: [{ name: 'hall', outline }, { outline }], objects: [{ type: 'spawn' }] };
+  assert.deepEqual(itemNamed(data, 'room "hall": outline is not convex'), { kind: 'room', room: 0 });
+  assert.deepEqual(itemNamed(data, 'room 1 edge 2: its opening closes'), { kind: 'edge', room: 1, edge: 2 });
+  assert.deepEqual(itemNamed(data, 'object 0 (start): needs a type'), { kind: 'object', object: 0 });
+  assert.equal(itemNamed(data, 'room "gone": no'), null);
+  assert.equal(itemNamed(data, 'version must be a number'), null);
 });

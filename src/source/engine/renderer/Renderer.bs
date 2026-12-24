@@ -214,6 +214,10 @@ namespace BGE
     private parkView as BGE.SceneObjectParkView = {active: false, moved: false, x: 0, y: 0, z: 0, moveSum: 0, turnSum: 0, epoch: 0, frame: 0}
     ' the camera's position, view direction, up and right as of the last park view
     private parkLastCamera as float[] = []
+    ' drawWorldPolyline() scratch with a Camera3d: the run of points in front of the walls, and
+    ' its projected pieces
+    private polylineRun as BGE.Math.Vector[] = []
+    private polylinePieces as float[] = []
     private occlusionMsLastFrame as integer = 0
     private occlusionTestsLastFrame as integer = 0
     private occlusionTimer as roTimespan = CreateObject("roTimespan")
@@ -2699,18 +2703,21 @@ namespace BGE
     end function
 
     ' Draws lines joining world-space points, e.g. a path or a zone on the ground in a debug
-    ' overlay. A segment is skipped when either end can't be projected (behind a Camera3d) or
-    ' is behind the walls.
+    ' overlay. With a Camera3d, a segment reaching behind the eye is cut just in front of it, and
+    ' one wholly behind is skipped. So is a segment with either end behind the walls.
     '
     ' @param {BGE.Math.Vector[]} points - world space
     ' @param {integer} rgba
     ' @param {boolean} [closed=false] - also join the last point back to the first
-    ' @return {boolean} true if every segment was drawn
+    ' @return {boolean} true if every segment was drawn (a cut one counts)
     function drawWorldPolyline(points as BGE.Math.Vector[], rgba as integer, closed = false as boolean) as boolean
       allDrawn = true
       count = points.Count()
       if count < 2
         return false
+      end if
+      if m.camera.isPerspective()
+        return m.drawWorldPolylineCutAtNear(points, rgba, closed)
       end if
       lastIndex = count - 1
       if closed
@@ -2732,6 +2739,104 @@ namespace BGE
         previous = current
       end for
       return allDrawn
+    end function
+
+    ' drawWorldPolyline() for a Camera3d: each run of points not behind the walls is cut and drawn
+    ' as one line.
+    private function drawWorldPolylineCutAtNear(points as BGE.Math.Vector[], rgba as integer, closed as boolean) as boolean
+      allDrawn = true
+      count = points.Count()
+      lastIndex = count - 1
+      if closed
+        lastIndex = count
+      end if
+      visible = m.polylineRun
+      visible.Clear()
+      for i = 0 to lastIndex
+        point = points[i mod count]
+        if m.isBehindWalls(point)
+          allDrawn = false
+          m.drawPolylineRun(visible, rgba)
+          visible.Clear()
+        else
+          visible.push(point)
+        end if
+      end for
+      return m.drawPolylineRun(visible, rgba) and allDrawn
+    end function
+
+    ' Draws a line through points, cut at the Camera3d's near plane. True if every segment was
+    ' drawn, at least in part (or there were none).
+    private function drawPolylineRun(points as BGE.Math.Vector[], rgba as integer) as boolean
+      segmentCount = points.Count() - 1
+      if segmentCount < 1
+        return true
+      end if
+      pieces = m.polylinePieces
+      camera = m.camera as Camera3d
+      ' far nearer than models are cut: where a metre is one unit, that would lose every line
+      ' within several metres
+      pieceCount = camera.projectPolylineCutAtNear(points, pieces, camera.getNearDepth() / 256)
+      allDrawn = pieceCount = segmentCount
+      for i = 0 to pieces.Count() - 4 step 4
+        allDrawn = m.drawLineClipped(pieces[i], pieces[i + 1], pieces[i + 2], pieces[i + 3], rgba) and allDrawn
+      end for
+      return allDrawn
+    end function
+
+    ' drawLine(), first cut to a box a canvas larger all round, so an end far off the canvas
+    ' never reaches DrawLine.
+    private function drawLineClipped(x as float, y as float, endX as float, endY as float, rgba as integer) as boolean
+      width = m.draw2d.GetWidth()
+      height = m.draw2d.GetHeight()
+      dx = endX - x
+      dy = endY - y
+      ' the part of the line inside the box, as fractions of its length (Liang-Barsky, written
+      ' out: it runs for every segment of every debug shape)
+      first = 0.0
+      last = 1.0
+      if dx = 0
+        if x < -width or x > 2 * width
+          return false
+        end if
+      else
+        toLeft = (-width - x) / dx
+        toRight = (2 * width - x) / dx
+        if dx < 0
+          swap = toLeft
+          toLeft = toRight
+          toRight = swap
+        end if
+        if toLeft > first
+          first = toLeft
+        end if
+        if toRight < last
+          last = toRight
+        end if
+      end if
+      if dy = 0
+        if y < -height or y > 2 * height
+          return false
+        end if
+      else
+        toTop = (-height - y) / dy
+        toBottom = (2 * height - y) / dy
+        if dy < 0
+          swap = toTop
+          toTop = toBottom
+          toBottom = swap
+        end if
+        if toTop > first
+          first = toTop
+        end if
+        if toBottom < last
+          last = toBottom
+        end if
+      end if
+      if first > last
+        return false
+      end if
+      return m.drawLine(x + dx * first, y + dy * first, x + dx * last, y + dy * last, rgba)
     end function
 
     ' Draws a flat ring on the ground plane (XZ) through `center`, at center's height.

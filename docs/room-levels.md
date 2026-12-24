@@ -188,8 +188,7 @@ level is unloaded (#1140).
 
 Not yet: slopes in plain (non-room) wall levels, the camera pitching to follow a slope (a game's
 choice), sliding on steep slopes, depth mips on sloped surfaces (far, long ramps can alias), and
-splitting an edge where its opening closes. The room editor keeps the three fields when it loads
-and saves a level, but can't edit them yet.
+splitting an edge where its opening closes.
 
 ## Building levels
 
@@ -221,18 +220,44 @@ npx bge-rooms edit maps/deck2.tmj -o src/levels/deck2.rooms.json --roku 192.168.
 ```
 
 It prints a local URL to open. Tools (keys in brackets): select and drag points, edges, rooms
-and objects (V), room (R), area with blocks and pillars inside it (A), stairs (S), any convex
-outline (P), edges: windows, solid edges, splitting (E), objects (O), paint textures (T).
-Drawing snaps to the grid and to nearby points (Shift turns snapping off). Shift-click adds rooms, edges or objects to the selection (or takes them out),
+and objects (V), room (R), area with blocks and pillars inside it (A), stairs (S), ramp (M), any
+convex outline (P), edges: windows, solid edges, splitting (E), objects (O), paint textures (T).
+The `?` button lists every key.
+Drawing snaps to the grid and to nearby points (Shift turns snapping off). Shift-click adds rooms, edges or objects to the selection (or takes them out; the
+**Multi** button does the same without Shift, and both work in the 3D preview),
 Shift-drag (or a drag from outside every room) boxes rooms, and Ctrl+A selects every room shown; the
 panel then edits the fields they share (blank or "(mixed)" where they differ), and dragging moves
 them together. Ctrl+Z / Ctrl+Shift+Z undo
 and redo. Ctrl+C / Ctrl+X / Ctrl+V copy, cut and paste the selected room or object under the
 pointer (a room in an area or stairs copies the whole group), into the same level or another
 editor's, bringing the textures it names (their paths moved to suit the level's folder; a name the
-level already uses for another image gets a fresh one, such as `wall 2`); Ctrl+D duplicates. Ctrl+S saves (formatted as `build` writes it), F fits the view. The editor keeps its
+level already uses for another image gets a fresh one, such as `wall 2`); Ctrl+D duplicates. Ctrl+S saves (formatted as `build` writes it), F fits the view and
+Shift+F the selection. The editor keeps its
 own state (grid, storeys, which rooms an area or stairs made) in the file's `editor` field,
 which the engine ignores.
+
+**Slopes.** Drag out a ramp with the Ramp tool, toward its top. To slope a room you have, pick its
+**low edge** in the panel (or select the edge and press **Slope the room up from this edge**), then set
+`floorTo` and `ceilingTo`; **Ceiling follows floor** keeps the headroom all the way up. The plan
+marks the low edge in green, with an arrow uphill and the rise, and the panel gives the angle.
+Adding or deleting corners keeps `slopeEdge` on the same edge. The preview draws the slopes, with
+their risers and openings, and the panel lists what `check` warns about (too steep, an opening
+that closes partway along): click a problem or warning to select its room or edge.
+
+**Shaping rooms.** Alt-click an edge of the selected room to add a corner, or a corner to delete it;
+the panel's **Corners** list takes exact positions. With an edge selected, **Add a room beyond** (N)
+makes a room open to it all along, at the same heights: off the side of a ramp it slopes the same way.
+The arrow keys move the selection a grid step and Page Up / Page Down raise or lower it, slopes and
+windows included (Shift: a metre); `.` rotates it a quarter turn. **Put on the floor** stands objects on
+the floor under them, sloped or not.
+
+**Textures.** **Browse images...** in the level's panel adds textures from the images near the level.
+The Paint tool shows them as swatches: click or drag over rooms on the plan, or click a floor,
+ceiling or wall in the preview. Painting one of several selected rooms or edges paints them all;
+painting `walls` also clears the edges' own textures. Alt-click picks a texture up, and the
+`default` swatch takes a room's own texture off. The plan shows textures while you paint, or all the
+time with **Textures** ticked. The preview shows each surface from inside its room only, so you can
+look in from outside; a click there selects a room, and then its walls.
 
 To walk the level on a Roku as you edit it, run the `roomViewer` example with the level's URL
 (the editor prints the command), or start the editor with `--roku <address>` and press Play.
