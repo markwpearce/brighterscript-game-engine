@@ -1,8 +1,8 @@
 // Copy and paste: the selected rooms (each with the rest of its area or stairs group) or
 // objects, as plain JSON, so they paste into another level too (bringing the textures they name).
 
-import { takeId, groupOf, shiftRect } from './ops.mjs';
-import { outlineOf, boundsOf, roomBelow } from './geometry.mjs';
+import { takeId, groupOf, shiftRect, shiftHeights, shiftGroupHeights } from './ops.mjs';
+import { outlineOf, boundsOf, roomBelow, planesOf, lowestFloor } from './geometry.mjs';
 import { roomsOf, objectsOf, selectionOf } from './selection.mjs';
 import { rebaseTexturePath, sameTexturePath } from './paths.mjs';
 
@@ -11,7 +11,6 @@ const TEXTURE_FIELDS = ['wallTexture', 'floorTexture', 'ceilingTexture'];
 const EDGE_TEXTURE_FIELDS = ['wallTexture', 'glassTexture'];
 const round = (v) => Math.round(v * 1000) / 1000;
 const copyOf = (value) => JSON.parse(JSON.stringify(value));
-const floorOf = (room) => (typeof room.floor === 'number' ? room.floor : 0);
 
 // The clip for a selection, or null when there's nothing to copy (edges aren't copied).
 // `levelDir`: the level file's folder on disk, so a paste into a level elsewhere can move the
@@ -48,7 +47,7 @@ function clipOf(data, selection) {
     const objectFloors = objectIndexes.map((i) => {
       const o = data.objects[i];
       const under = roomBelow(data, o.x, typeof o.y === 'number' ? o.y : 0, o.z, all);
-      return under >= 0 ? floorOf(data.rooms[under]) : null;
+      return under >= 0 ? planesOf(data.rooms[under]).floorAt(o.x, o.z) : null;
     });
     return withTextures(data, { format: CLIP_FORMAT, rooms: [], groups: [], objects: copyOf(objectIndexes.map((i) => data.objects[i])), objectFloors });
   }
@@ -213,7 +212,7 @@ function renameTextures(clip, renames) {
 }
 
 function pasteRooms(data, clip, dx, dz, options) {
-  const base = Math.min(...clip.rooms.map(floorOf));
+  const base = Math.min(...clip.rooms.map(lowestFloor));
   const dy = typeof options.floor === 'number' ? options.floor - base : 0;
   // each group's new name, before any room takes one
   const taken = clip.groups.map((g) => g.name);
@@ -235,18 +234,7 @@ function pasteRooms(data, clip, dx, dz, options) {
       room.name = rename ? rename.to + room.name.slice(rename.from.length) : nextName(data, room.name);
     }
     room.outline = outlineOf(room).map(([x, z]) => [round(x + dx), round(z + dz)]);
-    room.floor = round(floorOf(room) + dy);
-    if (typeof room.ceiling === 'number') {
-      room.ceiling = round(room.ceiling + dy);
-    }
-    // edge heights are absolute, so they move with the room
-    for (const edge of Array.isArray(room.edges) ? room.edges : []) {
-      for (const key of ['openingBottom', 'openingTop', 'wallTop']) {
-        if (edge && typeof edge[key] === 'number') {
-          edge[key] = round(edge[key] + dy);
-        }
-      }
-    }
+    shiftHeights(room, dy);
     data.rooms.push(room);
   }
   for (const { group: source, to } of renames) {
@@ -257,13 +245,7 @@ function pasteRooms(data, clip, dx, dz, options) {
     if (Array.isArray(group.blocks)) {
       group.blocks = group.blocks.map((b) => (Array.isArray(b.rect) ? { ...b, rect: shiftRect(b.rect, dx, dz) } : b));
     }
-    if (group.options && typeof group.options === 'object') {
-      for (const key of ['floor', 'ceiling']) {
-        if (typeof group.options[key] === 'number') {
-          group.options[key] = round(group.options[key] + dy);
-        }
-      }
-    }
+    shiftGroupHeights(group, dy);
     data.editor = data.editor || {};
     data.editor.groups = data.editor.groups || [];
     data.editor.groups.push(group);
@@ -283,7 +265,7 @@ function pasteObjects(data, clip, dx, dz, options) {
     object.z = round(object.z + dz);
     const under = roomBelow(data, object.x, typeof object.y === 'number' ? object.y : 0, object.z, among);
     if (under >= 0 && typeof sourceFloor === 'number' && typeof object.y === 'number') {
-      object.y = round(object.y + floorOf(data.rooms[under]) - sourceFloor);
+      object.y = round(object.y + planesOf(data.rooms[under]).floorAt(object.x, object.z) - sourceFloor);
     }
     if (object.room !== undefined) {
       // name the room it landed in, the same way the original named its own

@@ -304,5 +304,6 @@ configs).
 after a `ramp=flat` one: 4 more bitmaps, about 2.8 MB, the largest a 558x558 turned bitmap
 (1.3 MB). These were kept until the level was unloaded; since #1140 a surface's bitmaps are let
 go once it hasn't drawn for `RoomSlopeSurface.idleFrames` (90) frames, or earlier, least
-recently drawn first, past `byteBudget` (8 MB; never one drawn within `budgetGraceFrames`, 15), and made again when it next draws. Screenshots at views 2 and 5 drew the
+recently drawn first, past `byteBudget` (8 MB; never one drawn within `budgetGraceFrames`, 15), and made again when it next draws. If its bitmaps can't be made
+(texture memory short, #1149), it isn't drawn or tried again until `retryFrames` (30) frames later. Screenshots at views 2 and 5 drew the
 ramp with no gaps along the walls.

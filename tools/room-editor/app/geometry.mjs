@@ -1,9 +1,81 @@
 // Plan geometry for the room editor: points in metres as [x, z]. No DOM.
 
+import { planeAt } from '../../rooms/validate.mjs';
+
 // A file point ([x, z] or {x, z}) as [x, z]
 export const pointOf = (p) => (Array.isArray(p) ? [p[0], p[1]] : [p.x, p.z]);
 
 export const outlineOf = (room) => (Array.isArray(room?.outline) ? room.outline.map(pointOf) : []);
+
+const num = (v, fallback) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
+
+// The outline without a repeated first point closing it, as the engine reads it
+export function openOutline(room) {
+  const points = outlineOf(room);
+  const last = points[points.length - 1];
+  if (points.length > 1 && points[0][0] === last[0] && points[0][1] === last[1]) {
+    points.pop();
+  }
+  return points;
+}
+
+// The room's floor and ceiling as {floorAt(x, z), ceilingAt(x, z), sky, slope}, from the same
+// maths as `bge-rooms check`. slope is null for a level room, or {edge, direction, run,
+// floorRise, ceilingRise}. A slope the checks would refuse is taken as level, so a level with
+// problems still draws.
+export function planesOf(room) {
+  const floor = num(room?.floor, 0);
+  const ceiling = num(room?.ceiling, floor + 3);
+  const src = { floor, ceiling, sky: !!room?.sky };
+  const points = openOutline(room);
+  const edge = room?.slopeEdge;
+  if (Number.isInteger(edge) && edge >= 0 && edge < points.length && points.length >= 3) {
+    const [a, b] = [points[edge], points[(edge + 1) % points.length]];
+    if ((a[0] !== b[0] || a[1] !== b[1]) && Math.abs(polygonArea(points)) > 1e-9) {
+      src.slopeEdge = edge;
+      for (const field of ['floorTo', 'ceilingTo']) {
+        if (num(room[field], null) !== null) {
+          src[field] = room[field];
+        }
+      }
+    }
+  }
+  const planes = planeAt({ points, src });
+  if (planes.slope) {
+    const ceilingRise = src.sky ? 0 : (src.ceilingTo ?? ceiling) - ceiling;
+    planes.slope = { ...planes.slope, edge, floorRise: (src.floorTo ?? floor) - floor, ceilingRise };
+  }
+  return planes;
+}
+
+// The room's lowest floor (a slope may run down from its slopeEdge)
+export function lowestFloor(room) {
+  const floor = num(room?.floor, 0);
+  const { slope } = planesOf(room);
+  return slope ? Math.min(floor, floor + slope.floorRise) : floor;
+}
+
+const SIDES = ['east', 'south-east', 'south', 'south-west', 'west', 'north-west', 'north', 'north-east'];
+
+// Which side of the outline an edge is on: 'south', 'north-east'... (-z is north)
+export function edgeSide(outline, edge) {
+  const a = outline[edge % outline.length];
+  const b = outline[(edge + 1) % outline.length];
+  const [cx, cz] = centreOf(outline);
+  let nx = -(b[1] - a[1]);
+  let nz = b[0] - a[0];
+  if ((cx - a[0]) * nx + (cz - a[1]) * nz > 0) {
+    nx = -nx;
+    nz = -nz;
+  }
+  return SIDES[(Math.round(Math.atan2(nz, nx) / (Math.PI / 4)) + 8) % 8];
+}
+
+export function edgeLength(outline, edge) {
+  const a = outline[edge % outline.length];
+  const b = outline[(edge + 1) % outline.length];
+  return Math.hypot(b[0] - a[0], b[1] - a[1]);
+}
 
 export function snapValue(v, grid) {
   if (!(grid > 0)) {
@@ -93,10 +165,13 @@ export function storeyRooms(data, storey) {
   const next = storeys.find((s) => s.floor > chosen.floor);
   const lo = chosen.floor - 1e-6;
   const hi = next ? next.floor - 1e-6 : Infinity;
-  return rooms.map((r, i) => (r.floor >= lo && r.floor < hi ? i : -1)).filter((i) => i >= 0);
+  return rooms.map((r, i) => {
+    const floor = lowestFloor(r);
+    return floor >= lo && floor < hi ? i : -1;
+  }).filter((i) => i >= 0);
 }
 
-// The room at (x, z) among `among` (indexes): the highest floor, then the smallest
+// The room at (x, z) among `among` (indexes): the highest floor there, then the smallest
 export function roomAt(data, x, z, among) {
   let best = -1;
   let bestFloor = -Infinity;
@@ -106,7 +181,7 @@ export function roomAt(data, x, z, among) {
     const outline = outlineOf(room);
     if (insideConvex(outline, x, z)) {
       const area = Math.abs(polygonArea(outline));
-      const floor = typeof room.floor === 'number' ? room.floor : 0;
+      const floor = planesOf(room).floorAt(x, z);
       if (floor > bestFloor || (floor === bestFloor && area < bestArea)) {
         best = i;
         bestFloor = floor;
@@ -124,8 +199,11 @@ export function roomBelow(data, x, y, z, among) {
   let bestFloor = -Infinity;
   for (const i of among) {
     const room = data.rooms[i];
-    const floor = typeof room.floor === 'number' ? room.floor : 0;
-    if (floor <= y + 1e-6 && floor > bestFloor && insideConvex(outlineOf(room), x, z)) {
+    if (!insideConvex(outlineOf(room), x, z)) {
+      continue;
+    }
+    const floor = planesOf(room).floorAt(x, z);
+    if (floor <= y + 1e-6 && floor > bestFloor) {
       best = i;
       bestFloor = floor;
     }
