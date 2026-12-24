@@ -1,9 +1,9 @@
 // Level 2: the Meridian's docking hangar. You step off your shuttle (the starfighter model) in
 // its octagonal docking bay, open to space behind a railing, and up the docking tube into the
 // hangar: a loading platform by the west wall, a crate stack, a gantry along the north wall up a
-// stairwell, the control room behind it looking down through its windows, a cargo store off the
+// ramp behind the east wall, the control room behind it looking down through its windows, a cargo store off the
 // west side with a round fuel depot past it and a curved hall back into the hangar, and a
-// corridor to the freight hall and the freight lift (the exit). Props sit against the walls: one
+// corridor to the freight hall and a ramp up to the freight lift (the exit). Props sit against the walls: one
 // in the middle of a room cuts it into four rooms, which the walls stage pays for in every frame
 // that sees them.
 // Three stretches, each ramping up to a peak fight: the hangar, cargo store and fuel depot; a
@@ -12,9 +12,10 @@
 const { shipLevel, curvedHall, roundRoom } = require('../ship-objects.js');
 
 module.exports = (lib) => {
-  const { room, area, stairs, poly } = lib;
+  const { room, area, ramp, poly } = lib;
   const hangarCeiling = 7;
   const gantryTop = 3;
+  const liftFloor = 4;
   const door = { wall: 'hazard', floorTex: 'grate', ceilingTex: 'ceilGrid' };
 
   // the docking bay: an octagon (a middle area round the shuttle's plinth and an angled wing
@@ -56,11 +57,11 @@ module.exports = (lib) => {
       { side: 'w', from: -5.6, to: -5.1, tex: 'strip', h: 7 }
     ]
   });
-  // the stairwell up to the gantry, behind the hangar's east wall
-  room('stairwell door', [8, -6.8, 8.4, -5.2], { floor: 0, ceiling: 2.6, ...door });
-  room('stairwell foot', [8.4, -7, 10.4, -5], { floor: 0, ceiling: 3, wall: 'stairSide', floorTex: 'grate', ceilingTex: 'lightCeil', tile: [2, 2] });
-  stairs('gantry stairs', [8.4, -12, 10.4, -7], 'n', 0, 6, { wall: 'stairSide', floorTex: 'grate', ceilingTex: 'ceilGrid', headroom: 3, tile: [2, 2] });
-  room('stairwell head', [8.4, -14.4, 10.4, -12], { floor: gantryTop, ceiling: gantryTop + 3, wall: 'stairSide', floorTex: 'grate', ceilingTex: 'lightCeil', tile: [2, 2] });
+  // the ramp up to the gantry, behind the hangar's east wall
+  room('ramp door', [8, -6.8, 8.4, -5.2], { floor: 0, ceiling: 2.6, ...door });
+  room('ramp foot', [8.4, -7, 10.4, -5], { floor: 0, ceiling: 3, wall: 'stairSide', floorTex: 'grate', ceilingTex: 'lightCeil', tile: [2, 2] });
+  ramp('gantry ramp', [8.4, -12, 10.4, -7], 'n', 0, gantryTop, { wall: 'stairSide', floorTex: 'grate', ceilingTex: 'ceilGrid', headroom: 3, tile: [2, 2] });
+  room('ramp head', [8.4, -14.4, 10.4, -12], { floor: gantryTop, ceiling: gantryTop + 3, wall: 'stairSide', floorTex: 'grate', ceilingTex: 'lightCeil', tile: [2, 2] });
   room('gantry door', [8, -14, 8.4, -12.4], { floor: gantryTop, ceiling: gantryTop + 2.6, ...door });
 
   // the control room, looking down over the gantry through two windows either side of its door
@@ -80,7 +81,7 @@ module.exports = (lib) => {
   room('service corridor', [3.4, -17.6, 12, -15.6], { floor: gantryTop, ceiling: gantryTop + 2.8, wall: 'ribs', floorTex: 'grate', ceilingTex: 'lightCeil', tile: [1.2, 2.8],
     deco: [{ side: 'n', from: 6, to: 8, tex: 'comp1', h: 2.8 }] });
   room('hall door', [12, -17.4, 12.4, -15.8], { floor: gantryTop, ceiling: gantryTop + 2.5, ...door });
-  // the freight hall: the last fight, then a bent hall to the freight lift
+  // the freight hall: the last fight, then a ramp and a bent hall up to the freight lift
   room('freight hall', [12.4, -25, 21.4, -14.4], {
     floor: gantryTop, ceiling: gantryTop + 4.5, wall: 'wall', floorTex: 'deck', ceilingTex: 'ceilGrid', tile: [2.5, 2.25],
     deco: [
@@ -89,9 +90,10 @@ module.exports = (lib) => {
     ]
   });
   room('lift door', [16, -25.4, 17.6, -25], { floor: gantryTop, ceiling: gantryTop + 2.5, ...door });
-  room('lift hall', [15.7, -31, 17.9, -25.4], { floor: gantryTop, ceiling: gantryTop + 2.8, wall: 'ribs', floorTex: 'grate', ceilingTex: 'lightCeil', tile: [1.2, 2.8] });
-  room('lift hall 2', [17.9, -31, 22, -28.8], { floor: gantryTop, ceiling: gantryTop + 2.8, wall: 'ribs', floorTex: 'grate', ceilingTex: 'lightCeil', tile: [1.2, 2.8] });
-  room('freight lift', [22, -31.2, 24.6, -28.6], { floor: gantryTop, ceiling: gantryTop + 2.8, wall: 'liftWall', floorTex: 'pad', ceilingTex: 'lightCeil', tile: [1.3, 2.8] });
+  ramp('lift ramp', [15.7, -28.8, 17.9, -25.4], 'n', gantryTop, liftFloor, { headroom: 2.8, wall: 'ribs', floorTex: 'grate', ceilingTex: 'lightCeil', tile: [1.2, 2.8] });
+  room('lift hall', [15.7, -31, 17.9, -28.8], { floor: liftFloor, ceiling: liftFloor + 2.8, wall: 'ribs', floorTex: 'grate', ceilingTex: 'lightCeil', tile: [1.2, 2.8] });
+  room('lift hall 2', [17.9, -31, 22, -28.8], { floor: liftFloor, ceiling: liftFloor + 2.8, wall: 'ribs', floorTex: 'grate', ceilingTex: 'lightCeil', tile: [1.2, 2.8] });
+  room('freight lift', [22, -31.2, 24.6, -28.6], { floor: liftFloor, ceiling: liftFloor + 2.8, wall: 'liftWall', floorTex: 'pad', ceilingTex: 'lightCeil', tile: [1.3, 2.8] });
 
   // the cargo store, off the hangar's west side
   room('store door', [-8.4, -2.8, -8, -1.2], { floor: 0, ceiling: 2.6, ...door });
@@ -177,8 +179,8 @@ module.exports = (lib) => {
       { x: -8.5, y: 6, z: -24, radius: 11, color: 'FF9050', intensity: 1.2 },
       { x: -10.9, y: 2.4, z: -13.6, radius: 5, color: '8CA8E0', intensity: 1.0 },
       { x: 16.9, y: 6.5, z: -19.7, radius: 10, color: 'CFE0FF', intensity: 1.2 },
-      { x: 17.8, y: 5.4, z: -29.4, radius: 6, color: '8CA8E0', intensity: 1.0 },
-      { x: 23.3, y: 5.4, z: -29.9, radius: 6, color: '60FFB0', intensity: 1.3 }
+      { x: 17.8, y: 6.4, z: -29.4, radius: 6, color: '8CA8E0', intensity: 1.0 },
+      { x: 23.3, y: 6.4, z: -29.9, radius: 6, color: '60FFB0', intensity: 1.3 }
     ],
     pickups: [
       // the level's crew log (src/source/Comms/CrewLogs.bs)
