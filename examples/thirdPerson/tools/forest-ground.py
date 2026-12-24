@@ -21,7 +21,7 @@ MAPS = {f"forest_{g}.txt": f"forest_{g}_ground.webp" for g in GLADES}
 PX = 16  # texels per cell (so 4 world units per texel); ForestScene.groundTexelScale must agree
 
 SURFACE = {
-    "#": "undergrowth", ".": "floor", ",": "leaves", "-": "road", "E": "road", **{d: "road" for d in "123456"},
+    "#": "undergrowth", ".": "floor", ",": "leaves", "-": "road", "E": "road", "K": "road", **{d: "road" for d in "123456"},
     "~": "mud", ":": "earth", "p": "earth", "T": "earth", "A": "earth", "F": "ash", "B": "ash",
 }
 # Trees, enemies and props take the surface round them (the most common neighbouring one)

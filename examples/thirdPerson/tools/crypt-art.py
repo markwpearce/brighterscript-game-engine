@@ -6,7 +6,8 @@
 Writes crypt_wall.webp (one 2 x 4 m wall segment, tiles left/right), crypt_floor.webp (flagstones,
 tiles both ways), crypt_alcove.webp (a niche with a seated skeleton, hung on a wall),
 crypt_rubble.webp, crypt_block.webp, crypt_bones.webp, crypt_skulls.webp and crypt_ribs.webp
-(cut-outs, base on the bottom row), as lossless WebP. The altar is a model (tools/make-props.py).
+(cut-outs, base on the bottom row), as lossless WebP, and the Black Keep's keep_wall.webp and
+keep_floor.webp, the same sizes as the crypt's. The altar is a model (tools/make-props.py).
 With a second path, also writes a preview of the wall and floor tiled, to check the seams.
 Needs ImageMagick (`magick`) to write the images.
 """
@@ -272,6 +273,55 @@ def block(rng):
     return img
 
 
+KEEP_MORTAR = (14, 12, 14)
+KEEP_RED = (138, 32, 28)
+
+
+def keep_stone(rng):
+    base = rng.choice([(98, 92, 100), (88, 84, 94), (106, 98, 104), (92, 90, 98)])
+    return shade(base, rng.uniform(0.85, 1.1))
+
+
+def keep_wall(rng):
+    """64 x 128: big dressed blocks in even courses with a red band at 3 m, tiling side by side."""
+    img = Image(64, 128, (*KEEP_MORTAR, 255))
+    for course, y in enumerate(range(0, 128, 16)):
+        offset = (course % 2) * 16
+        for x in range(0, 64, 32):
+            fill_stone(img, offset + x + 1, y + 1, offset + x + 31, y + 15, keep_stone(rng), rng, True)
+    # the band: a diamond every metre between two dark lines
+    for x in range(64):
+        for y in range(28, 38):
+            diamond = abs(x % 32 - 15.5) / 2 + abs(y - 32.5) < 4.5
+            k = rng.uniform(0.88, 1.08)
+            img.put(x, y, shade((186, 142, 78) if diamond else KEEP_RED, k))
+        img.put(x, 27, KEEP_MORTAR)
+        img.put(x, 38, KEEP_MORTAR)
+    # soot rising from the floor
+    for y in range(104, 128):
+        k = 1 - (y - 104) / 24 * 0.4
+        for x in range(64):
+            img.put(x, y, shade(img.get(x, y)[:3], k))
+    return img
+
+
+def keep_floor(rng):
+    """128 x 128 (8 m): 1 m slabs, dark and darker in a chequer, a few cracked."""
+    img = Image(128, 128, (*KEEP_MORTAR, 255))
+    for row in range(8):
+        for col in range(8):
+            base = (108, 100, 106) if (row + col) % 2 == 0 else (72, 62, 70)
+            x, y = col * 16, row * 16
+            fill_stone(img, x, y, x + 15, y + 15, shade(base, rng.uniform(0.9, 1.1)), rng, False)
+            if rng.random() < 0.15:
+                cx, cy = x + rng.randrange(3, 12), y + 1
+                while cy < y + 14:
+                    img.put(cx, cy, KEEP_MORTAR)
+                    cx = max(x + 1, min(x + 13, cx + rng.choice([-1, 0, 1])))
+                    cy += 1
+    return img
+
+
 def main():
     if len(sys.argv) < 2:
         print(__doc__)
@@ -288,6 +338,9 @@ def main():
         "crypt_skulls": skulls(rng),
         "crypt_ribs": ribs(rng),
         "crypt_block": block(rng),
+        # last, so the ones above keep their random numbers
+        "keep_wall": keep_wall(rng),
+        "keep_floor": keep_floor(rng),
     }
     for name, img in images.items():
         img.write(os.path.join(out, name + ".webp"))

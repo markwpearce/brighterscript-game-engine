@@ -9,6 +9,8 @@ import "../Entities/Enemy.bs"
 import "../Entities/EnemyTypes.bs"
 import "../Crypt/CryptMap.bs"
 import "../Crypt/CryptLevels.bs"
+import "../Crypt/CryptFollower.bs"
+import "../Items.bs"
 import "../GameSave.bs"
 import "../SaveData.bs"
 import "../GameAudio.bs"
@@ -17,6 +19,10 @@ import "../Audio.bs"
 import "ThirdPersonScene.bs"
 import "pkg:/source/engine/sceneFlow/SpawnPoints.bs"
 import "pkg:/source/engine/gridMaps/GridSides.bs"
+import "pkg:/source/engine/colliders/SolidWorld.bs"
+import "pkg:/source/engine/navigation/RoomNav.bs"
+import "pkg:/source/engine/renderer/rooms/RoomBody.bs"
+import "pkg:/source/engine/renderer/cameras/RoomsCameraBoom.bs"
 import "pkg:/source/engine/renderer/rooms/RoomLevels.bs"
 import "pkg:/source/engine/drawables/DrawableRoomLevel.bs"
 
@@ -28,14 +34,16 @@ interface CryptFootprint extends roAssociativeArray
   depth as float
 end interface
 
-' A torch-lit stone maze under the graveyard, three levels deep (CryptLevels; args.level, 1 by
-' default). The undead sleep in its corridors until they see the knight, then find their way
-' round the walls to him; a boss guards the first level's way down and the last level's altar.
-' Each level's `E` leads up (to the graveyard from the first) and its `D` down.
+' A torch-lit stone maze under the graveyard, three levels deep, and the Black Keep past the orc
+' camp (CryptLevels; args.level, 1 by default). The undead sleep in its corridors until they see the
+' knight, then find their way round the walls to him; a boss guards the first level's way down, the
+' last level's altar and the keep's top floor. Each level's `E` leads out (or up a level) and its
+' `D` down.
+'
+' Floors go up and down: everyone walks, climbs and falls through a BGE.RoomLevel
+' (levels/crypt<n>.rooms.json), and a cell's props and enemies stand on its storey's floor.
 class CryptScene extends ThirdPersonScene
 
-  ' World units per floor texel, as the field's grass
-  floorTexelScale as float = 2
   ' Skeletons wake when the knight is this close and in sight
   wakeDistance as float = World.metres(12)
   ' A boss wakes when he's this close: inside its hall
@@ -43,29 +51,35 @@ class CryptScene extends ThirdPersonScene
   ' Which CryptLevels level this visit is, from 1
   level as integer = 1
 
-  private layout as CryptLayout
-  ' For the undead: paths round the walls, and whether they can see the knight
-  private nav as BGE.NavGrid
+  ' The level's storeys, from the lowest
+  private layouts as CryptLayout[] = []
+  ' The way out or up (`E`), down (`D`) and the start (`S`), each invalid without one
+  private exitCell as CryptCell = invalid
+  private downCell as CryptCell = invalid
+  private startCell as CryptCell = invalid
+  ' For the undead: paths through the rooms
+  private nav as BGE.RoomNav = invalid
+  ' How far under his feet's real height the knight is drawn, easing him up a step (over it, down one)
+  private stepOffset as float = 0
+  ' How fast that settles, per second
+  private stepEaseRate as float = 12
   private levelInfo as CryptLevel
   ' The enemy kinds by their layout character, made once per visit
   private enemyKinds as roAssociativeArray = {}
   ' Every cell an enemy starts on, boss included
-  private enemySpots as BGE.CharGridCell[] = []
+  private enemySpots as CryptCell[] = []
   private boss as Enemy = invalid
   ' Debug deep link `slay=<seconds>`: this level's boss dies this long after arriving (0 is off)
   private slayAfterSeconds as float = 0
   ' Seconds since the Barrow King fell (the ending's banners, then the keep), -1 before
   private endingClock as float = -1
   private showEnemies as boolean = true
-  private roomsMode as string = ""
   private roomLevel as BGE.DrawableRoomLevel = invalid
   ' While the boss lives, a solid and a wall of spirit fire close the way down
   private sealSolidId as string = ""
-  private sealInside as BGE.CharGridCell
+  private sealInside as CryptCell
   private sealFlames as Torch[] = []
   private bitmapPaths as roAssociativeArray = {
-    cryptFloor: "pkg:/sprites/crypt_floor.webp",
-    cryptWall: "pkg:/sprites/crypt_wall.webp",
     cryptAlcove: "pkg:/sprites/crypt_alcove.webp",
     cryptRubble: "pkg:/sprites/crypt_rubble.webp",
     cryptBlock: "pkg:/sprites/crypt_block.webp",
@@ -74,6 +88,14 @@ class CryptScene extends ThirdPersonScene
     cryptRibs: "pkg:/sprites/crypt_ribs.webp",
     cryptStepsDown: "pkg:/sprites/crypt_steps_down.webp",
     cryptStepsUp: "pkg:/sprites/crypt_steps_up.webp"
+  }
+  ' The walls and flagstones to choose from (CryptLevel.wallBitmap and floorBitmap)
+  private stonePaths as roAssociativeArray = {
+    cryptWall: "pkg:/sprites/crypt_wall.webp",
+    cryptFloor: "pkg:/sprites/crypt_floor.webp",
+    keepWall: "pkg:/sprites/keep_wall.webp",
+    keepFloor: "pkg:/sprites/keep_floor.webp",
+    keepBanner: "pkg:/sprites/keep_banner.webp"
   }
   ' The sprites scattered on `r` and `b` cells
   private clutter as roAssociativeArray = {
@@ -86,6 +108,9 @@ class CryptScene extends ThirdPersonScene
   private chest as TreasureChest = invalid
   ' How big the chest is drawn: a little bigger than modelled, to read in the dark corridors
   private chestScale as float = 1.2
+  ' Said once the boss's banner has had its time: what he left
+  private rewardBanner as string = ""
+  private rewardBannerIn as float = 0
 
   sub new(game as BGE.Game)
     super(game)
@@ -105,6 +130,13 @@ class CryptScene extends ThirdPersonScene
       m.loadSceneAtlas(loader, kind.atlas)
     end for
     m.loadSceneBitmaps(loader, m.bitmapPaths)
+    stone = {}
+    stone[m.levelInfo.wallBitmap] = m.stonePaths[m.levelInfo.wallBitmap]
+    stone[m.levelInfo.floorBitmap] = m.stonePaths[m.levelInfo.floorBitmap]
+    if m.level = CryptLevels.KEEP
+      stone.keepBanner = m.stonePaths.keepBanner
+    end if
+    m.loadSceneBitmaps(loader, stone)
     m.loadSceneModels(loader, {bonfire: "pkg:/models/props/bonfire.obj", altar: "pkg:/models/props/altar.obj", torchWall: "pkg:/models/props/torch_wall.obj", chestClosed: "pkg:/models/chest/chest_closed.obj", chestOpen: "pkg:/models/chest/chest_open.obj"})
   end sub
 
@@ -121,114 +153,109 @@ class CryptScene extends ThirdPersonScene
     m.chest = invalid
     m.roomLevel = invalid
     m.game.setBackgroundColor(&h000000FF)
-    layout = new CryptLayout(m.levelInfo.layout)
-    m.layout = layout
-
-    ' A room level with baked torch light (#984); `rooms=ceiling` adds ceilings, `rooms=0` draws
-    ' the old grid walls and floor plane, for comparing
-    m.roomsMode = m.params.getString("rooms")
-    if m.roomsMode = ""
-      m.roomsMode = "1"
-    else if m.roomsMode = "0"
-      m.roomsMode = ""
-    end if
+    m.stepOffset = 0
+    m.rewardBanner = ""
 
     ' Just enough cold light that unlit stone isn't pure black
     m.addLight(new BGE.AmbientLight(m.levelInfo.ambientColor, m.levelInfo.ambientIntensity))
 
-    m.addWalls()
-    if invalid = m.roomLevel
-      m.addFloor()
-    end if
-    for each cell in m.layout.cells
-      m.addCellContents(cell)
+    ' The rooms first: everything else stands on their floors
+    m.addRoomLevel()
+    m.readLayouts()
+    for each layout in m.layouts
+      for each cell in layout.cells
+        m.addCellContents(cell)
+      end for
     end for
-    solids = m.layout.toSolidWorld()
+    ' Only what stands on the floors: the rooms keep everyone out of the walls. Solids act at every
+    ' height, so tools/crypt-rooms.js allows none under or over another storey's floor.
+    solids = new BGE.SolidWorld()
     for each footprint in m.footprints
       solids.addSolid(footprint.x, footprint.z, footprint.width, footprint.depth)
     end for
-    m.addBonfires(m.layout, solids)
+    m.addBonfires(m.layouts[0], solids)
 
-    ' Where he arrives, by the way he came in (args.from). Down from above (or the graveyard):
-    ' just inside the way up, facing into the maze. Up from below: just inside the way down -
+    ' Where he arrives, by the way he came in (args.from). Down from above (or in from outside):
+    ' just inside the way in, facing into the maze. Up from below: just inside the way down -
     ' unless its boss still lives (only by deep link), which would wake beside you. A fresh
-    ' start: the `S` cell, or the way up without one.
+    ' start: the `S` cell, or the way in without one.
     spawns = new BGE.SpawnPoints("from")
-    if invalid <> m.layout.startCell
-      spawns.add("start", m.centerOf(m.layout.startCell), m.openHeading(m.layout.startCell))
+    if invalid <> m.startCell
+      spawns.add("start", m.centerOf(m.startCell), m.openHeading(m.startCell))
     end if
     bossAlive = invalid <> m.levelInfo.boss and not m.isBossSlain()
-    belowOpen = invalid <> m.layout.downCell and not bossAlive
-    if invalid <> m.layout.exitCell
-      wayUp = m.centerOf(m.insideOf(m.layout.exitCell))
-      upHeading = m.awayFrom(m.layout.exitCell)
-      spawns.add("above", wayUp, upHeading)
-      spawns.add("graveyard", wayUp, upHeading)
+    belowOpen = invalid <> m.downCell and not bossAlive
+    if invalid <> m.exitCell
+      wayIn = m.centerOf(m.insideOf(m.exitCell))
+      inHeading = m.awayFrom(m.exitCell)
+      for each from in ["above", "graveyard", "forest"]
+        spawns.add(from, wayIn, inHeading)
+      end for
       if not belowOpen
-        spawns.add("below", wayUp, upHeading)
+        spawns.add("below", wayIn, inHeading)
       end if
     end if
     if belowOpen
-      spawns.add("below", m.centerOf(m.insideOf(m.layout.downCell)), m.awayFrom(m.layout.downCell))
+      spawns.add("below", m.centerOf(m.insideOf(m.downCell)), m.awayFrom(m.downCell))
     end if
     spawn = spawns.resolve(args, "start")
     startCenter = spawn.position
     heading = spawn.heading
     wake = m.bonfireWake(args)
     if invalid <> wake
-      startCenter = BGE.Math.VectorOps.create(wake.x, 0, wake.z)
+      startCenter = BGE.Math.VectorOps.create(wake.x, wake.y, wake.z)
       heading = wake.heading
     end if
     at = m.parseAt()
     if invalid <> at
-      start = {col: at.col, row: at.row, kind: "."} as BGE.CharGridCell
+      storey = m.params.getInt("storey", 0, 0, m.layouts.Count() - 1)
+      start = {col: at.col, row: at.row, kind: ".", storey: storey} as CryptCell
       startCenter = m.centerOf(start)
       heading = m.openHeading(start)
       if at.hasHeading
         heading = at.heading
       end if
     end if
-    m.addKnight(startCenter.x, startCenter.z, heading)
-    ' Back up the way in (to the graveyard from the first level), and down the way down
-    if invalid <> m.layout.exitCell
-      if m.level = 1
-        m.exits.add(World.cellsArea(m.layout, m.layout.exitCell.col, m.layout.exitCell.row), "GraveyardScene", {from: "crypt"})
-      else
-        m.exits.add(World.cellsArea(m.layout, m.layout.exitCell.col, m.layout.exitCell.row), "CryptScene", {level: m.level - 1, from: "below"})
-      end if
+    m.addKnight(startCenter.x, startCenter.z, heading, startCenter.y)
+    ' Back out the way in, and down the way down
+    if invalid <> m.exitCell
+      m.exits.add(World.cellsArea(m.layouts[0], m.exitCell.col, m.exitCell.row), m.levelInfo.exitScene, m.levelInfo.exitArgs)
     end if
-    if invalid <> m.layout.downCell
-      m.exits.add(World.cellsArea(m.layout, m.layout.downCell.col, m.layout.downCell.row), "CryptScene", {level: m.level + 1, from: "above"})
+    if invalid <> m.downCell
+      m.exits.add(World.cellsArea(m.layouts[0], m.downCell.col, m.downCell.row), "CryptScene", {level: m.level + 1, from: "above"})
     end if
     ' Short: the maze's corridors turn every cell or two, so little past it would show
     m.setUpCamera(m.drawDistance(24), 0.5, m.wallTopCameraTilt)
     m.useDarkFog()
     m.useSolids(solids)
-    ' Grown by the biggest body, so paths keep every body clear of the walls
-    agentRadius = World.metres(0.4)
-    for each key in m.enemyKinds
-      agentRadius = BGE.Math.Max(agentRadius, m.enemyKinds[key].bodyRadius)
-    end for
-    m.nav = new BGE.NavGrid(solids, {cellSize: World.metres(1), agentRadius: agentRadius})
+    m.nav = new BGE.RoomNav(m.roomLevel.level)
     ' Measuring: `enemies=0` leaves the undead out
     m.showEnemies = args.enemies <> "0"
     m.addUndead()
-    if invalid <> m.layout.downCell and invalid <> m.boss
+    if invalid <> m.downCell and invalid <> m.boss
       m.sealWayDown(solids)
     end if
-    if invalid <> m.roomLevel
-      ' every torch is in: bake their floor pools now, not on the first frame
-      timer = CreateObject("roTimespan")
-      pools = m.roomLevel.bakeLights()
-      if invalid <> m.perfLog
-        print "[crypt] baked"; pools; " light pools in"; timer.TotalMilliseconds(); " ms (build"; m.roomLevel.floorPools.lastBuildMs; " ms)"
-      end if
+    ' every torch is in: bake their floor pools now, not on the first frame
+    timer = CreateObject("roTimespan")
+    pools = m.roomLevel.bakeLights()
+    if invalid <> m.perfLog
+      print "[crypt] baked"; pools; " light pools in"; timer.TotalMilliseconds(); " ms (build"; m.roomLevel.floorPools.lastBuildMs; " ms)"
     end if
   end sub
 
   ' The crypt's levels are separate places
   override function placeKey() as string
     return m.name + m.level.toStr()
+  end function
+
+  ' An enemy's cell can be under another storey's, so storeys above the lowest say so
+  protected override function spawnId(cell as BGE.CharGridCell) as string
+    id = super.spawnId(cell)
+    storey = (cell as CryptCell).storey
+    if invalid <> storey and storey > 0
+      id += ":" + storey.toStr()
+    end if
+    return id
   end function
 
   ' Level from args.level: an integer from a scene change, a string from a deep link
@@ -239,37 +266,77 @@ class CryptScene extends ThirdPersonScene
 
   ' Which EnemyType each enemy character in the level's layout stands for
   private function enemyKindsIn(info as CryptLevel) as roAssociativeArray
-    makers = {u: EnemyTypes.skeleton, g: EnemyTypes.ghoul, o: EnemyTypes.graveBrute}
+    ' lookups ignore case, so these can't differ only by it
+    makers = {u: EnemyTypes.skeleton, g: EnemyTypes.ghoul, o: EnemyTypes.graveBrute, x: EnemyTypes.orc, h: EnemyTypes.heavyOrc}
     kinds = {}
-    for each row in info.layout
-      for i = 1 to Len(row)
-        ch = Mid(row, i, 1)
-        if ch = "W" and invalid <> info.boss
-          kinds["W"] = info.boss
-        else if invalid <> makers[ch] and invalid = kinds[ch]
-          maker = makers[ch]
-          kinds[ch] = maker()
-        end if
+    for each storey in info.storeys
+      for each row in storey.layout
+        for i = 1 to Len(row)
+          ch = Mid(row, i, 1)
+          if ch = "W" and invalid <> info.boss
+            kinds["W"] = info.boss
+          else if invalid <> makers[ch] and invalid = kinds[ch]
+            maker = makers[ch]
+            kinds[ch] = maker()
+          end if
+        end for
       end for
     end for
     return kinds
   end function
 
+  ' The level's storeys, and its ways in and out
+  private sub readLayouts()
+    m.layouts = []
+    m.exitCell = invalid
+    m.downCell = invalid
+    m.startCell = invalid
+    for i = 0 to m.levelInfo.storeys.Count() - 1
+      layout = new CryptLayout(m.levelInfo.storeys[i].layout, i)
+      m.layouts.push(layout)
+      for each cell in layout.cells
+        if cell.kind = "S"
+          m.startCell = cell
+        else if cell.kind = "E"
+          m.exitCell = cell
+        else if cell.kind = "D"
+          m.downCell = cell
+        end if
+      end for
+    end for
+  end sub
+
+  ' The highest floor at or below y (or a step over it) at x, z, else the lowest
+  protected override function groundAt(x as float, y as float, z as float) as float
+    level = m.roomLevel.level
+    room = level.findRoom(x, y + World.metres(CryptMap.STEP_METRES), z)
+    if room < 0
+      return y
+    end if
+    return level.floorAt(room, x, z)
+  end function
+
+  ' A storey's floor at x, z
+  private function storeyFloor(storey as integer, x as float, z as float) as float
+    return m.groundAt(x, World.metres(m.levelInfo.storeys[storey].under - CryptMap.STEP_METRES), z)
+  end function
+
   ' The heading that walks out of a doorway cell into the maze
-  private function awayFrom(doorway as BGE.CharGridCell) as float
+  private function awayFrom(doorway as CryptCell) as float
     delta = BGE.GridSides.offset(m.firstOpenSide(doorway))
     return BGE.Math.headingOf(BGE.Math.VectorOps.create(delta[0], 0, delta[1]))
   end function
 
-  ' World x/z of the middle of a cell
-  private function centerOf(cell as BGE.CharGridCell) as BGE.Math.Vector
-    return m.layout.cellCenter(cell.col, cell.row)
+  ' The middle of a cell's floor
+  private function centerOf(cell as CryptCell) as BGE.Math.Vector
+    center = m.layouts[cell.storey].cellCenter(cell.col, cell.row)
+    return BGE.Math.VectorOps.create(center.x, m.storeyFloor(cell.storey, center.x, center.z), center.z)
   end function
 
   ' The floor cell next to a doorway cell (`E` or `D`), into the maze
-  private function insideOf(cell as BGE.CharGridCell) as BGE.CharGridCell
+  private function insideOf(cell as CryptCell) as CryptCell
     delta = BGE.GridSides.offset(m.firstOpenSide(cell))
-    return {col: cell.col + delta[0], row: cell.row + delta[1], kind: "."} as BGE.CharGridCell
+    return {col: cell.col + delta[0], row: cell.row + delta[1], kind: ".", storey: cell.storey} as CryptCell
   end function
 
   ' An enemy on each of the level's enemy cells, asleep and facing the way in to their cell,
@@ -300,9 +367,9 @@ class CryptScene extends ThirdPersonScene
 
   ' Blocks the way down with a solid and a row of spirit flames across the doorway
   private sub sealWayDown(solids as BGE.SolidWorld)
-    cell = m.layout.downCell
+    cell = m.downCell
     size = World.metres(CryptMap.CELL_METRES)
-    center = m.layout.cellCenter(cell.col, cell.row)
+    center = m.centerOf(cell)
     m.sealSolidId = solids.addSolid(center.x - size / 2, center.z - size / 2, size, size)
     m.sealInside = m.insideOf(cell)
     side = m.firstOpenSide(cell)
@@ -313,7 +380,7 @@ class CryptScene extends ThirdPersonScene
       flame = new Torch(m.game)
       offset = i * World.metres(1.6)
       ' not static: they go out with the boss, which would rebake the floors in one frame
-      m.game.addEntity(flame, {x: doorway.x + delta[1] * offset, y: World.metres(0.2), z: doorway.z + delta[0] * offset, kind: FlameKind.spirit, static: false})
+      m.game.addEntity(flame, {x: doorway.x + delta[1] * offset, y: doorway.y + World.metres(0.2), z: doorway.z + delta[0] * offset, kind: FlameKind.spirit, static: false})
       m.sealFlames.push(flame)
     end for
   end sub
@@ -330,22 +397,64 @@ class CryptScene extends ThirdPersonScene
   end sub
 
   ' `spawnId`: Enemy.spawnId ("" for the boss)
-  private function addEnemy(kind as EnemyType, cell as BGE.CharGridCell, wakeDistance as float, rise as boolean, spawnId as string) as Enemy
-    spot = m.layout.cellCenter(cell.col, cell.row)
+  private function addEnemy(kind as EnemyType, cell as CryptCell, wakeDistance as float, rise as boolean, spawnId as string) as Enemy
+    spot = m.centerOf(cell)
+    level = m.roomLevel.level
+    body = new BGE.RoomBody(m.bodyOptions(kind.bodyRadius))
     foe = new Enemy(m.game)
     m.game.addEntity(foe, {
       type: kind,
       spawnId: spawnId,
       director: m.director,
       x: spot.x,
+      y: spot.y,
       z: spot.z,
       heading: m.openHeading(cell),
       wakeDistance: wakeDistance,
       rise: rise,
-      nav: m.nav
+      follower: new CryptFollower(m.nav, body, level.getTrackedBody(m.knight))
     })
-    m.trackBody(foe)
+    m.walls.track(foe, foe.bodyRadius)
+    level.trackBody(foe, body)
     return foe
+  end function
+
+  private function bodyOptions(radius as float) as BGE.RoomBodyOptions
+    return {
+      radius: radius,
+      height: World.metres(CryptMap.BODY_METRES),
+      stepUp: World.metres(CryptMap.STEP_METRES),
+      gravity: World.metres(CryptMap.GRAVITY_METRES)
+    }
+  end function
+
+  ' The rooms keep bodies out of the walls and on the floors; `walls` only out of the furniture
+  protected override sub trackBody(entity as Fighter)
+    super.trackBody(entity)
+    m.roomLevel.level.trackBody(entity, new BGE.RoomBody(m.bodyOptions(entity.bodyRadius)))
+  end sub
+
+  protected override sub untrackBodies()
+    super.untrackBodies()
+    m.roomLevel.level.untrackAll()
+    m.stepOffset = 0
+  end sub
+
+  protected override sub afterBodiesMoved(dt as float)
+    super.afterBodiesMoved(dt)
+    level = m.roomLevel.level
+    level.resolveTracked(dt)
+    ' Stairs are steps underfoot: ease him (and the camera behind him) over each. The next resolve
+    ' puts his feet back on the floor.
+    body = level.getTrackedBody(m.knight)
+    if invalid <> body
+      m.stepOffset = (m.stepOffset - body.lastResult.stepHeight) * Exp(-m.stepEaseRate * dt)
+      m.knight.position.y += m.stepOffset
+    end if
+  end sub
+
+  protected override function makeCameraBoom(args as roAssociativeArray) as BGE.CameraBoom
+    return new BGE.RoomsCameraBoom(m.game, m.roomLevel.level, args)
   end function
 
   ' Once killed, a boss stays dead for the rest of the run, even after the knight dies
@@ -366,60 +475,21 @@ class CryptScene extends ThirdPersonScene
     SaveData.current().saveProgress(m.game)
   end sub
 
-  private sub addFloor()
-    floor = new BGE.DrawablePlane(m, m.wholeRegion("cryptFloor"), {normal: {x: 0, y: 1, z: 0}, point: {x: 0, y: 0, z: 0}}, {
-      fillMode: BGE.PlaneFillMode.tiledImage,
-      scale: BGE.Math.VectorOps.create(m.floorTexelScale, m.floorTexelScale, 1)
-    })
-    floor.isShaded = true
-    m.addDrawable("Floor", floor)
-  end sub
-
-  ' Every wall from the same grid: one drawable however many walls there are
-  private sub addWalls()
-    size = World.metres(CryptMap.CELL_METRES)
-    map = new BGE.GridWallsMap(m.levelInfo.layout, {
-      cellSize: size,
-      wallHeight: World.metres(CryptMap.WALL_METRES),
-      origin: m.layout.origin,
-      solid: {"#": "stone"}
-    })
-    m.wallsMap = map
-    if m.roomsMode <> "" and m.addRoomLevel()
-      return
-    end if
-    tile = m.game.getBitmap("cryptWall")
-    ' The 2 m tile three times across a cell, so texels stay square
-    tilesPerCell = CryptMap.CELL_METRES / CryptMap.SEGMENT_METRES
-    bmp = CreateObject("roBitmap", {width: tile.GetWidth() * tilesPerCell, height: tile.GetHeight(), AlphaEnable: false})
-    for i = 0 to tilesPerCell - 1
-      bmp.DrawObject(i * tile.GetWidth(), 0, tile)
-    end for
-    bmp.Finish()
-    region = CreateObject("roRegion", bmp, 0, 0, bmp.GetWidth(), bmp.GetHeight())
-    ' Torches hang just off a wall, so their own wall is lit edge-on; wrap lets it glow
-    walls = new BGE.DrawableGridWalls(m, map, {stone: region}, {isShaded: true, lightWrap: 0.5, castsFogSilhouette: true})
-    m.addDrawable("Walls", walls)
-  end sub
-
-  ' The walls and floors as a room level (levels/crypt<n>.rooms.json, from tools/crypt-rooms.js),
-  ' false if its file won't load
-  private function addRoomLevel() as boolean
-    file = `pkg:/levels/crypt${m.level.toStr()}.rooms.json`
-    if m.roomsMode = "ceiling"
-      file = `pkg:/levels/crypt${m.level.toStr()}c.rooms.json`
+  ' The walls and floors as a room level with baked torch light (levels/crypt<n>.rooms.json, from
+  ' tools/crypt-rooms.js); `rooms=ceiling` gives the open corridors ceilings too
+  private sub addRoomLevel()
+    file = `pkg:/levels/crypt${m.level}.rooms.json`
+    if m.params.getString("rooms") = "ceiling"
+      file = `pkg:/levels/crypt${m.level}c.rooms.json`
     end if
     ' the scene's loaded images, so fromFile doesn't decode them again
-    textures = {stone: m.wholeRegion("cryptWall"), flags: m.wholeRegion("cryptFloor")}
+    textures = {stone: m.wholeRegion(m.levelInfo.wallBitmap), flags: m.wholeRegion(m.levelInfo.floorBitmap)}
     level = BGE.RoomLevels.fromFile(file, {textures: textures})
-    if invalid = level
-      return false
-    end if
+    ' Torches hang just off a wall, so their own wall is lit edge-on; wrap lets it glow
     rooms = new BGE.DrawableRoomLevel(m, level.rooms, level.textures, {level: level, isShaded: true, lightWrap: 0.5, castsFogSilhouette: true})
     m.addDrawable("Walls", rooms)
     m.roomLevel = rooms
-    return true
-  end function
+  end sub
 
   private function wholeRegion(name as string) as roRegion
     bmp = m.game.getBitmap(name)
@@ -427,15 +497,19 @@ class CryptScene extends ThirdPersonScene
   end function
 
   ' Torches, props and doorways for one floor cell
-  private sub addCellContents(cell as BGE.CharGridCell)
-    center = m.layout.cellCenter(cell.col, cell.row)
-    wallSides = m.layout.wallSides(cell.col, cell.row)
+  private sub addCellContents(cell as CryptCell)
+    center = m.centerOf(cell)
+    wallSides = m.layouts[cell.storey].wallSides(cell.col, cell.row)
     if cell.kind = "T" and wallSides.Count() > 0
       m.addTorch(center, wallSides[0], m.levelInfo.torchKind)
     else if cell.kind = "k" and wallSides.Count() > 0
       spot = m.onWall(center, wallSides[0], World.metres(0.05))
       cryptProp = new Prop(m.game)
-      m.game.addEntity(cryptProp, {x: spot.x, z: spot.z, bitmap: "cryptAlcove", turn: BGE.GridSides.wallRotation(wallSides[0])})
+      m.game.addEntity(cryptProp, {x: spot.x, y: spot.y, z: spot.z, bitmap: "cryptAlcove", turn: BGE.GridSides.wallRotation(wallSides[0])})
+    else if cell.kind = "f" and wallSides.Count() > 0
+      spot = m.onWall(center, wallSides[0], World.metres(0.05))
+      hung = new Prop(m.game)
+      m.game.addEntity(hung, {x: spot.x, y: spot.y + World.metres(1.5), z: spot.z, bitmap: "keepBanner", turn: BGE.GridSides.wallRotation(wallSides[0])})
     else if cell.kind = "A" and wallSides.Count() > 0
       m.addAltar(center, wallSides[0])
       m.addTorch(center, wallSides[0], FlameKind.spirit)
@@ -460,7 +534,7 @@ class CryptScene extends ThirdPersonScene
     altar = new PropModel(m.game)
     width = World.metres(1.9)
     depth = World.metres(1)
-    m.game.addEntity(altar, {x: spot.x, z: spot.z, model: "altar", turn: turn, width: width, height: World.metres(1.4), depth: depth, blocksCamera: false})
+    m.game.addEntity(altar, {x: spot.x, y: spot.y, z: spot.z, model: "altar", turn: turn, width: width, height: World.metres(1.4), depth: depth, blocksCamera: false})
     m.talkers.add(altar, altar.id, "remember the dead", "altar")
     m.addFootprint(spot, side, width, depth)
   end sub
@@ -478,7 +552,7 @@ class CryptScene extends ThirdPersonScene
 
   ' The level's treasure chest against the back wall of its dead end, facing the way in, and a
   ' torch beside it. Once looted (RunState.openedChests) it stays open and empty.
-  private sub addChest(cell as BGE.CharGridCell, center as BGE.Math.Vector, wallSides as string[])
+  private sub addChest(cell as CryptCell, center as BGE.Math.Vector, wallSides as string[])
     side = BGE.GridSides.opposite(m.firstOpenSide(cell))
     width = World.metres(m.chestScale)
     depth = World.metres(0.6 * m.chestScale)
@@ -487,7 +561,7 @@ class CryptScene extends ThirdPersonScene
     spot = m.onWall(center, side, inset)
     opened = RunData.current().isChestOpened(m.chestId())
     treasure = new TreasureChest(m.game)
-    m.game.addEntity(treasure, {x: spot.x, z: spot.z, turn: BGE.GridSides.wallRotation(side), scale: m.chestScale, open: opened})
+    m.game.addEntity(treasure, {x: spot.x, y: spot.y, z: spot.z, turn: BGE.GridSides.wallRotation(side), scale: m.chestScale, open: opened})
     m.chest = treasure
     if not opened
       m.talkers.add(treasure, treasure.id, "open the chest", "chest")
@@ -527,7 +601,7 @@ class CryptScene extends ThirdPersonScene
 
   ' Three or four heaps of rubble (`r`) or bones (`b`) along the cell's walls, out of the middle of
   ' the corridor; which, and where, comes from the cell so a level looks the same every visit
-  private sub addClutter(cell as BGE.CharGridCell, center as BGE.Math.Vector, wallSides as string[])
+  private sub addClutter(cell as CryptCell, center as BGE.Math.Vector, wallSides as string[])
     kinds = m.clutter[cell.kind] as string[]
     seed = cell.col * 7 + cell.row * 13
     count = 3 + seed mod 2
@@ -545,7 +619,7 @@ class CryptScene extends ThirdPersonScene
       end if
       cryptProp = new Prop(m.game)
       ' a little bigger than drawn: at 32 px a metre they're lost on the flagstones
-      m.game.addEntity(cryptProp, {x: spot.x, z: spot.z, bitmap: kinds[(seed + i) mod kinds.Count()], scale: 1.5})
+      m.game.addEntity(cryptProp, {x: spot.x, y: m.storeyFloor(cell.storey, spot.x, spot.z), z: spot.z, bitmap: kinds[(seed + i) mod kinds.Count()], scale: 1.5})
     end for
   end sub
 
@@ -553,39 +627,39 @@ class CryptScene extends ThirdPersonScene
   private function onWall(center as BGE.Math.Vector, side as string, inset as float) as BGE.Math.Vector
     delta = BGE.GridSides.offset(side)
     reach = World.metres(CryptMap.CELL_METRES) / 2 - inset
-    return BGE.Math.VectorOps.create(center.x + delta[0] * reach, 0, center.z + delta[1] * reach)
+    return BGE.Math.VectorOps.create(center.x + delta[0] * reach, center.y, center.z + delta[1] * reach)
   end function
 
   ' A torch on a bracket on the cell's `side` wall
   private sub addTorch(center as BGE.Math.Vector, side as string, kind as FlameKind)
     spot = m.onWall(center, side, World.metres(0.02))
-    Dressing.addWallTorch(m.game, spot.x, spot.z, BGE.GridSides.wallRotation(side), kind)
+    Dressing.addWallTorch(m.game, spot.x, spot.z, BGE.GridSides.wallRotation(side), kind, spot.y)
   end sub
 
   ' A doorway frame across the cell's way in (its first open side)
-  private sub addDoorway(cell as BGE.CharGridCell)
+  private sub addDoorway(cell as CryptCell)
     side = m.firstOpenSide(cell)
-    center = m.layout.cellCenter(cell.col, cell.row)
+    center = m.centerOf(cell)
     spot = m.onWall(center, side, 0)
     doorway = new CryptDoorway(m.game)
-    m.game.addEntity(doorway, {x: spot.x, z: spot.z, turn: BGE.GridSides.wallRotation(BGE.GridSides.opposite(side)), width: World.metres(CryptMap.CELL_METRES)})
+    m.game.addEntity(doorway, {x: spot.x, y: spot.y, z: spot.z, turn: BGE.GridSides.wallRotation(BGE.GridSides.opposite(side)), width: World.metres(CryptMap.CELL_METRES)})
   end sub
 
   ' Stairs painted on the wall facing the way in to an `E` (going up) or `D` (going down) cell,
   ' so the knight can tell through the doorway which way it leads (#826)
-  private sub addStepsSign(cell as BGE.CharGridCell)
+  private sub addStepsSign(cell as CryptCell)
     side = BGE.GridSides.opposite(m.firstOpenSide(cell))
     bitmap = "cryptStepsUp"
     if cell.kind = "D"
       bitmap = "cryptStepsDown"
     end if
-    spot = m.onWall(m.layout.cellCenter(cell.col, cell.row), side, World.metres(0.05))
+    spot = m.onWall(m.centerOf(cell), side, World.metres(0.05))
     sign = new Prop(m.game)
-    m.game.addEntity(sign, {x: spot.x, z: spot.z, bitmap: bitmap, turn: BGE.GridSides.wallRotation(side)})
+    m.game.addEntity(sign, {x: spot.x, y: spot.y, z: spot.z, bitmap: bitmap, turn: BGE.GridSides.wallRotation(side)})
   end sub
 
-  private function firstOpenSide(cell as BGE.CharGridCell) as string
-    open = m.layout.openSides(cell.col, cell.row)
+  private function firstOpenSide(cell as CryptCell) as string
+    open = m.layouts[cell.storey].openSides(cell.col, cell.row)
     if open.Count() > 0
       return open[0]
     end if
@@ -593,7 +667,7 @@ class CryptScene extends ThirdPersonScene
   end function
 
   ' The heading that looks out of a cell through its first open side
-  private function openHeading(cell as BGE.CharGridCell) as float
+  private function openHeading(cell as CryptCell) as float
     delta = BGE.GridSides.offset(m.firstOpenSide(cell))
     return BGE.Math.headingOf(BGE.Math.VectorOps.create(delta[0], 0, delta[1]))
   end function
@@ -602,6 +676,8 @@ class CryptScene extends ThirdPersonScene
     super.onDestroy()
     m.sealFlames = []
     m.chest = invalid
+    m.boss = invalid
+    m.nav = invalid
     m.roomLevel = invalid
   end sub
 
@@ -620,6 +696,7 @@ class CryptScene extends ThirdPersonScene
     m.updateBoss()
     ' the boss track while a boss is awake and the knight lives
     Audio.current(m.game).setBossFight(invalid <> m.boss and m.boss.isAwake() and m.knight.isAlive())
+    m.updateReward(dt)
     if skip
       return
     end if
@@ -656,7 +733,7 @@ class CryptScene extends ThirdPersonScene
     end if
   end sub
 
-  private function isCell(here as BGE.CharGridCell, cell as BGE.CharGridCell) as boolean
+  private function isCell(here as BGE.CharGridCell, cell as CryptCell) as boolean
     return invalid <> cell and here.col = cell.col and here.row = cell.row
   end function
 
@@ -665,7 +742,7 @@ class CryptScene extends ThirdPersonScene
     if m.sealSolidId = "" or not m.knight.isAlive()
       return false
     end if
-    here = m.layout.cellAt(m.knight.position.x, m.knight.position.z)
+    here = m.layouts[m.sealInside.storey].cellAt(m.knight.position.x, m.knight.position.z)
     return m.isCell(here, m.sealInside)
   end function
 
@@ -674,7 +751,7 @@ class CryptScene extends ThirdPersonScene
     if invalid <> m.boss and not m.boss.isAlive()
       m.markBossSlain()
       m.boss = invalid
-      if m.level = CryptLevels.count()
+      if m.level = CryptLevels.DEEPEST
         m.endingClock = 0
       end if
       if invalid <> m.levelInfo.bossBanner
@@ -683,6 +760,31 @@ class CryptScene extends ThirdPersonScene
         m.hud.hideBanner()
       end if
       m.unsealWayDown()
+      m.grantReward()
+    end if
+  end sub
+
+  ' What the boss leaves the knight (CryptLevel.bossReward), told of after the boss's own banner
+  private sub grantReward()
+    reward = m.levelInfo.bossReward
+    if invalid = reward
+      return
+    end if
+    if RunData.current().grantItem(reward)
+      m.rewardBanner = "RECEIVED " + UCase(Items.get(reward).name)
+      m.rewardBannerIn = 5
+      SaveData.current().saveProgress(m.game)
+    end if
+  end sub
+
+  private sub updateReward(dt as float)
+    if m.rewardBanner = ""
+      return
+    end if
+    m.rewardBannerIn -= dt
+    if m.rewardBannerIn <= 0
+      m.hud.showBanner(m.rewardBanner, 3)
+      m.rewardBanner = ""
     end if
   end sub
 
