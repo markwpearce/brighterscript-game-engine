@@ -1,9 +1,10 @@
 ' A vine hanging from a branch. Its position is where it hangs from; the Player grabs
 ' it in mid-air and swings on it (see Player.updateSwing()), and the vine swings with
-' them. Left alone it sways a little in the breeze.
+' them, bowing above their hands and trailing below. Left alone it sways a little in the
+' breeze.
 class Vine extends BGE.GameEntity
 
-  ' World units from the branch to the tip: vine.png's height
+  ' World units from the branch to the tip: vine.png's width, as it's drawn lying down
   length = 208.0
   ' Radians from straight down, + to the right
   angle = 0.0
@@ -13,8 +14,26 @@ class Vine extends BGE.GameEntity
   swayAmount = 0.1
   swaySpeed = 1.4
 
+  ' How far the part above the hands bows, at full length: behind the swing, per radian/s,
+  ' and under its own weight, leaning right over
+  bowPerSpeed = 5.0
+  bowSag = 14.0
+  maxBow = 28.0
+  ' The loose end below the hands droops to this much of the swing's angle: how fast it gets
+  ' there, per second, and the distance below them it takes to bend that way
+  tailLean = 0.5
+  tailCatchUp = 6.0
+  tailBendLength = 70.0
+
+  private curvePieces = 6
   private swayTime = 0.0
-  private image as BGE.Image
+  private spline as BGE.DrawableSplineImage
+  private lastAngle = 0.0
+  private tailAngle = 0.0
+  ' Sideways offset halfway between the branch and the hands
+  private bow = 0.0
+  ' Where it's held, from the branch; its tip when it isn't
+  private gripDistance = 208.0
 
   sub new(game as BGE.Game)
     super(game)
@@ -29,9 +48,9 @@ class Vine extends BGE.GameEntity
     m.swayTime = rnd(0) * 6.0
     bitmap = m.game.getBitmap("vine")
     region = CreateObject("roRegion", bitmap, 0, 0, bitmap.GetWidth(), bitmap.GetHeight())
-    m.image = m.addImage("vine", region)
-    ' hung from its top centre, so it rotates about the branch
-    m.image.setAnchor(0.5, 0.0)
+    ' two slices a piece
+    m.spline = new BGE.DrawableSplineImage(m, m.getCurve(), region, {segmentsPerCurve: 2})
+    m.addDrawable("vine", m.spline)
     m.addRectangle("branch", 72, 12, {
       offset: BGE.Math.VectorOps.create(-36, 8),
       color: &h3B2A12
@@ -39,20 +58,90 @@ class Vine extends BGE.GameEntity
   end sub
 
   override sub onUpdate(dt as float)
-    if not m.held
-      m.swayTime += dt
-      ' a dropped vine settles back to the breeze's sway
-      target = m.swayAmount * sin(m.swayTime * m.swaySpeed)
-      m.angle += (target - m.angle) * BGE.Math.Min(1.0, dt * 3.0)
+    if m.held
+      ' the player swings it
+      return
     end if
-    m.image.rotation.z = m.angle
+    m.swayTime += dt
+    ' a dropped vine settles back to the breeze's sway
+    target = m.swayAmount * sin(m.swayTime * m.swaySpeed)
+    ease = BGE.Math.Min(1.0, dt * 3.0)
+    m.angle += (target - m.angle) * ease
+    m.gripDistance += (m.length - m.gripDistance) * ease
+    m.updateBend(dt)
+    ' reshaping one that's out of view would be wasted
+    viewX = m.game.canvas.renderer.camera.position.x
+    if abs(m.position.x - viewX) < m.game.canvas.getWidth() / 2.0 + m.length
+      m.spline.setPoints(m.getCurve())
+    end if
   end sub
 
-  ' For the player on it to swing it. Turns the image now: this vine may have already
-  ' updated this frame, which would draw it a frame behind their hands.
-  sub setAngle(newAngle as float)
+  ' For the player on it to swing it. Reshapes it now: this vine may have already updated
+  ' this frame, which would draw it a frame behind their hands.
+  '
+  ' @param {float} newAngle from the branch to the hands
+  ' @param {float} grip how far down it the hands are
+  ' @param {float} dt 0 when just grabbed
+  sub swing(newAngle as float, grip as float, dt as float)
     m.angle = newAngle
-    m.image.rotation.z = newAngle
+    m.gripDistance = grip
+    m.updateBend(dt)
+    m.spline.setPoints(m.getCurve())
   end sub
+
+  private sub updateBend(dt as float)
+    if dt <= 0
+      return
+    end if
+    speed = (m.angle - m.lastAngle) / dt
+    m.lastAngle = m.angle
+    m.tailAngle += (m.angle * m.tailLean - m.tailAngle) * BGE.Math.Min(1.0, dt * m.tailCatchUp)
+    bowTarget = -(speed * m.bowPerSpeed + sin(m.angle) * m.bowSag) * m.gripDistance / m.length
+    bowTarget = BGE.Math.Clamp(bowTarget, -m.maxBow, m.maxBow)
+    m.bow += (bowTarget - m.bow) * BGE.Math.Min(1.0, dt * 10.0)
+  end sub
+
+  ' Points down the vine, from the branch. The hands' point is always on it, wherever it
+  ' bends: gripDistance along a straight line at `angle`.
+  private function getCurve() as BGE.Math.Vector[]
+    grip = m.gripDistance
+    sine = sin(m.angle)
+    cosine = cos(m.angle)
+    points = [] as BGE.Math.Vector[]
+    ' the loose end starts off the way the bowed part arrives at the hands
+    handsAngle = m.angle - atn(m.bow * BGE.Math.PI / grip)
+    x = grip * sine
+    y = -grip * cosine
+    reached = grip
+    ' the curve only passes through its points, so the one nearest the hands moves onto them
+    ' (never the ends: same point count, so the slices aren't recut)
+    atHands = -1
+    if grip < m.length
+      atHands = cint(grip * m.curvePieces / m.length)
+      if atHands < 1
+        atHands = 1
+      else if atHands > m.curvePieces - 1
+        atHands = m.curvePieces - 1
+      end if
+    end if
+    for i = 0 to m.curvePieces
+      along = m.length * i / m.curvePieces
+      if i = atHands
+        along = grip
+      end if
+      if along <= grip
+        across = m.bow * sin(BGE.Math.PI * along / grip)
+        points.push(BGE.Math.VectorOps.create(along * sine + across * cosine, across * sine - along * cosine))
+      else
+        halfway = (reached + along) / 2.0 - grip
+        heading = handsAngle + (m.tailAngle - handsAngle) * BGE.Math.Min(1.0, halfway / m.tailBendLength)
+        x += (along - reached) * sin(heading)
+        y -= (along - reached) * cos(heading)
+        reached = along
+        points.push(BGE.Math.VectorOps.create(x, y))
+      end if
+    end for
+    return points
+  end function
 
 end class
