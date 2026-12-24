@@ -2,18 +2,21 @@
 // into the command corridor, a passage east to the briefing room, and on round a bend to a
 // round observation lounge looking out on space (the red keycard). Back in the corridor, the red
 // door opens a passage west to the armory; south of it, the security office, and west of that an
-// octagonal war room (the blue keycard). Its blue door opens the officers' corridor, north to the
+// octagonal war room (the blue keycard). Its blue door opens the officers' corridor, ramping up north to the
 // officers' mess, and from it a curved hall round to the captain's ready room (the yellow
-// keycard). Its yellow door opens the captain's passage east to the comms room, and north of
+// keycard). Its yellow door opens the captain's passage, ramping back down east to the comms room, and north of
 // that the bridge: consoles down both sides, windows across its front onto open space, and the
 // captain's lift in the middle. Clear the deck and take the lift to win.
 const { shipLevel, octagon, roundRoom, curvedHall } = require('../ship-objects.js');
 
 module.exports = (lib) => {
-  const { room, area } = lib;
+  const { room, area, ramp } = lib;
+  // the officers' deck, between the two ramps
+  const officers = 1.5;
   const lift = { wall: 'liftWall', floorTex: 'pad', ceilingTex: 'lightCeil', tile: [1.3, 2.8] };
   const door = { wall: 'hazard', floorTex: 'grate', ceilingTex: 'ceil' };
   const hall = { floor: 0, ceiling: 2.8, wall: 'trim', floorTex: 'grate', ceilingTex: 'lightCeil', tile: [2, 2.8] };
+  const officersHall = { ...hall, floor: officers, ceiling: officers + 2.8 };
 
   room('transit lift', [0, 0, 2, 2.6], { floor: 0, ceiling: 2.8, ...lift });
   room('lift door', [0.2, -0.4, 1.8, 0], { floor: 0, ceiling: 2.5, ...door });
@@ -75,22 +78,23 @@ module.exports = (lib) => {
     sides: { ne: { tex: 'screen' }, nw: { tex: 'screen' }, w: { tex: 'targ' }, s: { tex: 'console' }, se: { tex: 'blue' }, sw: { tex: 'blue' } }
   });
 
-  // behind the blue door: the officers' corridor north to the mess, a curve round to the ready room
+  // behind the blue door: the officers' corridor and a ramp up north to the mess, a curve round to the ready room
   room('officers door', [-21.8, 2.6, -20.2, 3], { floor: 0, ceiling: 2.6, ...door });
-  room('officers corridor', [-22, -5.4, -20, 2.6], {
-    ...hall,
+  room('officers corridor', [-22, 1, -20, 2.6], hall);
+  ramp('officers ramp', [-22, -5.4, -20, 1], 'n', 0, officers, {
+    ...hall, ceiling: 2.8, headroom: 2.8,
     deco: [{ side: 'e', from: -2, to: -1.4, tex: 'blue', h: 2.8 }]
   });
   room('officers mess', [-25, -11.4, -17, -5.4], {
-    floor: 0, ceiling: 3.2, wall: 'wall', floorTex: 'floor', ceilingTex: 'ceil', tile: [2, 3.2],
+    floor: officers, ceiling: officers + 3.2, wall: 'wall', floorTex: 'floor', ceilingTex: 'ceil', tile: [2, 3.2],
     deco: [
       { side: 'e', from: -10, to: -7, tex: 'locker', h: 3.2 },
       { side: 'w', from: -9.4, to: -7.4, tex: 'screen', h: 3.2 }
     ]
   });
-  curvedHall(lib, 'officers bend', -17, -11.4, 3, 5, 180, 270, 4, hall);
+  curvedHall(lib, 'officers bend', -17, -11.4, 3, 5, 180, 270, 4, officersHall);
   area('ready room', [-17, -19.4, -10, -13.4], {
-    floor: 0, ceiling: 3, wall: 'wall', floorTex: 'floor', ceilingTex: 'ceil', tile: [2, 3],
+    floor: officers, ceiling: officers + 3, wall: 'wall', floorTex: 'floor', ceilingTex: 'ceil', tile: [2, 3],
     blocks: [
       { name: 'chart table', rect: [-12.6, -19.4, -10, -18.6], top: 0.9, wall: 'trim', w: 1.2, topTex: 'consoleTop' }
     ],
@@ -100,9 +104,10 @@ module.exports = (lib) => {
     ]
   });
 
-  // behind the yellow door: the captain's passage east to the comms room, and north to the bridge
-  room('ready room door', [-12.8, -13.4, -11.2, -13], { floor: 0, ceiling: 2.6, ...door });
-  room("captain's passage", [-13, -13, -5, -11], hall);
+  // behind the yellow door: the captain's passage, a ramp down east to the comms room, and north to the bridge
+  room('ready room door', [-12.8, -13.4, -11.2, -13], { floor: officers, ceiling: officers + 2.6, ...door });
+  room("captain's passage", [-13, -13, -11, -11], officersHall);
+  ramp("captain's ramp", [-11, -13, -5, -11], 'w', 0, officers, { ...hall, ceiling: 2.8, headroom: 2.8 });
   room('comms room', [-5, -14, 3, -9], {
     floor: 0, ceiling: 3.2, wall: 'wall', floorTex: 'floor', ceilingTex: 'lightCeil', tile: [2, 3.2],
     deco: [
@@ -160,9 +165,9 @@ module.exports = (lib) => {
       { x: -10, y: 2.6, z: -4.4, radius: 8, color: 'FF9050', intensity: 1.1 },
       { x: -7.5, y: 2.6, z: 7.1, radius: 7, color: '8CA8E0', intensity: 1.1 },
       { x: -21, y: 3, z: 7, radius: 8, color: 'FF9050', intensity: 1.2 },
-      { x: -21, y: 2.6, z: -8.4, radius: 7, color: 'FFD8A0', intensity: 1.1 },
-      { x: -19.8, y: 2.4, z: -14.2, radius: 6, color: '8CA8E0', intensity: 1.0 },
-      { x: -13.5, y: 2.6, z: -16.4, radius: 7, color: 'FFD8A0', intensity: 1.2 },
+      { x: -21, y: 4.1, z: -8.4, radius: 7, color: 'FFD8A0', intensity: 1.1 },
+      { x: -19.8, y: 3.9, z: -14.2, radius: 6, color: '8CA8E0', intensity: 1.0 },
+      { x: -13.5, y: 4.1, z: -16.4, radius: 7, color: 'FFD8A0', intensity: 1.2 },
       { x: -1, y: 2.8, z: -11.5, radius: 8, color: '90A8FF', intensity: 1.1 },
       // in front of the captain's lift, not over it: a light inside the shaft lights none of its faces
       { x: 1, y: 4, z: -23, radius: 13, color: '6080FF', intensity: 1.4 },
@@ -185,13 +190,13 @@ module.exports = (lib) => {
       { type: 'health', x: -19, z: 4.6 },
       // the officers' corridor, past the blue door
       { type: 'health', x: -21, z: 1.6 },
-      { type: 'ammo', x: -21, z: -4.4 },
-      { type: 'regen', x: -18, z: -11 },
-      { type: 'ammo', weapon: 'rifle', x: -24, z: -6.4 },
-      { type: 'key', color: 'yellow', x: -11, z: -14.2 },
-      { type: 'ammo', weapon: 'shotgun', x: -16.4, z: -18.8 },
+      { type: 'ammo', x: -21, z: -4.4, floor: 1.3 },
+      { type: 'regen', x: -18, z: -11, floor: 1.5 },
+      { type: 'ammo', weapon: 'rifle', x: -24, z: -6.4, floor: 1.5 },
+      { type: 'key', color: 'yellow', x: -11, z: -14.2, floor: 1.5 },
+      { type: 'ammo', weapon: 'shotgun', x: -16.4, z: -18.8, floor: 1.5 },
       // the captain's passage, past the yellow door
-      { type: 'health', x: -8, z: -12 },
+      { type: 'health', x: -8, z: -12, floor: 0.8 },
       { type: 'ammo', x: -6, z: -12 },
       { type: 'regen', x: -3, z: -13.6 },
       { type: 'ammo', weapon: 'machinegun', x: 2, z: -9.6 },
@@ -223,15 +228,15 @@ module.exports = (lib) => {
       { x: -19, y: 0.75, z: 9, type: 'heavy' },
       { x: -23, y: 2.4, z: 5, type: 'gunner' },
       // the officers' corridor, mess and ready room
-      { x: -21, y: 2, z: -2 },
-      { x: -23, y: 2, z: -9, type: 'bobber' },
-      { x: -19, y: 1.6, z: -7.5, type: 'striker' },
-      { x: -19.8, y: 2, z: -14.2, type: 'gunner' },
-      { x: -12.5, y: 0.75, z: -16, type: 'spreader' },
-      { x: -15, y: 1.6, z: -15, type: 'striker' },
-      { x: -14, y: 2.2, z: -18, type: 'gunner' },
+      { x: -21, y: 2.6, z: -2 },
+      { x: -23, y: 3.5, z: -9, type: 'bobber' },
+      { x: -19, y: 3.1, z: -7.5, type: 'striker' },
+      { x: -19.8, y: 3.5, z: -14.2, type: 'gunner' },
+      { x: -12.5, y: 2.25, z: -16, type: 'spreader' },
+      { x: -15, y: 3.1, z: -15, type: 'striker' },
+      { x: -14, y: 3.7, z: -18, type: 'gunner' },
       // the captain's passage, comms room and bridge
-      { x: -8, y: 2, z: -12 },
+      { x: -8, y: 2.5, z: -12 },
       { x: -3, y: 2.2, z: -11, type: 'gunner' },
       { x: 1.5, y: 1.6, z: -11.5, type: 'striker' },
       { x: 1, y: 2, z: -17 },

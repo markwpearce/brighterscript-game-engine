@@ -3,15 +3,17 @@
 // bay door leads down a corridor to the server hall (rows of racks either side of an aisle), the
 // hub. Three wings off it, each harder than the last: east down a corridor to the data vault (the
 // red keycard); west through the red door to the cooling plant (a regen station), the pump room
-// and the backup array (blue); east again through the blue door to the relay room, the switching
-// room and the fabrication floor (yellow). The yellow door south opens on the processing core, a
+// and down a ramp to the backup array (blue); east again through the blue door to the relay room, the switching
+// room and up a ramp to the fabrication floor (yellow). The yellow door south opens on the processing core, a
 // tall chamber with ARCHON on its far wall, its eye in a web of cables, building drones from the
 // fabricators either side. Destroy it, then get back to the pad before the section blows: the
 // way back from the core is the hall and the bay corridor, as short as ever.
 const { shipLevel, roundRoom, curvedHall } = require('../ship-objects.js');
 
 module.exports = (lib) => {
-  const { room, area } = lib;
+  const { room, area, ramp } = lib;
+  const arrayFloor = -1.5;
+  const fabFloor = 1.5;
   const door = { wall: 'hazard', floorTex: 'grate', ceilingTex: 'ceil' };
   const hall = { floor: 0, ceiling: 3, wall: 'trim', floorTex: 'grate', ceilingTex: 'lightCeil', tile: [2, 3] };
 
@@ -95,14 +97,14 @@ module.exports = (lib) => {
       { side: 'n', from: -42, to: -38, tex: 'blue', h: 4.5 }
     ]
   });
-  // south from the pump room, then east to the backup array (the blue keycard)
-  room('array passage', [-41, 25, -38.6, 31], hall);
+  // a ramp down south from the pump room, then east to the backup array (the blue keycard)
+  ramp('array ramp', [-41, 25, -38.6, 31], 'n', arrayFloor, 0, { ...hall, ceiling: arrayFloor + 3 });
   room('array corridor', [-41, 31, -30, 33.4], {
-    ...hall,
+    ...hall, floor: arrayFloor, ceiling: arrayFloor + 3,
     deco: [{ side: 's', from: -36, to: -35.4, tex: 'blue', h: 3 }]
   });
   room('backup array', [-30, 27, -20, 37], {
-    floor: 0, ceiling: 4, wall: 'wall', floorTex: 'floor', ceilingTex: 'lightCeil', tile: [2, 4],
+    floor: arrayFloor, ceiling: arrayFloor + 4, wall: 'wall', floorTex: 'floor', ceilingTex: 'lightCeil', tile: [2, 4],
     deco: [
       { side: 'n', from: -29, to: -21, tex: 'rack', h: 2.4 },
       { side: 's', from: -29, to: -21, tex: 'rack', h: 2.4 },
@@ -131,15 +133,15 @@ module.exports = (lib) => {
     floor: 0, ceiling: 4, wall: 'wall', floorTex: 'floor', ceilingTex: 'ceil', tile: [2, 4],
     sides: { e: { tex: 'targ' }, w: { tex: 'screen' } }
   });
-  // south and west to the fabrication floor behind the core, where ARCHON builds its drones (yellow)
-  room('fab passage', [32, 46, 34.4, 52], hall);
+  // a ramp up south, then west to the fabrication floor behind the core, where ARCHON builds its drones (yellow)
+  ramp('fab ramp', [32, 46, 34.4, 52], 's', 0, fabFloor, hall);
   room('fab corridor', [25.4, 52, 34.4, 54.4], {
-    ...hall,
+    ...hall, floor: fabFloor, ceiling: fabFloor + 3,
     ceilingTex: 'ceil',
     deco: [{ side: 'n', from: 28, to: 28.6, tex: 'red', h: 3 }, { side: 's', from: 28, to: 28.6, tex: 'red', h: 3 }]
   });
   room('fabrication floor', [17.4, 49, 25.4, 61], {
-    floor: 0, ceiling: 6, wall: 'core', floorTex: 'grate', ceilingTex: 'ceil', tile: [2.5, 2.5],
+    floor: fabFloor, ceiling: fabFloor + 6, wall: 'core', floorTex: 'grate', ceilingTex: 'ceil', tile: [2.5, 2.5],
     deco: [
       { side: 'w', from: 50.5, to: 53.5, tex: 'fab', h: 6 },
       { side: 'w', from: 56.5, to: 59.5, tex: 'fab', h: 6 },
@@ -200,14 +202,14 @@ module.exports = (lib) => {
       { x: -24.4, y: 4, z: 7, radius: 8, color: '80FFD0', intensity: 1.1 },
       { x: -29, y: 2.6, z: 18, radius: 7, color: '80FFD0', intensity: 1 },
       { x: -39.5, y: 3.8, z: 20, radius: 8, color: '80FFD0', intensity: 1.1 },
-      { x: -39.8, y: 2.6, z: 32.2, radius: 6, color: '90A8FF', intensity: 1 },
-      { x: -25, y: 3.4, z: 32, radius: 9, color: '90A8FF', intensity: 1.2 },
+      { x: -39.8, y: 1.1, z: 32.2, radius: 6, color: '90A8FF', intensity: 1 },
+      { x: -25, y: 1.9, z: 32, radius: 9, color: '90A8FF', intensity: 1.2 },
       { x: 20.2, y: 2.6, z: 20.6, radius: 6, color: '90A8FF', intensity: 1 },
       { x: 20.5, y: 3, z: 31, radius: 8, color: 'FFD8A0', intensity: 1.1 },
       { x: 33.2, y: 2.6, z: 31.2, radius: 6, color: 'FF6050', intensity: 1 },
       { x: 33.2, y: 3.4, z: 42, radius: 7, color: 'FFD8A0', intensity: 1.1 },
-      { x: 33.2, y: 2.6, z: 53.2, radius: 6, color: 'FF6050', intensity: 1 },
-      { x: 21.4, y: 5, z: 55, radius: 10, color: 'FF4030', intensity: 1.4 },
+      { x: 33.2, y: 4.1, z: 53.2, radius: 6, color: 'FF6050', intensity: 1 },
+      { x: 21.4, y: 6.5, z: 55, radius: 10, color: 'FF4030', intensity: 1.4 },
       { x: 0, y: 2.8, z: 25, radius: 5, color: 'FF3828', intensity: 1.2 },
       { x: 0, y: 6, z: 41, radius: 14, color: 'FF2818', intensity: 1.6 },
       { x: 0, y: 6, z: 31, radius: 10, color: 'FF6050', intensity: 0.9 }
@@ -231,10 +233,10 @@ module.exports = (lib) => {
       { type: 'health', x: 24, z: 28 },
       { type: 'ammo', x: 17, z: 28 },
       // the fabrication floor: the yellow keycard and a regen station before ARCHON
-      { type: 'key', color: 'yellow', x: 18.5, z: 60 },
-      { type: 'regen', x: 24.8, z: 59 },
-      { type: 'health', x: 18.2, z: 50 },
-      { type: 'ammo', weapon: 'rifle', x: 24.5, z: 50 },
+      { type: 'key', color: 'yellow', x: 18.5, z: 60, floor: 1.5 },
+      { type: 'regen', x: 24.8, z: 59, floor: 1.5 },
+      { type: 'health', x: 18.2, z: 50, floor: 1.5 },
+      { type: 'ammo', weapon: 'rifle', x: 24.5, z: 50, floor: 1.5 },
       // the core: supplies in its corners for the fight
       { type: 'health', x: -9, z: 28.2 },
       { type: 'health', x: 9, z: 28.2 },
@@ -265,18 +267,18 @@ module.exports = (lib) => {
       { x: -24.4, y: 2.4, z: 5.5, type: 'bobber' },
       { x: -39.5, y: 1.6, z: 18, type: 'rammer' },
       { x: -39.5, y: 2.4, z: 22.5, type: 'gunner' },
-      { x: -25, y: 1.6, z: 30, type: 'striker' },
-      { x: -22, y: 2.4, z: 34, type: 'gunner' },
-      { x: -27, y: 0.75, z: 34.5, type: 'heavy' },
+      { x: -25, y: 0.1, z: 30, type: 'striker' },
+      { x: -22, y: 0.9, z: 34, type: 'gunner' },
+      { x: -27, y: -0.75, z: 34.5, type: 'heavy' },
       // the relay room, the switching room and the fabrication floor
       { x: 20.5, y: 2.2, z: 29.5 },
       { x: 18.5, y: 2.2, z: 33, type: 'bobber' },
       { x: 33.2, y: 2, z: 35, type: 'gunner' },
       { x: 33.2, y: 1.6, z: 40, type: 'striker' },
       { x: 34.5, y: 1.6, z: 44, type: 'rammer' },
-      { x: 21.4, y: 0.75, z: 58, type: 'spreader' },
-      { x: 19.5, y: 0.75, z: 53, type: 'heavy' },
-      { x: 23, y: 1.6, z: 55, type: 'striker' }
+      { x: 21.4, y: 2.25, z: 58, type: 'spreader' },
+      { x: 19.5, y: 2.25, z: 53, type: 'heavy' },
+      { x: 23, y: 3.1, z: 55, type: 'striker' }
     ],
     tour: [
       [4, -2.5, 20, 0], [0, -2, 180, 2], [0, 6, 180, 2.5], [0, 13.4, 180, 2], [0, 13.4, -90, 1.5],
