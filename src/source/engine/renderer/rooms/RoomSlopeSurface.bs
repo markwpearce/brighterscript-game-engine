@@ -104,6 +104,9 @@ namespace BGE
     ' Over byteBudget, a surface drawn within this many frames is kept (at least 1), so one
     ' flickering in and out of view isn't remade every few frames
     budgetGraceFrames as integer = 15
+    ' A surface whose bitmaps couldn't be made (texture memory short) isn't drawn, or tried
+    ' again, until this many frames later
+    retryFrames as integer = 30
     ' bytes of surface bitmaps held now
     heldBytes as integer = 0
     ' frames begun (beginFrame())
@@ -113,6 +116,8 @@ namespace BGE
     private states = [] as dynamic[]
     ' the keys of the states held, in no order
     private heldKeys = [] as integer[]
+    ' by key: the first frame a surface whose build failed may be tried again in, or invalid
+    private retryAt = [] as dynamic[]
     ' buildTurned()'s scratch: the plane bitmap's corners in (c, s)
     private pcs = [0.0, 0.0, 0.0, 0.0] as float[]
     private pss = [0.0, 0.0, 0.0, 0.0] as float[]
@@ -156,7 +161,23 @@ namespace BGE
       m.states = []
       m.heldKeys = []
       m.heldBytes = 0
+      m.retryAt = []
     end sub
+
+    ' Remembers that key's bitmaps couldn't be made this frame.
+    private sub noteFailedBuild(key as integer)
+      while m.retryAt.count() <= key
+        m.retryAt.push(invalid)
+      end while
+      m.retryAt[key] = m.frame + m.retryFrames
+    end sub
+
+    ' Tests override this to run out of texture memory.
+    '
+    ' @return {dynamic} the roBitmap, or invalid if there's no memory for it
+    protected function createBitmap(width as integer, height as integer, alphaEnable as boolean) as dynamic
+      return CreateObject("roBitmap", {width: width, height: height, AlphaEnable: alphaEnable})
+    end function
 
     ' Lets go of the state at heldKeys[i]: it's made again the next time it draws.
     private sub release(i as integer)
@@ -282,6 +303,13 @@ namespace BGE
       end if
       st = m.states[key]
       if invalid = st
+        retryAt = m.retryAt[key]
+        if invalid <> retryAt
+          if m.frame < retryAt
+            return 0
+          end if
+          m.retryAt[key] = invalid
+        end if
         st = m.stateFor(key, level, r, ceiling, tile, tileSize)
         if invalid = st
           return 0
@@ -965,8 +993,15 @@ namespace BGE
       if m.heldBytes + bytes > m.byteBudget
         m.trimTo(m.byteBudget - bytes)
       end if
-      plane = CreateObject("roBitmap", {width: pw, height: ph, AlphaEnable: false})
+      ' both made before either is drawn into, so a failure costs no tile draws
+      plane = m.createBitmap(pw, ph, false)
       if invalid = plane
+        m.noteFailedBuild(key)
+        return invalid
+      end if
+      turned = m.createBitmap(side, side, true)
+      if invalid = turned
+        m.noteFailedBuild(key)
         return invalid
       end if
       ' tiles lined up with the origin (c = 0, s = 0: 16 px above the plane bitmap's bottom)
@@ -985,10 +1020,6 @@ namespace BGE
         y -= tilePx
       end while
       plane.Finish()
-      turned = CreateObject("roBitmap", {width: side, height: side, AlphaEnable: true})
-      if invalid = turned
-        return invalid
-      end if
       ca = [] as float[]
       cb = [] as float[]
       for e = 0 to n - 1

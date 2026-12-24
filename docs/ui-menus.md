@@ -38,6 +38,36 @@ end class
 `button.value` carries any extra data (a choice index, an item). `onActivate` still works
 and runs before the listener. `setDisabled(true)` dims a button and takes it out of focus.
 
+## Pointing at menus with the mouse
+
+A player on a laptop's controller page, or in a simulator window with the mouse captured (see
+[Mouse and keyboard](/controller-input#mouse-and-keyboard)), can point at widgets and click them:
+
+```brighterscript
+' once, at startup
+game.focusManager.mouseMovesCursor = true
+game.focusManager.cursorMouseSensitivity = 1.5 ' UI canvas pixels per mouse pixel (default 1)
+```
+
+Menus still start out as d-pad lists. Moving the mouse shows a cursor, starting on the focused
+widget, and whatever it's over takes focus. The next press of the d-pad (or push of the
+`analogAxisName` stick) hides it and carries on from that widget; if the cursor was over nothing,
+that press just brings focus back. With `navigationMode` set to `pointer` the cursor is always
+there, and the d-pad moves it too.
+
+While any focusable widget is registered the cursor takes the mouse movement, so
+`FirstPersonControls` doesn't turn the view behind a menu. With none, the movement goes to the game
+as usual, so build a menu when it opens and tear it down when it closes, rather than hiding it.
+Tearing down the menu the mouse was used on also hides the cursor, so the next menu starts as a
+d-pad list. `mousePlayerIndex` picks whose mouse it is (default player 0).
+
+The cursor is a small square. For an arrow, give the theme an image whose top left is the tip:
+
+```brighterscript
+arrow = game.getBitmap("arrow")
+game.defaultTheme.cursorRegion = CreateObject("roRegion", arrow, 0, 0, arrow.GetWidth(), arrow.GetHeight())
+```
+
 ## MenuList
 
 `BGE.UI.MenuList` is a panel with an optional title, a wrapped message and a column of
