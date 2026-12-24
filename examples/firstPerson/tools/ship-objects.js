@@ -21,7 +21,8 @@
 // - pickups: [{type, x, z, floor?, room?, color?, weapon?}]: type 'health', 'ammo', 'key', 'log'
 //   (color 'red', 'blue' or 'yellow'), 'regen' (a regen station: stand it against a wall) or
 //   'weapon' (weapon a gun's name); an 'ammo' with a weapon is a box of that gun's ammo. It sits
-//   on the floor of the room holding (x, floor + 0.5, z) (floor default 0), or the named room's.
+//   on the floor (sloped or not) of the room holding (x, floor + 0.5, z) (floor default 0), or
+//   the named room's.
 // - doors: [{room, key}]: door rooms that stay locked until the player has that keycard
 // - boss: {x, y, z, spawns: [[x, y, z], ...]}: ARCHON, on a south wall facing north, its eye's
 //   centre y metres over the base; spawns are where its fabricators release drones
@@ -53,6 +54,23 @@ function insideOutline(x, z, outline) {
   }
   return inside;
 }
+
+// A built room's floor and ceiling heights at (x, z): a sloped room's planes rise square to its
+// slopeEdge, reaching floorTo and ceilingTo at the outline point farthest from it.
+function heightsAt(r, x, z) {
+  if (r.slopeEdge === undefined) {
+    return { floor: r.floor, ceiling: r.ceiling };
+  }
+  const [ax, az] = r.outline[r.slopeEdge];
+  const [bx, bz] = r.outline[(r.slopeEdge + 1) % r.outline.length];
+  const from = (px, pz) => Math.abs((bx - ax) * (pz - az) - (bz - az) * (px - ax));
+  const t = from(x, z) / Math.max(...r.outline.map(([px, pz]) => from(px, pz)));
+  const along = (low, high) => (high === undefined ? low : low + (high - low) * t);
+  return { floor: along(r.floor, r.floorTo), ceiling: along(r.ceiling, r.ceilingTo) };
+}
+
+// The floor under (x, z), to the millimetre
+const floorUnder = (r, x, z) => Math.round(heightsAt(r, x, z).floor * 1000) / 1000;
 
 const SIDES8 = ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'];
 
@@ -166,10 +184,13 @@ function shipLevel(lib, level) {
   // highest floor (never a space room)
   const roomAt = (x, y, z) => {
     let best;
+    let bestFloor;
     for (const r of rooms) {
-      if (insideOutline(x, z, r.outline) && y > r.floor && y < r.ceiling && !isSpace(r)) {
-        if (!best || r.floor > best.floor) {
+      if (insideOutline(x, z, r.outline) && !isSpace(r)) {
+        const { floor, ceiling } = heightsAt(r, x, z);
+        if (y > floor && y < ceiling && (!best || floor > bestFloor)) {
           best = r;
+          bestFloor = floor;
         }
       }
     }
@@ -185,7 +206,7 @@ function shipLevel(lib, level) {
   // the format's heading is clockwise, the yaw counter-clockwise: heading = -yaw, in [0, 2π)
   const TWO_PI = 2 * Math.PI;
   const heading = (((-level.player.heading * Math.PI / 180) % TWO_PI) + TWO_PI) % TWO_PI;
-  object('spawn', { name: 'start', x: level.player.x, y: start.floor, z: level.player.z, heading });
+  object('spawn', { name: 'start', x: level.player.x, y: floorUnder(start, level.player.x, level.player.z), z: level.player.z, heading });
 
   if (!roomNames.has(level.exit)) {
     throw new Error(`exit room ${level.exit} doesn't exist`);
@@ -255,7 +276,7 @@ function shipLevel(lib, level) {
     if (p.weapon) {
       props.weapon = p.weapon;
     }
-    object('pickup', { x: p.x, y: r.floor, z: p.z, room: r.name, properties: props });
+    object('pickup', { x: p.x, y: floorUnder(r, p.x, p.z), z: p.z, room: r.name, properties: props });
   });
 
   for (const d of level.doors || []) {
@@ -296,7 +317,7 @@ function shipLevel(lib, level) {
     if (!r) {
       throw new Error(`prop ${i} at ${p.x}, ${p.z} is in no room`);
     }
-    object('prop', { x: p.x, y: r.floor, z: p.z, room: r.name, properties: { model: p.model, yaw: p.yaw ?? 0, scale: p.scale ?? 1, lift: p.lift ?? 0 } });
+    object('prop', { x: p.x, y: floorUnder(r, p.x, p.z), z: p.z, room: r.name, properties: { model: p.model, yaw: p.yaw ?? 0, scale: p.scale ?? 1, lift: p.lift ?? 0 } });
   });
 
   const textures = {};

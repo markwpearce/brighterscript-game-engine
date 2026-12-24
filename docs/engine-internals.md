@@ -161,6 +161,11 @@ discrete stepping instead. If `analogAxisName` names an axis you forgot to actua
 `controls.bindAxis()`, `update()` detects that (`ControlMap.hasAxisBinding()`) and falls back to the
 discrete stepper instead of leaving the cursor unresponsive.
 
+The mouse can move the cursor too, from the browser controller page or the simulator's window: see
+[Pointing at menus with the mouse](/ui-menus#pointing-at-menus-with-the-mouse).
+`FocusManager.updateMouseCursor(controls)` runs every frame before the frame's input events, so a
+click lands where the mouse has got to.
+
 For game code, see [Form Widgets](/form-widgets). The sections below cover how the widgets work
 inside: background images, `Button` sounds, the popup `Select`, text entry and the on-screen
 keyboard.

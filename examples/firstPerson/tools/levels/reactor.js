@@ -1,15 +1,15 @@
 // Level 5: the reactor. Up the turbine access into a pipe-lined access corridor, with passages
 // west to an octagonal generator hall (the red keycard) and east to a pump room. The red door
-// at the corridor's end drops into a steam duct bending round to the sunken reactor chamber: the
+// at the corridor's end opens on a ramp down to a steam duct bending round to the sunken reactor chamber: the
 // glowing core in the middle, coolant tanks in the far corners, a raised control platform (the
-// blue keycard) up a flight of stairs on the west wall. The blue door on the east wall opens a
+// blue keycard) up a ramp on the west wall. The blue door on the east wall opens a
 // curved coolant loop, a riser, a condenser room and a passage to the heat exchanger (the yellow
 // keycard). The yellow door behind the core opens the coolant tunnel, a round valve room off its
 // west side, and a passage to the lift hall and the transit lift (the exit), up to command.
 const { shipLevel, octagon, curvedHall, roundRoom } = require('../ship-objects.js');
 
 module.exports = (lib) => {
-  const { room, area, stairs } = lib;
+  const { room, area, ramp } = lib;
   const chamberFloor = -1;
   const lift = { wall: 'liftWall', floorTex: 'pad', ceilingTex: 'lightCeil', tile: [1.3, 2.8] };
   const door = { wall: 'hazard', floorTex: 'grate', ceilingTex: 'ceil' };
@@ -52,10 +52,10 @@ module.exports = (lib) => {
     deco: [{ side: 'e', from: -1, to: 1, tex: 'dials', h: 2 }]
   });
 
-  // the red door, down a step into the steam duct, bending east and north to the chamber
+  // the red door, down a ramp into the steam duct, bending east and north to the chamber
   room('chamber door', [0, -8.4, 2, -8], { floor: 0, ceiling: 2.6, ...door });
-  stairs('chamber steps', [0, -9.6, 2, -8.4], 's', chamberFloor, 1, { wall: 'rust', floorTex: 'grate', ceilingTex: 'ceil', headroom: 3 });
-  room('steam duct 1', [0, -14, 2, -9.6], loop);
+  ramp('chamber ramp', [0, -11.6, 2, -8.4], 's', chamberFloor, 0, { ...loop, headroom: 2.8 });
+  room('steam duct 1', [0, -14, 2, -11.6], loop);
   room('steam duct 2', [2, -14, 7.4, -11.6], loop);
   room('steam duct 3', [5, -18, 7.4, -14], loop);
   room('chamber gate', [5.2, -18.4, 7.2, -18], lowDoor);
@@ -68,7 +68,7 @@ module.exports = (lib) => {
       { name: 'tank west', rect: [-6, -32.4, -4, -30.4], top: 4, wall: 'tank', w: 1, h: 2, topTex: 'grate' },
       { name: 'tank east', rect: [6, -32.4, 8, -30.4], top: 4, wall: 'tank', w: 1, h: 2, topTex: 'grate' },
       { name: 'control platform', rect: [-6, -27.4, -3.6, -22.8], top: 1.5, wall: 'warnStripe', w: 2.3, topTex: 'plate' },
-      // the platform's stairs (their own rooms, below)
+      // the platform's ramp (its own room, below)
       { rect: [-6, -22.8, -4.6, -19.8], wall: 'rust', w: 1.5, h: 1.5 }
     ],
     deco: [
@@ -79,7 +79,7 @@ module.exports = (lib) => {
       { side: 'n', from: 3.4, to: 4, tex: 'amber', h: 8 }
     ]
   });
-  stairs('platform stairs', [-6, -22.8, -4.6, -19.8], 'n', chamberFloor, 3, { ceiling: 7, wall: 'rust', floorTex: 'grate', ceilingTex: 'ceil' });
+  ramp('platform ramp', [-6, -22.8, -4.6, -19.8], 'n', chamberFloor, chamberFloor + 1.5, { ceiling: 7, ceilingTo: 7, wall: 'rust', floorTex: 'grate', ceilingTex: 'ceil' });
 
   // the blue door: the coolant loop, a quarter ring out of the chamber's east wall, a riser north
   // to the condenser room, and a passage bending north to the heat exchanger
@@ -182,7 +182,7 @@ module.exports = (lib) => {
       { type: 'health', x: -13.9, z: 5.6 },
       // the red keycard, at the far side of the generator hall
       { type: 'key', color: 'red', x: -16.6, z: 4 },
-      // a breather at the foot of the steps
+      // a breather at the foot of the ramp
       { type: 'health', x: 1, z: -11, floor: -1 },
       { type: 'ammo', x: 1, z: -13, floor: -1 },
       { type: 'ammo', x: 6.5, z: -28.8, floor: -1 },

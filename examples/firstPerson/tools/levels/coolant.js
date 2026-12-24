@@ -1,16 +1,16 @@
 // Level 4: the coolant tunnels, under the locked-down route to the reactor. Down the service
 // shaft into a dark intake tunnel and a pump junction; a hall east to the pump room, and a hall
-// south from it to the round settling chamber (the blue keycard). The pump room's north door is
+// ramping down south from it to the round settling chamber (the blue keycard). The pump room's north door is
 // blue-locked: a curved bend and a dogleg west to the cold tunnel and the octagonal valve room,
 // a hall west from it to the vent gallery (radiation vents, and the red keycard). North of the
-// valve room, a tunnel to the red-locked turbine door, steps down into the condenser room, a
+// valve room, a tunnel ramping down to the red-locked turbine door and the condenser room, a
 // tunnel and a bend up into the turbine hall, and the turbine access lift up to the reactor
 // (the exit). Three fights that each build up: to the settling chamber, the vent gallery and the
 // turbine hall.
 const { shipLevel, octagon, roundRoom, curvedHall } = require('../ship-objects.js');
 
 module.exports = (lib) => {
-  const { room, area, stairs } = lib;
+  const { room, area, ramp } = lib;
   const hallFloor = -1;
   const lift = { wall: 'liftWall', floorTex: 'pad', ceilingTex: 'lightCeil', tile: [1.3, 2.8] };
   const door = { wall: 'hazard', floorTex: 'grate', ceilingTex: 'ceil' };
@@ -53,17 +53,17 @@ module.exports = (lib) => {
     ]
   });
 
-  // south from the pump room, a jogging hall to the settling chamber: twelve-sided, coolant tanks
+  // south from the pump room, a hall ramping down and jogging east to the settling chamber: twelve-sided, coolant tanks
   // all round
   room('tank door', [15.2, -8, 16.8, -7.6], { floor: 0, ceiling: 2.5, ...door });
-  room('tank hall', [14.8, -7.6, 17, -3.4], tunnel);
+  ramp('tank hall', [14.8, -7.6, 17, -3.4], 'n', hallFloor, 0, { ...lowTunnel, headroom: 2.6 });
   room('tank hall bend', [14.8, -3.4, 21.6, -1.2], {
-    ...tunnel,
+    ...lowTunnel,
     deco: [{ side: 'n', from: 18.6, to: 19.2, tex: 'cold', h: 2.6 }]
   });
-  room('chamber door', [20, -1.2, 21.6, -0.8], { floor: 0, ceiling: 2.5, ...door });
+  room('chamber door', [20, -1.2, 21.6, -0.8], { floor: hallFloor, ceiling: hallFloor + 2.5, ...door });
   roundRoom(lib, 'settling chamber', 20.8, 4.6, 5.4, 12, {
-    floor: 0, ceiling: 5, wall: 'tank', floorTex: 'plate', ceilingTex: 'ceil', tile: [2, 2.5],
+    floor: hallFloor, ceiling: hallFloor + 5, wall: 'tank', floorTex: 'plate', ceilingTex: 'ceil', tile: [2, 2.5],
     sides: { e: { tex: 'dials' }, s: { tex: 'panel' } }
   });
 
@@ -110,19 +110,20 @@ module.exports = (lib) => {
     ]
   });
 
-  // north of the valve room, a tunnel to the turbine door (red-locked) and steps down
+  // north of the valve room, a tunnel ramping down to the turbine door (red-locked)
   room('north door', [-5.9, -25.8, -4.3, -25.4], { floor: 0, ceiling: 2.5, ...door });
-  room('north tunnel', [-6.2, -34, -3.8, -25.8], {
-    ...tunnel,
+  ramp('north ramp', [-6.2, -31, -3.8, -25.8], 's', hallFloor, 0, { ...lowTunnel, headroom: 2.6 });
+  room('north tunnel', [-6.2, -34, -3.8, -31], {
+    ...lowTunnel,
     deco: [
-      { side: 'e', from: -29, to: -28.4, tex: 'cold', h: 2.6 },
+      { side: 'e', from: -32.4, to: -31.8, tex: 'cold', h: 2.6 },
       { side: 'w', from: -32.4, to: -31.8, tex: 'warn', h: 2.6 }
     ]
   });
-  room('turbine door', [-6, -34.4, -4, -34], { floor: 0, ceiling: 2.5, ...door });
-  stairs('hall steps', [-6, -35.6, -4, -34.4], 's', hallFloor, 1, { wall: 'rust', floorTex: 'grate', ceilingTex: 'ceil', headroom: 3 });
+  room('turbine door', [-6, -34.4, -4, -34], { floor: hallFloor, ceiling: hallFloor + 2.5, ...door });
+  room('condenser neck', [-6, -35.6, -4, -34.4], { floor: hallFloor, ceiling: hallFloor + 3, wall: 'rust', floorTex: 'grate', ceilingTex: 'ceil' });
 
-  // the condenser room, a step down; east, a tunnel and a bend up into the turbine hall
+  // the condenser room; east, a tunnel and a bend up into the turbine hall
   area('condenser room', [-10, -43.6, 0, -35.6], {
     floor: hallFloor, ceiling: 3.5, wall: 'pipes', floorTex: 'grate', ceilingTex: 'ceil', tile: [1.6, 3],
     blocks: [
@@ -173,14 +174,14 @@ module.exports = (lib) => {
       { x: 1, y: 2.8, z: -12.5, radius: 8, color: 'FFB060', intensity: 1.1 },
       { x: 8.7, y: 2.2, z: -11.8, radius: 5, color: 'FF4020', intensity: 1 },
       { x: 16, y: 3, z: -12.5, radius: 8, color: 'FFB060', intensity: 1.2 },
-      { x: 17, y: 2.2, z: -3, radius: 5, color: '80C0FF', intensity: 1 },
-      { x: 20.8, y: 4.2, z: 4.6, radius: 10, color: '40C0FF', intensity: 1.4 },
+      { x: 17, y: 1.2, z: -3, radius: 5, color: '80C0FF', intensity: 1 },
+      { x: 20.8, y: 3.2, z: 4.6, radius: 10, color: '40C0FF', intensity: 1.4 },
       { x: 13.6, y: 2.2, z: -21.6, radius: 6, color: '80C0FF', intensity: 1.1 },
       { x: 1, y: 2.2, z: -22, radius: 7, color: '80C0FF', intensity: 1.2 },
       { x: -5.1, y: 3.6, z: -20.9, radius: 9, color: 'FFB060', intensity: 1.2 },
       { x: -14, y: 2.2, z: -20, radius: 6, color: '60FF40', intensity: 1.1 },
       { x: -15.5, y: 3, z: -12.5, radius: 9, color: '60FF40', intensity: 1.6 },
-      { x: -5, y: 2.2, z: -30, radius: 7, color: '80C0FF', intensity: 1.2 },
+      { x: -5, y: 1.4, z: -30, radius: 7, color: '80C0FF', intensity: 1.2 },
       { x: -5, y: 2.4, z: -39.6, radius: 9, color: '80C0FF', intensity: 1.2 },
       { x: 5, y: 1.2, z: -38.6, radius: 6, color: 'FF9040', intensity: 1.1 },
       { x: 10, y: 3.5, z: -46.5, radius: 12, color: 'FF9040', intensity: 1.4 },
@@ -219,9 +220,9 @@ module.exports = (lib) => {
       { x: 3.5, y: 2.6, z: -11 },
       { x: 14.5, y: 2.2, z: -14 },
       { x: 17, y: 1.6, z: -10, type: 'rammer' },
-      { x: 18, y: 1.6, z: 2, type: 'rammer' },
-      { x: 23.5, y: 3, z: 1.5 },
-      { x: 22.6, y: 0.75, z: 7.4, type: 'heavy' },
+      { x: 18, y: 0.6, z: 2, type: 'rammer' },
+      { x: 23.5, y: 2, z: 1.5 },
+      { x: 22.6, y: -0.25, z: 7.4, type: 'heavy' },
       // to the vent gallery
       { x: 13.2, y: 1.6, z: -22 },
       { x: -3, y: 3, z: -23, type: 'bobber' },
